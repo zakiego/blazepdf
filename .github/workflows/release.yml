@@ -141,14 +141,26 @@ jobs:
             name=$(node -p "require('./$dir/package.json').name")
             ver=$(node -p "require('./$dir/package.json').version")
             if npm view "$name@$ver" version >/dev/null 2>&1; then echo "already published: $name@$ver"; return; fi
-            for attempt in 1 2 3; do
+            for attempt in 1 2; do
               (cd "$dir" && npm publish --access public --provenance) && return
-              echo "publish of $name failed (attempt $attempt), waiting"; sleep 120
+              echo "publish of $name failed (attempt $attempt), waiting"; sleep 60
             done
             return 1
           }
-          for dir in npm/*; do publish "$dir"; sleep 30; done
+          skipped=()
+          for dir in npm/*; do
+            if ! publish "$dir"; then
+              # Leave a platform npm refuses out of the main package instead of blocking every platform.
+              name=$(node -p "require('./$dir/package.json').name")
+              node -e "const f='package.json',p=require('./'+f);delete p.optionalDependencies['$name'];require('fs').writeFileSync(f,JSON.stringify(p,null,2)+'\n')"
+              skipped+=("$name")
+            fi
+            sleep 30
+          done
           publish .
+          if [ ${#skipped[@]} -gt 0 ]; then
+            echo "::warning::not published (npm refused): ${skipped[*]}"
+          fi
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
