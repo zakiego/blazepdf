@@ -4,6 +4,7 @@ description = "Plain text support for prasasti: encoding detection (UTF-8, UTF-1
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 keywords = ["text", "encoding", "utf-16", "extraction"]

@@ -6,6 +6,7 @@
   "types": "index.d.ts",
   "files": ["index.js", "index.d.ts"],
   "license": "MIT OR Apache-2.0",
+  "homepage": "https://prasasti.zakiego.com",
   "repository": { "type": "git", "url": "https://github.com/zakiego/prasasti" },
   "keywords": ["pdf", "text-extraction", "parser", "rust", "napi"],
   "engines": { "node": ">= 18" },
