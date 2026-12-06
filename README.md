@@ -63,6 +63,23 @@ blazepdf info paper.pdf
 
 ## Benchmarks
 
+GitHub Actions, Linux x86_64, 4 CPUs (CI run 47596797779). Accuracy is token edit similarity against known text over six test files (prose, Unicode, two columns, tables, words without spaces, shuffled lines). Times are medians of repeated runs in a fresh process, one thread unless noted.
+
+| Engine | Accuracy | 2,000 pages | 60,000 pages (100 MB) | 72 scans (200 MB) | Opens damaged/encrypted |
+|---|---|---|---|---|---|
+| blazepdf | 100% | 60 ms | 2.2 s | 3 ms | 3/3 |
+| blazepdf, 4 threads | 100% | 31 ms | 1.1 s | 2 ms | 3/3 |
+| Poppler pdftotext | 100% | 475 ms | 16.9 s | 32 ms | 2/3 |
+| pdfminer.six | 98% | 16.7 s | | | 2/3 |
+| oxidize-pdf | 85% | 191 ms | 36.8 s | 209 ms | 2/3 |
+| PyMuPDF (MuPDF) | 85% | 849 ms | 31.9 s | 544 ms | 3/3 |
+| pypdfium2 (PDFium) | 85% | 815 ms | 26.8 s | 141 ms | 3/3 |
+| pypdf | 85% | 2.9 s | | | 2/3 |
+| pdf_oxide | 83% | 1.05 s | 45.2 s | 429 ms | 3/3 |
+| lopdf | 69% | 684 ms | timeout | 142 ms | 3/3 |
+
+The Python binding runs within 5% of the Rust numbers. Every engine's output on the stress files was checked against the known text, and blazepdf recovered 100% of the words in all three.
+
 The comparison runs in CI on every push (`bench/compare.py`, job "Accuracy and speed vs other libraries") against PyMuPDF, pypdfium2, Poppler, pypdf, pdfminer.six, oxidize-pdf, pdf_oxide and lopdf. It uses the corpus and scoring from [pdf-bench](https://github.com/zakiego/pdf-bench): accuracy is token edit similarity against known text, and speed is the median of repeated runs in a fresh process.
 
 Run it yourself:
