@@ -303,6 +303,109 @@
   background: var(--btn-primary-hover);
 }
 
+/* Install: the package manager row, then the command with a copy button */
+.install {
+  width: 100%;
+  max-width: 420px;
+  margin: 0 0 16px;
+}
+.pm {
+  display: flex;
+  gap: 2px;
+  margin-bottom: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pm button {
+  height: 26px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dust);
+  font: 400 12px/1 var(--mono);
+  letter-spacing: 0;
+  cursor: pointer;
+  transition: color 0.15s, background-color 0.15s;
+}
+.pm button:hover {
+  color: var(--ink);
+  transition: none;
+}
+.pm button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--slab-2);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.cmd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 4px 0 12px;
+  border-radius: 8px;
+  background: var(--slab-1);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.cmd code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 400 13px/1 var(--mono);
+  letter-spacing: 0;
+  color: var(--ink);
+}
+.copy {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dust);
+  cursor: pointer;
+  transition: color 0.15s, background-color 0.15s, transform 0.1s;
+}
+.copy:hover {
+  color: var(--ink);
+  background: var(--slab-2);
+  transition: none;
+}
+.copy:active {
+  transform: scale(0.94);
+}
+.copy svg {
+  width: 15px;
+  height: 15px;
+}
+:root.light .home .cmd {
+  background: #fff;
+}
+/* In the closing row: the command alone, as tall as the buttons beside it */
+.install.compact {
+  width: auto;
+  margin: 0;
+}
+.install.compact .pm {
+  display: none;
+}
+.install.compact .cmd {
+  height: 32px;
+  padding-left: 10px;
+}
+.install.compact code {
+  flex: none;
+}
+.install.compact .copy {
+  width: 26px;
+  height: 26px;
+}
+
 /* The framed stage */
 .stage {
   position: relative;
