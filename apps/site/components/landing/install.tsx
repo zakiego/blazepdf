@@ -51,7 +51,7 @@ export function Install({ compact = false }: { compact?: boolean }) {
 
   const cmd = MANAGERS[active]!.cmd
   return (
-    <div className={compact ? "install compact" : "install"}>
+    <div className={compact ? "get compact" : "get"}>
       <div className="pm" role="group" aria-label="Package manager">
         {MANAGERS.map((m, i) => (
           <button key={m.id} type="button" aria-pressed={i === active} onClick={() => pick(i)}>
