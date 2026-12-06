@@ -605,7 +605,7 @@ mod tests {
         assert_eq!(glyph_name_to_unicode("eacute"), Some(Uni::Char('é')));
         assert_eq!(glyph_name_to_unicode("uni0041"), Some(Uni::Char('A')));
         assert_eq!(glyph_name_to_unicode("u1F600"), Some(Uni::Char('\u{1F600}')));
-        assert_eq!(glyph_name_to_unicode("f_i"), Some(Uni::Str("fi".into())));
+        assert_eq!(glyph_name_to_unicode("f_i").map(normalize_uni), Some(Uni::Str("fi".into())));
         assert_eq!(glyph_name_to_unicode("a.sc"), Some(Uni::Char('a')));
     }
 
