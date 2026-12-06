@@ -156,4 +156,4 @@ jobs:
         if: always()
         with:
           name: compare-big-results
-          path: bench/results/gha-linux-big/*.md
+          path: bench/results/gha-linux-big/*.*
