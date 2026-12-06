@@ -73,7 +73,7 @@ jobs:
       - name: Build addon and test
         working-directory: crates/blazepdf-node
         run: |
-          npx --yes @napi-rs/cli@3.11.1 build --platform --release
+          npx --yes -p @napi-rs/cli@3.11.1 napi build --platform --release
           node --test test/
 
   compare:
