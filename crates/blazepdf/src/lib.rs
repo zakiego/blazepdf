@@ -1,0 +1,183 @@
+//! # blazepdf
+//!
+//! A fast PDF reader focused on getting text out quickly and correctly:
+//!
+//! - text in reading order (columns, tables, shuffled content streams, words
+//!   placed without space characters)
+//! - RC4 and AES (128 and 256 bit) decryption
+//! - recovery of damaged files (broken or missing cross-reference tables)
+//! - zero-copy loading through a memory map, lazy object parsing
+//! - optional page-parallel extraction
+//!
+//! ```no_run
+//! let doc = blazepdf::Document::open("paper.pdf")?;
+//! println!("{} pages", doc.page_count());
+//! for (i, text) in doc.extract_text().iter().enumerate() {
+//!     println!("--- page {} ---\n{}", i + 1, text);
+//! }
+//! # Ok::<(), blazepdf::Error>(())
+//! ```
+
+pub mod cmap;
+pub mod content;
+pub mod crypt;
+pub mod document;
+pub mod error;
+pub mod filters;
+pub mod font;
+pub mod layout;
+pub mod lex;
+pub mod object;
+pub mod parser;
+pub mod text;
+#[allow(clippy::all)]
+mod tables;
+
+pub use document::{Document, PageInfo};
+pub use error::{Error, Result};
+pub use object::{Dict, ObjRef, Object, Stream};
+
+/// Library version.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+fn extract_page(doc: &Document, page: &PageInfo) -> String {
+    let run = std::panic::AssertUnwindSafe(|| {
+        let runs = text::page_runs(doc, page);
+        layout::layout(&runs)
+    });
+    std::panic::catch_unwind(run).unwrap_or_default()
+}
+
+impl Document {
+    /// Text of one page (0-based), in reading order.
+    pub fn page_text(&self, index: usize) -> Result<String> {
+        let page = self.pages().get(index).ok_or(Error::PageOutOfRange(index))?;
+        Ok(extract_page(self, page))
+    }
+
+    /// Text of every page, in reading order. Pages that fail to parse come
+    /// back empty rather than failing the whole document.
+    pub fn extract_text(&self) -> Vec<String> {
+        self.pages().iter().map(|p| extract_page(self, p)).collect()
+    }
+
+    /// Like [`Document::extract_text`], on several threads. `threads == 0`
+    /// uses every core.
+    #[cfg(feature = "parallel")]
+    pub fn extract_text_parallel(&self, threads: usize) -> Vec<String> {
+        use rayon::prelude::*;
+        let pages = self.pages();
+        let run = || pages.par_iter().map(|p| extract_page(self, p)).collect::<Vec<String>>();
+        if threads == 0 {
+            return run();
+        }
+        match rayon::ThreadPoolBuilder::new().num_threads(threads).build() {
+            Ok(pool) => pool.install(run),
+            Err(_) => run(),
+        }
+    }
+
+    /// Metadata from the document information dictionary.
+    pub fn metadata(&self) -> Vec<(String, String)> {
+        self.info()
+    }
+}
+
+/// Open a file and return the text of all pages joined by form feeds.
+pub fn extract_text(path: impl AsRef<std::path::Path>) -> Result<String> {
+    let doc = Document::open(path)?;
+    Ok(doc.extract_text().join("\x0c"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Build a minimal PDF with the given page content streams.
+    pub(crate) fn make_pdf(pages: &[&str]) -> Vec<u8> {
+        let mut out = b"%PDF-1.7\n".to_vec();
+        let mut offsets = Vec::new();
+        let n = pages.len();
+        // 1: catalog, 2: pages, 3: font, then page/content pairs
+        let mut objs: Vec<String> = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".into(),
+            format!(
+                "<< /Type /Pages /Count {} /Kids [{}] >>",
+                n,
+                (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect::<Vec<_>>().join(" ")
+            ),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
+        ];
+        for (i, c) in pages.iter().enumerate() {
+            objs.push(format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
+                5 + 2 * i
+            ));
+            objs.push(format!("<< /Length {} >>\nstream\n{}\nendstream", c.len(), c));
+        }
+        for (i, o) in objs.iter().enumerate() {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n{}\nendobj\n", i + 1, o).as_bytes());
+        }
+        let xref = out.len();
+        out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
+        for off in offsets {
+            out.extend_from_slice(format!("{:010} 00000 n \n", off).as_bytes());
+        }
+        out.extend_from_slice(
+            format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", objs.len() + 1, xref).as_bytes(),
+        );
+        out
+    }
+
+    #[test]
+    fn simple_document() {
+        let pdf = make_pdf(&[
+            "BT /F1 12 Tf 72 700 Td (Hello world) Tj 0 -14 Td (Second line) Tj ET",
+            "BT /F1 12 Tf 72 700 Td [(Kern)-20(ing) -300 (works)] TJ ET",
+        ]);
+        let doc = Document::from_bytes(pdf).unwrap();
+        assert_eq!(doc.page_count(), 2);
+        let t = doc.extract_text();
+        assert_eq!(t[0], "Hello world\nSecond line");
+        assert_eq!(t[1], "Kerning works");
+    }
+
+    #[test]
+    fn broken_xref_is_recovered() {
+        let mut pdf = make_pdf(&["BT /F1 12 Tf 72 700 Td (Recovered text) Tj ET"]);
+        // corrupt startxref
+        let pos = pdf.windows(9).rposition(|w| w == b"startxref").unwrap();
+        pdf.truncate(pos);
+        pdf.extend_from_slice(b"startxref\n999999\n%%EOF\n");
+        let doc = Document::from_bytes(pdf).unwrap();
+        assert!(doc.was_recovered());
+        assert_eq!(doc.extract_text(), vec!["Recovered text".to_string()]);
+    }
+
+    #[test]
+    fn truncated_file_still_yields_pages() {
+        let pdf = make_pdf(&[
+            "BT /F1 12 Tf 72 700 Td (Page one text) Tj ET",
+            "BT /F1 12 Tf 72 700 Td (Page two text) Tj ET",
+        ]);
+        // cut off the xref table and trailer
+        let cut = pdf.windows(4).position(|w| w == b"xref").unwrap();
+        let doc = Document::from_bytes(pdf[..cut].to_vec()).unwrap();
+        let t = doc.extract_text();
+        assert_eq!(t, vec!["Page one text".to_string(), "Page two text".to_string()]);
+    }
+
+    #[test]
+    fn shuffled_and_positioned_words() {
+        let pdf = make_pdf(&[
+            "BT /F1 10 Tf 1 0 0 1 72 680 Tm (third) Tj 1 0 0 1 72 700 Tm (first) Tj 1 0 0 1 72 690 Tm (second) Tj ET",
+            // words placed one by one without spaces; Helvetica 'one' = 0.556+0.556+0.556 em
+            "BT /F1 10 Tf 1 0 0 1 72 700 Tm (one) Tj 1 0 0 1 91.46 700 Tm (two) Tj ET",
+        ]);
+        let doc = Document::from_bytes(pdf).unwrap();
+        let t = doc.extract_text();
+        assert_eq!(t[0], "first\nsecond\nthird");
+        assert_eq!(t[1], "one two");
+    }
+}
