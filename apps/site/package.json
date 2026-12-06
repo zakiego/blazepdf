@@ -1,0 +1,31 @@
+{
+  "name": "@prasasti/site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --port 4897",
+    "build": "next build",
+    "typecheck": "next typegen && tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource/inter": "5.3.0",
+    "@fontsource/jetbrains-mono": "5.3.0",
+    "fumadocs-core": "16.19.9",
+    "fumadocs-mdx": "15.6.4",
+    "fumadocs-ui": "npm:@fumadocs/base-ui@16.19.9",
+    "next": "16.4.6",
+    "next-themes": "0.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/mdx": "2.0.14",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "postcss": "8.5.34",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2"
+  }
+}

@@ -9,3 +9,7 @@ __pycache__/
 /crates/prasasti-python/dist/
 /crates/prasasti-python/.venv/
 .DS_Store
+node_modules/
+/apps/site/.next/
+/apps/site/out/
+/apps/site/.source/

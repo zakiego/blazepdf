@@ -71,6 +71,25 @@ jobs:
           npx --yes -p @napi-rs/cli@3.11.1 napi build --platform --release
           node --test test/*.test.mjs
 
+  site:
+    name: Site (typecheck, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: package.json
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @prasasti/site typecheck
+      - run: pnpm --filter @prasasti/site build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: site
+          path: apps/site/out
+          retention-days: 7
+
   compare:
     name: Accuracy and speed vs other libraries
     needs: rust

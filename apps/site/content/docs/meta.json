@@ -1,0 +1,9 @@
+{
+  "title": "Docs",
+  "pages": [
+    "---Start---", "index", "quickstart",
+    "---Use it---", "python", "node", "rust", "cli",
+    "---How it works---", "formats", "reading-order", "benchmarks",
+    "---Project---", "changelog"
+  ]
+}
