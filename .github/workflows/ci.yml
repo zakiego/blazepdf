@@ -74,7 +74,7 @@ jobs:
         working-directory: crates/blazepdf-node
         run: |
           npx --yes -p @napi-rs/cli@3.11.1 napi build --platform --release
-          node --test test/
+          node --test test/*.test.mjs
 
   compare:
     name: Accuracy and speed vs other libraries
