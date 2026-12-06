@@ -304,7 +304,7 @@
 }
 
 /* Install: the package manager row, then the command with a copy button */
-.install {
+.get {
   width: 100%;
   max-width: 420px;
   margin: 0 0 16px;
@@ -387,21 +387,21 @@
   background: #fff;
 }
 /* In the closing row: the command alone, as tall as the buttons beside it */
-.install.compact {
+.get.compact {
   width: auto;
   margin: 0;
 }
-.install.compact .pm {
+.get.compact .pm {
   display: none;
 }
-.install.compact .cmd {
+.get.compact .cmd {
   height: 32px;
   padding-left: 10px;
 }
-.install.compact code {
+.get.compact code {
   flex: none;
 }
-.install.compact .copy {
+.get.compact .copy {
   width: 26px;
   height: 26px;
 }
