@@ -17,6 +17,7 @@ classifiers = [
 dynamic = ["version"]
 
 [project.urls]
+Homepage = "https://prasasti.zakiego.com"
 Repository = "https://github.com/zakiego/prasasti"
 
 [tool.maturin]

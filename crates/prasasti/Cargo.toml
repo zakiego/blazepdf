@@ -4,6 +4,7 @@ description = "Fast text extraction from documents (PDF, plain text, more to com
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 readme = "../../README.md"

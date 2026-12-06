@@ -7,6 +7,7 @@ default-members = ["crates/prasasti", "crates/prasasti-pdf", "crates/prasasti-tx
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
+homepage = "https://prasasti.zakiego.com"
 repository = "https://github.com/zakiego/prasasti"
 rust-version = "1.85"
 

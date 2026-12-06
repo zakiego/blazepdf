@@ -4,6 +4,7 @@ description = "Command-line tool for prasasti: extract text, count pages, benchm
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+homepage.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
