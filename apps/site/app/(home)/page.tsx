@@ -29,10 +29,6 @@ export default function Home() {
       <main id="main">
         <section className="hero wrap" aria-labelledby="headline">
           <div className="hero-copy">
-            <p className="tag enter">
-              <span aria-hidden="true" className="tag-dot" />
-              Experimental
-            </p>
             <h1 id="headline" className="enter-blur">
               {site.headline}
             </h1>

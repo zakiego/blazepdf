@@ -11,7 +11,7 @@ export function SiteFooter() {
             <Mark className="mark" />
             {site.name}
           </span>
-          <p className="muted">Version {version}, still experimental</p>
+          <p className="muted">Version {version}</p>
         </div>
         <nav aria-label="Docs">
           <b>Docs</b>
