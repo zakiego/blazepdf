@@ -1,0 +1,15 @@
+[package]
+name = "blazepdf-python"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "_blazepdf"
+crate-type = ["cdylib"]
+
+[dependencies]
+blazepdf = { path = "../blazepdf" }
+pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py39"] }
