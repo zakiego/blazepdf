@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["crates/blazepdf", "crates/blazepdf-cli", "crates/blazepdf-python", "crates/blazepdf-node"]
+default-members = ["crates/blazepdf", "crates/blazepdf-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/zakiego/blazepdf"
+rust-version = "1.85"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "unwind"
+debug = false
+
+[profile.bench]
+inherits = "release"

@@ -1,0 +1,11 @@
+/target
+/bench/rust/target
+/bench/corpus/
+/bench/results/
+/bench/.venv/
+__pycache__/
+*.pyc
+/dist/
+/crates/blazepdf-python/dist/
+/crates/blazepdf-python/.venv/
+.DS_Store
