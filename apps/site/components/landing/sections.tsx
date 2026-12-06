@@ -1,4 +1,5 @@
 import { CodeTabs } from "./code-tabs"
+import { ReadingStage } from "./reading-stage"
 
 function More({ href, children }: { href: string; children: React.ReactNode }) {
   return (
@@ -113,7 +114,9 @@ export function ReadingOrder() {
           <h2 id="order">Text in the order you read it</h2>
           <p className="muted">Scored 100% on all six test files</p>
         </div>
-        <div className="cards four">
+        <div className="order-grid">
+          <ReadingStage />
+          <div className="cards two">
           {ORDER.map((c) => (
             <a key={c.title} className="card" href={c.href}>
               <div className="art">{c.art}</div>
@@ -121,35 +124,20 @@ export function ReadingOrder() {
               <p>{c.body}</p>
             </a>
           ))}
+          </div>
         </div>
       </div>
     </section>
   )
 }
 
-// From the benchmark in CI (run 47596797779, GitHub Actions, Linux x86_64):
-// text from 2,000 generated pages, one thread, median of repeated runs.
-const RACE = [
-  { name: "prasasti", ms: 60, acc: 100, us: true },
-  { name: "oxidize-pdf", ms: 191, acc: 85 },
-  { name: "Poppler pdftotext", ms: 475, acc: 100 },
-  { name: "lopdf", ms: 684, acc: 69 },
-  { name: "pypdfium2", ms: 815, acc: 85 },
-  { name: "PyMuPDF", ms: 849, acc: 85 },
-  { name: "pdf_oxide", ms: 1050, acc: 83 },
-]
-const MAX = 1050
-
+// Ratios and times from RACE in lib/bench.ts and the docs benchmark table.
 const STATS = [
-  { value: "60 ms", label: "for 2,000 pages on one core" },
+  { value: "8x", label: "faster than Poppler pdftotext on 2,000 pages" },
+  { value: "14x", label: "faster than PyMuPDF on 2,000 pages" },
   { value: "2.2 s", label: "for 60,000 pages, a 100 MB file" },
   { value: "31 ms", label: "for 2,000 pages on four threads" },
-  { value: "3 of 3", label: "damaged and encrypted test files opened" },
 ]
-
-function ms(n: number) {
-  return n >= 1000 ? `${(n / 1000).toFixed(2)} s` : `${n} ms`
-}
 
 export function Speed() {
   return (
@@ -157,7 +145,7 @@ export function Speed() {
       <div className="wrap">
         <div className="sec-head">
           <h2 id="speed">Fast on one core</h2>
-          <p className="muted">Measured in CI on every push</p>
+          <p className="muted">Measured in CI on every push, against eight other PDF libraries</p>
         </div>
         <div className="cards stats">
           {STATS.map((s) => (
@@ -167,28 +155,7 @@ export function Speed() {
             </a>
           ))}
         </div>
-        <div className="card chart">
-          <div className="chart-head">
-            <h3>Text from 2,000 pages</h3>
-            <span className="muted">time, shorter is faster · accuracy</span>
-          </div>
-          <ol className="race">
-            {RACE.map((r, i) => (
-              <li key={r.name} className={r.us ? "us" : undefined} style={{ "--i": i } as React.CSSProperties}>
-                <span className="nm">{r.name}</span>
-                <span className="track">
-                  <span className="bar" style={{ width: `${Math.max(1.5, (r.ms / MAX) * 100)}%` }} />
-                </span>
-                <span className="val">{ms(r.ms)}</span>
-                <span className="acc">{r.acc}%</span>
-              </li>
-            ))}
-          </ol>
-          <p className="note muted">
-            pypdf took 2.9 s and pdfminer.six 16.7 s. Accuracy is words in the right order against known text.
-          </p>
-          <More href="/docs/benchmarks">How it was measured</More>
-        </div>
+        <More href="/docs/benchmarks">All results and how they were measured</More>
       </div>
     </section>
   )

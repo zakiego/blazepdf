@@ -1,5 +1,5 @@
 import { Install } from "@/components/landing/install"
-import { ReadingStage } from "@/components/landing/reading-stage"
+import { SpeedRace } from "@/components/landing/speed-race"
 import { Formats, ReadingOrder, Speed } from "@/components/landing/sections"
 import { SiteFooter } from "@/components/landing/site-footer"
 import { SiteHeader } from "@/components/landing/site-header"
@@ -33,7 +33,7 @@ export default function Home() {
               {site.headline}
             </h1>
             <p className="lead enter" style={{ "--delay": "160ms" } as React.CSSProperties}>
-              PDFs and plain text, from Python, Node.js, Rust or the command line
+              33,000 pages a second on one core, in reading order, from Python, Node.js, Rust or the command line
             </p>
             <div className="enter" style={{ "--delay": "200ms" } as React.CSSProperties}>
               <Install />
@@ -47,10 +47,10 @@ export default function Home() {
               </a>
             </div>
           </div>
-          <ReadingStage />
+          <SpeedRace />
         </section>
-        <ReadingOrder />
         <Speed />
+        <ReadingOrder />
         <Formats />
         <section className="band close-row" aria-labelledby="closing">
           <div className="wrap close-in">

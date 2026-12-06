@@ -6,7 +6,7 @@ The contract for `apps/site`: the landing page and the docs at prasasti.zakiego.
 
 Developers who need the text out of PDFs (and soon other documents) from Python, Node.js, Rust or a shell, and care that it comes back fast and in the right order.
 
-Primary task: see in one screen that prasasti reads a messy page in the right order, then get to the docs or the benchmark.
+Primary task: see in one screen that prasasti is the fastest way to get text out of a PDF, copy the install command, then get to the docs or the benchmark.
 
 ## Category default and its opposite
 
@@ -16,13 +16,13 @@ Primary task: see in one screen that prasasti reads a messy page in the right or
 
 ## Landing page shape
 
-- Hero: the headline "The text in your documents, in reading order", one sentence, the install command with a package manager switch (pip, uv, npm, pnpm, bun, cargo) and a copy button, two buttons (`/docs` first, `/docs/benchmarks`), and the reading demo in a framed stage.
-- Middle: "Text in the order you read it" (four cards linking to `/docs/reading-order`), "Fast on one core" (four measured numbers and the 2,000-page chart, linking to `/docs/benchmarks`), "One API for every format" (code in four languages and three format cards).
+- Hero: the headline "The fastest way to get text out of a PDF", the sentence "33,000 pages a second on one core, in reading order, from Python, Node.js, Rust or the command line", the install command with a package manager switch (pip, uv, npm, pnpm, bun, cargo) and a copy button, two buttons (`/docs` first, `/docs/benchmarks`), and the speed race in a framed stage: every engine starts on the same 2,000 pages, each bar fills at its measured speed, played four times slower than real time.
+- Middle: "Fast on one core" (four measured numbers linking to `/docs/benchmarks`), "Text in the order you read it" (the reading demo, a page stored out of order read back top to bottom, beside four cards linking to `/docs/reading-order`), "One API for every format" (code in four languages and three format cards).
 - Closing: "Prasasti is Indonesian for a stone inscription", with the install command (no switch, it follows the hero's pick) and Read the docs.
 
 ## Content rules
 
-- Numbers come only from the CI benchmark named on `/docs/benchmarks`. When the benchmark changes, update the landing chart, the stat cards and the docs table in the same PR.
+- Numbers come only from the CI benchmark named on `/docs/benchmarks`. When the benchmark changes, update `apps/site/lib/bench.ts`, the stat cards, the hero sentence, the social card and the docs table in the same PR.
 - No invented users, logos, prices or numbers. Naming other PDF libraries is fine in the benchmark, since the comparison is the point.
 - No library or framework names for what the site or prasasti is built with in visible copy.
 

@@ -6,7 +6,7 @@ export const dynamic = "force-static"
 export function GET() {
   return ogImage({
     kicker: "by Zakiego",
-    title: "The text in your documents, in reading order",
-    description: "PDFs and plain text, from Python, Node.js, Rust or the command line",
+    title: "The fastest way to get text out of a PDF",
+    description: "33,000 pages a second on one core, in reading order",
   })
 }
