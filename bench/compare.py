@@ -54,6 +54,8 @@ DOCS = {
 }
 ACCURACY = ["prose", "unicode", "columns", "tables", "nospaces", "shuffled"]
 COUNT_DOCS = ["huge", "irs", "iso", "bigtext"]
+STRESS_TRUTH = ["huge", "bigtext", "bigscan"]
+DOC_PAGES = {"huge": 2000, "bigtext": 60000, "bigscan": 72}
 
 RUST_BIN = ROOT / "target" / "release" / "blazepdf"
 COMPETITOR_BIN = BENCH / "rust" / "target" / "release"
@@ -241,6 +243,17 @@ def main() -> None:
             ok = r["ok"] and base["ok"] and content_f1(text_tokens(r), text_tokens(base)) >= 0.95
             robust[(e["id"], "aes256")] = bool(ok)
 
+    # Stress files have ground truth too: check the words came out (bag-of-tokens F1;
+    # edit distance is too slow on 60,000 pages).
+    stress = {}
+    for e in es:
+        for d in STRESS_TRUTH:
+            r = find(e["id"], "extract", d)
+            truth = GEN / f"{d}.txt"
+            if r is None or not truth.exists():
+                continue
+            stress[(e["id"], d)] = content_f1(text_tokens(r), tokens(truth.read_text(encoding="utf-8"))) if r["ok"] else 0.0
+
     out_root.mkdir(parents=True, exist_ok=True)
     result = {
         "machine": args.machine,
@@ -253,9 +266,10 @@ def main() -> None:
         "accuracy": [{"engine": k[0], "doc": k[1], "content": round(v[0], 4), "order": round(v[1], 4)}
                      for k, v in acc.items()],
         "robustness": [{"engine": k[0], "doc": k[1], "pass": v} for k, v in robust.items()],
+        "stress_content": [{"engine": k[0], "doc": k[1], "content": round(v, 4)} for k, v in stress.items()],
     }
     (out_root / "results.json").write_text(json.dumps(result, indent=1))
-    md = summary(result, es, rows, acc, robust)
+    md = summary(result, es, rows, acc, robust, stress)
     (out_root / "summary.md").write_text(md)
     print(md)
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -264,7 +278,7 @@ def main() -> None:
             f.write(md + "\n")
 
 
-def summary(result, es, rows, acc, robust) -> str:
+def summary(result, es, rows, acc, robust, stress) -> str:
     def ms(e, task, doc):
         r = next((x for x in rows if x["engine"] == e and x["task"] == task and x["doc"] == doc), None)
         if r is None:
@@ -288,11 +302,25 @@ def summary(result, es, rows, acc, robust) -> str:
         total = [k for k in robust if k[0] == e["id"]]
         cells.append(f"{len(passed)}/{len(total)}" if total else "")
         lines.append("| " + " | ".join(cells) + " |")
-    lines += ["", "Per-document order accuracy (%):", "", "| Engine | " + " | ".join(ACCURACY) + " |",
-              "|---|" + "---|" * len(ACCURACY)]
-    for e in es:
-        cells = [e["name"]] + [f"{100 * acc[(e['id'], d)][1]:.0f}" if (e["id"], d) in acc else "" for d in ACCURACY]
-        lines.append("| " + " | ".join(cells) + " |")
+    if acc:
+        lines += ["", "Per-document order accuracy (%):", "", "| Engine | " + " | ".join(ACCURACY) + " |",
+                  "|---|" + "---|" * len(ACCURACY)]
+        for e in es:
+            cells = [e["name"]] + [f"{100 * acc[(e['id'], d)][1]:.0f}" if (e["id"], d) in acc else "" for d in ACCURACY]
+            lines.append("| " + " | ".join(cells) + " |")
+    sdocs = [d for d in STRESS_TRUTH if any(k[1] == d for k in stress)]
+    if sdocs:
+        lines += ["", "Stress files: words recovered vs ground truth (content F1 %) and pages/s:", "",
+                  "| Engine | " + " | ".join(f"{d} F1 | {d} pages/s" for d in sdocs) + " |",
+                  "|---|" + "---|---|" * len(sdocs)]
+        for e in es:
+            cells = [e["name"]]
+            for d in sdocs:
+                f = stress.get((e["id"], d))
+                _, t = ms(e["id"], "extract", d)
+                cells.append(f"{100 * f:.1f}" if f is not None else "")
+                cells.append(f"{DOC_PAGES[d] / (t / 1000):,.0f}" if t else "")
+            lines.append("| " + " | ".join(cells) + " |")
     counts = [d for d in COUNT_DOCS if any(x["doc"] == d and x["task"] == "count" for x in rows)]
     if counts:
         lines += ["", "Open + page count (ms):", "", "| Engine | " + " | ".join(counts) + " |",
