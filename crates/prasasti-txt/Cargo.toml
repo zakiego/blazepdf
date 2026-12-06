@@ -1,0 +1,12 @@
+[package]
+name = "prasasti-txt"
+description = "Plain text support for prasasti: encoding detection (UTF-8, UTF-16, Windows-1252) and decoding"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+keywords = ["text", "encoding", "utf-16", "extraction"]
+categories = ["text-processing", "encoding"]
+
+[dependencies]
