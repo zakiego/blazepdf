@@ -767,26 +767,26 @@ a.card:hover {
 }
 
 /* The hero race: each bar is that engine's progress through the 2,000 pages */
-.hero-race {
+.race.hero-race {
   gap: 8px;
 }
-.hero-race li {
+.race.hero-race li {
   grid-template-columns: 96px 1fr 56px;
 }
 @media (min-width: 640px) {
-  .hero-race li {
+  .race.hero-race li {
     grid-template-columns: 136px 1fr 64px;
   }
 }
-.hero-race .bar {
+.race.hero-race .bar {
   right: 0;
   animation: none !important;
   transform-origin: left center;
 }
-.hero-race li[data-done] .val {
+.race.hero-race li[data-done] .val {
   color: var(--ink-2);
 }
-.hero-race li.us[data-done] .val {
+.race.hero-race li.us[data-done] .val {
   color: var(--chisel);
 }
 .stage-note {
