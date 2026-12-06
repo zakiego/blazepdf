@@ -404,7 +404,7 @@
   grid-template-columns: 1fr 1fr;
   grid-template-areas: "title title" "a1 b1" "a2 b2" "table table";
   gap: 6px 10px;
-  align-content: start;
+  align-content: space-between;
   padding: 14px 12px;
   border-radius: 8px;
   background: var(--paper);
@@ -521,8 +521,8 @@
 }
 .out-row {
   display: grid;
-  grid-template-columns: 1.4fr 1fr 1fr;
-  gap: 8px;
+  grid-template-columns: 13ch 9ch minmax(0, 1fr);
+  gap: 10px;
 }
 .out-row span {
   overflow: hidden;
@@ -782,8 +782,6 @@ a.card:hover {
   .race .bar {
     animation: grow 0.7s cubic-bezier(0.23, 1, 0.32, 1) both;
     animation-delay: calc(var(--i) * 30ms);
-    animation-timeline: view();
-    animation-range: entry 10% cover 30%;
   }
 }
 @keyframes grow {

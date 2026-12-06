@@ -73,7 +73,7 @@ function Glued() {
       <text x="10" y="52" className="ill-word strong">
         each word placed
       </text>
-      <path d="M44 46h6M92 46h6" className="ill-path" />
+      <path d="M35 58h5M65 58h5" className="ill-path" />
     </svg>
   )
 }
