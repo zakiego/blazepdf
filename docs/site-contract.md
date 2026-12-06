@@ -16,9 +16,9 @@ Primary task: see in one screen that prasasti reads a messy page in the right or
 
 ## Landing page shape
 
-- Hero: the Experimental tag, the headline "The text in your documents, in reading order", one sentence, two buttons (`/docs` first, `/docs/benchmarks`), and the reading demo in a framed stage.
+- Hero: the Experimental tag, the headline "The text in your documents, in reading order", one sentence, the install command with a package manager switch (pip, uv, npm, pnpm, bun, cargo) and a copy button, two buttons (`/docs` first, `/docs/benchmarks`), and the reading demo in a framed stage.
 - Middle: "Text in the order you read it" (four cards linking to `/docs/reading-order`), "Fast on one core" (four measured numbers and the 2,000-page chart, linking to `/docs/benchmarks`), "One API for every format" (code in four languages and three format cards).
-- Closing: "Prasasti is Indonesian for a stone inscription", with Quick start and Read the docs.
+- Closing: "Prasasti is Indonesian for a stone inscription", with the install command (no switch, it follows the hero's pick) and Read the docs.
 
 ## Content rules
 

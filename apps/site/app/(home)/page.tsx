@@ -1,3 +1,4 @@
+import { Install } from "@/components/landing/install"
 import { ReadingStage } from "@/components/landing/reading-stage"
 import { Formats, ReadingOrder, Speed } from "@/components/landing/sections"
 import { SiteFooter } from "@/components/landing/site-footer"
@@ -38,7 +39,10 @@ export default function Home() {
             <p className="lead enter" style={{ "--delay": "160ms" } as React.CSSProperties}>
               PDFs and plain text, from Python, Node.js, Rust or the command line
             </p>
-            <div className="ctas enter" style={{ "--delay": "220ms" } as React.CSSProperties}>
+            <div className="enter" style={{ "--delay": "200ms" } as React.CSSProperties}>
+              <Install />
+            </div>
+            <div className="ctas enter" style={{ "--delay": "240ms" } as React.CSSProperties}>
               <a className="btn primary" href="/docs">
                 Read the docs
               </a>
@@ -56,9 +60,7 @@ export default function Home() {
           <div className="wrap close-in">
             <h2 id="closing">Prasasti is Indonesian for a stone inscription</h2>
             <div className="ctas">
-              <a className="btn" href="/docs/quickstart">
-                Quick start
-              </a>
+              <Install compact />
               <a className="btn primary" href="/docs">
                 Read the docs
               </a>
