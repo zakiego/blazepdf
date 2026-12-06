@@ -766,6 +766,50 @@ a.card:hover {
   fill: var(--ink-2);
 }
 
+/* The hero race: each bar is that engine's progress through the 2,000 pages */
+.hero-race {
+  gap: 8px;
+}
+.hero-race li {
+  grid-template-columns: 96px 1fr 56px;
+}
+@media (min-width: 640px) {
+  .hero-race li {
+    grid-template-columns: 136px 1fr 64px;
+  }
+}
+.hero-race .bar {
+  right: 0;
+  animation: none !important;
+  transform-origin: left center;
+}
+.hero-race li[data-done] .val {
+  color: var(--ink-2);
+}
+.hero-race li.us[data-done] .val {
+  color: var(--chisel);
+}
+.stage-note {
+  margin: 14px 0 0;
+  font-size: 12px;
+}
+
+/* Reading order: the demo beside the cards */
+.order-grid {
+  display: grid;
+  gap: 12px;
+  align-items: start;
+}
+@media (min-width: 1024px) {
+  .order-grid {
+    grid-template-columns: 1.1fr 1fr;
+    gap: 16px;
+  }
+}
+.cards.two {
+  grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr));
+}
+
 /* Speed */
 .cards.stats {
   grid-template-columns: repeat(2, 1fr);
@@ -789,19 +833,6 @@ a.card:hover {
   display: block;
   margin-top: 4px;
   color: var(--dust);
-  font-size: 13px;
-}
-.chart-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 2px 12px;
-  margin-bottom: 16px;
-}
-.chart-head h3 {
-  margin: 0;
-}
-.chart-head span {
   font-size: 13px;
 }
 .race {
@@ -872,10 +903,6 @@ a.card:hover {
   to {
     transform: scaleX(1);
   }
-}
-.note {
-  margin: 16px 0 0;
-  font-size: 13px;
 }
 .more {
   display: inline-flex;

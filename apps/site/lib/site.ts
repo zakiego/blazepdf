@@ -2,10 +2,10 @@ export const site = {
   name: "prasasti",
   url: "https://prasasti.zakiego.com",
   repo: "https://github.com/zakiego/prasasti",
-  headline: "The text in your documents, in reading order",
-  title: "prasasti: the text in your documents, in reading order",
+  headline: "The fastest way to get text out of a PDF",
+  title: "prasasti: the fastest way to get text out of a PDF",
   description:
-    "Fast text extraction for PDFs and plain text, from Python, Node.js, Rust or the command line. Two columns, tables and out-of-order pages come back in the order you'd read them.",
+    "PDF text extraction at 33,000 pages a second on one core, in reading order, from Python, Node.js, Rust or the command line. Plain text files too.",
   ink: "#08090a",
-  image: { url: "/og.png?v=1", width: 1200, height: 630, alt: "prasasti: the text in your documents, in reading order" },
+  image: { url: "/og.png?v=2", width: 1200, height: 630, alt: "prasasti: the fastest way to get text out of a PDF" },
 } as const
