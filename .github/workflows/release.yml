@@ -4,9 +4,11 @@ name: Release
 # - PyPI: a trusted publisher for this repo and workflow (environment "pypi")
 # - npm: an NPM_TOKEN repository secret
 # - crates.io: a CARGO_REGISTRY_TOKEN repository secret
+# Pushing the release-dry-run branch builds and packages everything without publishing.
 on:
   push:
     tags: ["v*"]
+    branches: [release-dry-run]
 
 permissions:
   contents: read
@@ -51,6 +53,7 @@ jobs:
 
   pypi:
     needs: [wheels, sdist]
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -121,7 +124,13 @@ jobs:
           cp artifacts/node-x86_64-unknown-linux-gnu/index.js artifacts/node-x86_64-unknown-linux-gnu/index.d.ts .
           npx napi create-npm-dirs
           npx napi artifacts
-          npx napi pre-publish -t npm
+          ls -R npm
+      - name: Check the package contents
+        run: npm pack --dry-run
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          npx napi pre-publish -t npm --no-gh-release
           npm publish --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -132,7 +141,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      - run: |
+      - name: Package
+        run: |
+          cargo package -p prasasti-pdf
+          cargo package -p prasasti-txt
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
           cargo publish -p prasasti-pdf
           cargo publish -p prasasti-txt
           cargo publish -p prasasti
