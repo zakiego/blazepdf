@@ -1,27 +1,27 @@
-//! `blazepdf` command-line tool.
+//! `prasasti` command-line tool.
 //!
 //! ```text
-//! blazepdf text <file.pdf> [-o out.txt] [--threads N] [--password PW]
-//! blazepdf count <file.pdf>
-//! blazepdf info <file.pdf>
-//! blazepdf bench <task> <budget_ms> <output> <input>...   (pdf-bench adapter protocol)
+//! prasasti text <file.pdf> [-o out.txt] [--threads N] [--password PW]
+//! prasasti count <file.pdf>
+//! prasasti info <file.pdf>
+//! prasasti bench <task> <budget_ms> <output> <input>...   (pdf-bench adapter protocol)
 //! ```
 
 use std::io::Write;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use blazepdf::Document;
+use prasasti::Document;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "blazepdf {}\n\nusage:\n  blazepdf text <file.pdf> [-o out.txt] [--threads N] [--password PW]\n  blazepdf count <file.pdf>\n  blazepdf info <file.pdf>\n  blazepdf bench <count|extract> <budget_ms> <output> <input>...",
-        blazepdf::VERSION
+        "prasasti {}\n\nusage:\n  prasasti text <file.pdf> [-o out.txt] [--threads N] [--password PW]\n  prasasti count <file.pdf>\n  prasasti info <file.pdf>\n  prasasti bench <count|extract> <budget_ms> <output> <input>...",
+        prasasti::VERSION
     );
     ExitCode::from(2)
 }
 
-fn open(path: &str, password: Option<&str>) -> Result<Document, blazepdf::Error> {
+fn open(path: &str, password: Option<&str>) -> Result<Document, prasasti::Error> {
     match password {
         Some(pw) => Document::open_with_password(path, pw.as_bytes()),
         None => Document::open(path),
@@ -99,6 +99,7 @@ fn main() -> ExitCode {
             let Some(file) = args.get(1) else { return usage() };
             match open(file, None) {
                 Ok(d) => {
+                    println!("format: {}", d.format());
                     println!("pages: {}", d.page_count());
                     println!("encrypted: {}", d.is_encrypted());
                     println!("recovered: {}", d.was_recovered());
@@ -128,8 +129,8 @@ fn bench(args: &[String]) -> ExitCode {
     let budget: f64 = args[1].parse().unwrap_or(2000.0);
     let output = &args[2];
     let inputs = &args[3..];
-    let threads: usize = std::env::var("BLAZEPDF_THREADS").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
-    let version = blazepdf::VERSION;
+    let threads: usize = std::env::var("PRASASTI_THREADS").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+    let version = prasasti::VERSION;
     let call = || -> Result<(usize, Option<String>), String> {
         match task {
             "count" => {

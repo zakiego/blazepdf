@@ -1,13 +1,13 @@
 [workspace]
 resolver = "2"
-members = ["crates/blazepdf", "crates/blazepdf-cli", "crates/blazepdf-python", "crates/blazepdf-node"]
-default-members = ["crates/blazepdf", "crates/blazepdf-cli"]
+members = ["crates/prasasti", "crates/prasasti-pdf", "crates/prasasti-txt", "crates/prasasti-cli", "crates/prasasti-python", "crates/prasasti-node"]
+default-members = ["crates/prasasti", "crates/prasasti-pdf", "crates/prasasti-txt", "crates/prasasti-cli"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/zakiego/blazepdf"
+repository = "https://github.com/zakiego/prasasti"
 rust-version = "1.85"
 
 [profile.release]

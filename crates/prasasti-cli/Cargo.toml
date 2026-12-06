@@ -1,6 +1,6 @@
 [package]
-name = "blazepdf-cli"
-description = "Command-line tool for blazepdf: extract text, count pages, benchmark"
+name = "prasasti-cli"
+description = "Command-line tool for prasasti: extract text, count pages, benchmark"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,8 +8,8 @@ repository.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "blazepdf"
+name = "prasasti"
 path = "src/main.rs"
 
 [dependencies]
-blazepdf = { path = "../blazepdf", version = "0.1.0" }
+prasasti = { path = "../prasasti", version = "0.1.0" }

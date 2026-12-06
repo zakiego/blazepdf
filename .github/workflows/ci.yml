@@ -27,9 +27,9 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p blazepdf -p blazepdf-cli
-      - run: cargo clippy -p blazepdf -p blazepdf-cli --all-targets
-      - run: cargo build --release -p blazepdf-cli
+      - run: cargo test -p prasasti -p prasasti-pdf -p prasasti-txt -p prasasti-cli
+      - run: cargo clippy -p prasasti -p prasasti-pdf -p prasasti-txt -p prasasti-cli --all-targets
+      - run: cargo build --release -p prasasti-cli
 
   python:
     name: Python (${{ matrix.os }})
@@ -44,7 +44,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: astral-sh/setup-uv@v10.4.2
       - name: Build wheel and test
-        working-directory: crates/blazepdf-python
+        working-directory: crates/prasasti-python
         run: |
           uv venv --python 3.13
           uvx maturin@1.16.0 build --release --out dist
@@ -66,7 +66,7 @@ jobs:
         with:
           node-version: 24
       - name: Build addon and test
-        working-directory: crates/blazepdf-node
+        working-directory: crates/prasasti-node
         run: |
           npx --yes -p @napi-rs/cli@3.11.1 napi build --platform --release
           node --test test/*.test.mjs
@@ -98,11 +98,11 @@ jobs:
           uv run --project bench bench/fetch.py
           uv run --project bench bench/generate.py
           ls -la bench/corpus/generated
-      - name: Build blazepdf and competitors
+      - name: Build prasasti and competitors
         run: |
-          cargo build --release -p blazepdf-cli
+          cargo build --release -p prasasti-cli
           cargo build --release --manifest-path bench/rust/Cargo.toml
-          uvx maturin@1.16.0 build --release --out dist -m crates/blazepdf-python/Cargo.toml
+          uvx maturin@1.16.0 build --release --out dist -m crates/prasasti-python/Cargo.toml
           uv pip install --python bench/.venv dist/*.whl
       - name: Compare
         run: uv run --project bench bench/compare.py --budget 1000 --machine gha-linux
@@ -141,17 +141,17 @@ jobs:
           [ -f bench/corpus/generated/bigtext.pdf ] || uv run --project bench bench/generate.py bigtext
           [ -f bench/corpus/generated/bigscan.pdf ] || uv run --project bench bench/generate.py bigscan
           ls -la bench/corpus/generated
-      - name: Build blazepdf and competitors
+      - name: Build prasasti and competitors
         run: |
-          cargo build --release -p blazepdf-cli
+          cargo build --release -p prasasti-cli
           cargo build --release --manifest-path bench/rust/Cargo.toml
-          uvx maturin@1.16.0 build --release --out dist -m crates/blazepdf-python/Cargo.toml
+          uvx maturin@1.16.0 build --release --out dist -m crates/prasasti-python/Cargo.toml
           uv pip install --python bench/.venv dist/*.whl
       - name: Compare
         run: >-
           uv run --project bench bench/compare.py --budget 1000 --timeout 600 --machine gha-linux-big
           --docs bigtext,bigscan
-          --engines blazepdf,blazepdf-mt,blazepdf-py,oxidize-pdf,pdf_oxide,lopdf,pymupdf,pypdfium2,poppler
+          --engines prasasti,prasasti-mt,prasasti-py,oxidize-pdf,pdf_oxide,lopdf,pymupdf,pypdfium2,poppler
       - uses: actions/upload-artifact@v7
         if: always()
         with:

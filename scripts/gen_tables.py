@@ -1,4 +1,4 @@
-"""Generate crates/blazepdf/src/tables.rs from pdf.js data files (Apache-2.0).
+"""Generate crates/prasasti-pdf/src/tables.rs from pdf.js data files (Apache-2.0).
 
 Usage: uv run scripts/gen_tables.py <dir with metrics.js glyphlist.js encodings.js>
 Source: https://github.com/mozilla/pdf.js/tree/master/src/core
@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 src = Path(sys.argv[1])
-out = Path(__file__).resolve().parent.parent / "crates/blazepdf/src/tables.rs"
+out = Path(__file__).resolve().parent.parent / "crates/prasasti-pdf/src/tables.rs"
 
 ENTRY = re.compile(r'^\s*t(?:\.([A-Za-z_][A-Za-z0-9_]*)|\["([^"]+)"\])\s*=\s*(.+?);\s*$')
 

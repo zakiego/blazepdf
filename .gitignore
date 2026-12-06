@@ -6,6 +6,6 @@
 __pycache__/
 *.pyc
 /dist/
-/crates/blazepdf-python/dist/
-/crates/blazepdf-python/.venv/
+/crates/prasasti-python/dist/
+/crates/prasasti-python/.venv/
 .DS_Store

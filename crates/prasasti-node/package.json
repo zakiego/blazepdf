@@ -1,16 +1,16 @@
 {
-  "name": "blazepdf",
+  "name": "prasasti",
   "version": "0.1.0",
-  "description": "A very fast PDF text extractor with reading order, decryption and damaged-file recovery (Rust core)",
+  "description": "Fast text extraction from documents (PDF, plain text) with a Rust core",
   "main": "index.js",
   "types": "index.d.ts",
   "files": ["index.js", "index.d.ts"],
   "license": "MIT OR Apache-2.0",
-  "repository": { "type": "git", "url": "https://github.com/zakiego/blazepdf" },
+  "repository": { "type": "git", "url": "https://github.com/zakiego/prasasti" },
   "keywords": ["pdf", "text-extraction", "parser", "rust", "napi"],
   "engines": { "node": ">= 18" },
   "napi": {
-    "binaryName": "blazepdf",
+    "binaryName": "prasasti",
     "targets": [
       "x86_64-unknown-linux-gnu",
       "aarch64-unknown-linux-gnu",

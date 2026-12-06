@@ -1,0 +1,21 @@
+[package]
+name = "prasasti"
+description = "Fast text extraction from documents (PDF, plain text, more to come) with one API"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+readme = "../../README.md"
+keywords = ["pdf", "text-extraction", "document", "parser"]
+categories = ["parser-implementations", "text-processing"]
+
+[features]
+default = ["pdf", "txt", "parallel"]
+pdf = ["dep:prasasti-pdf"]
+txt = ["dep:prasasti-txt"]
+parallel = ["prasasti-pdf?/parallel"]
+
+[dependencies]
+prasasti-pdf = { path = "../prasasti-pdf", version = "0.1.0", optional = true }
+prasasti-txt = { path = "../prasasti-txt", version = "0.1.0", optional = true }

@@ -1,4 +1,4 @@
-//! Python bindings for blazepdf.
+//! Python bindings for prasasti.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -7,38 +7,38 @@ use pyo3::exceptions::{PyIOError, PyIndexError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyByteArray, PyBytes};
 
-fn to_py_err(e: blazepdf::Error) -> PyErr {
+fn to_py_err(e: prasasti::Error) -> PyErr {
     match e {
-        blazepdf::Error::Io(e) => PyIOError::new_err(e.to_string()),
-        blazepdf::Error::PageOutOfRange(i) => PyIndexError::new_err(format!("page {i} out of range")),
+        prasasti::Error::Io(e) => PyIOError::new_err(e.to_string()),
+        prasasti::Error::PageOutOfRange(i) => PyIndexError::new_err(format!("page {i} out of range")),
         other => PyValueError::new_err(other.to_string()),
     }
 }
 
-fn open_source(py: Python<'_>, source: &Bound<'_, PyAny>, password: Option<&str>) -> PyResult<blazepdf::Document> {
+fn open_source(py: Python<'_>, source: &Bound<'_, PyAny>, password: Option<&str>) -> PyResult<prasasti::Document> {
     let pw = password.unwrap_or("").as_bytes().to_vec();
     if source.is_instance_of::<PyBytes>() || source.is_instance_of::<PyByteArray>() {
         let bytes: Vec<u8> = source.extract()?;
-        return py.detach(move || blazepdf::Document::from_bytes_with_password(bytes, &pw)).map_err(to_py_err);
+        return py.detach(move || prasasti::Document::from_bytes_with_password(bytes, &pw)).map_err(to_py_err);
     }
     if let Ok(path) = source.extract::<PathBuf>() {
-        return py.detach(move || blazepdf::Document::open_with_password(&path, &pw)).map_err(to_py_err);
+        return py.detach(move || prasasti::Document::open_with_password(&path, &pw)).map_err(to_py_err);
     }
     Err(PyTypeError::new_err("expected a file path or bytes"))
 }
 
-fn extract_all(doc: &blazepdf::Document, threads: usize) -> Vec<String> {
+fn extract_all(doc: &prasasti::Document, threads: usize) -> Vec<String> {
     if threads == 1 { doc.extract_text() } else { doc.extract_text_parallel(threads) }
 }
 
-/// An open PDF document.
+/// An open document (PDF or plain text, detected from the content).
 ///
-/// >>> doc = blazepdf.Document("paper.pdf")
+/// >>> doc = prasasti.Document("paper.pdf")
 /// >>> doc.page_count
 /// >>> pages = doc.extract_text()
-#[pyclass(frozen, module = "blazepdf")]
+#[pyclass(frozen, module = "prasasti")]
 pub struct Document {
-    inner: blazepdf::Document,
+    inner: prasasti::Document,
 }
 
 #[pymethods]
@@ -47,6 +47,12 @@ impl Document {
     #[pyo3(signature = (source, password = None))]
     fn new(py: Python<'_>, source: &Bound<'_, PyAny>, password: Option<&str>) -> PyResult<Self> {
         Ok(Document { inner: open_source(py, source, password)? })
+    }
+
+    /// The detected format: "pdf" or "txt".
+    #[getter]
+    fn format(&self) -> &'static str {
+        self.inner.format().name()
     }
 
     /// Number of pages.
@@ -99,7 +105,7 @@ impl Document {
     }
 
     fn __repr__(&self) -> String {
-        format!("<blazepdf.Document pages={}>", self.inner.page_count())
+        format!("<prasasti.Document format={} pages={}>", self.inner.format(), self.inner.page_count())
     }
 }
 
@@ -120,10 +126,10 @@ fn page_count(py: Python<'_>, source: &Bound<'_, PyAny>, password: Option<&str>)
 }
 
 #[pymodule]
-mod _blazepdf {
+mod _prasasti {
     #[pymodule_export]
     use super::{Document, extract_text, page_count};
 
     #[pymodule_export]
-    const __version__: &str = blazepdf::VERSION;
+    const __version__: &str = prasasti::VERSION;
 }

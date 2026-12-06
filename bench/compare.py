@@ -1,4 +1,4 @@
-"""Run blazepdf and other libraries on the corpus; score accuracy and speed.
+"""Run prasasti and other libraries on the corpus; score accuracy and speed.
 
 Usage:
   uv run --project bench bench/compare.py [--budget 2000] [--engines a,b] [--docs x,y] [--machine NAME]
@@ -57,17 +57,17 @@ COUNT_DOCS = ["huge", "irs", "iso", "bigtext"]
 STRESS_TRUTH = ["huge", "bigtext", "bigscan"]
 DOC_PAGES = {"huge": 2000, "bigtext": 60000, "bigscan": 72}
 
-RUST_BIN = ROOT / "target" / "release" / "blazepdf"
+RUST_BIN = ROOT / "target" / "release" / "prasasti"
 COMPETITOR_BIN = BENCH / "rust" / "target" / "release"
 
 
 def engines() -> list[dict]:
     e = [
-        {"id": "blazepdf", "name": "blazepdf (Rust)", "lang": "Rust", "cmd": [str(RUST_BIN), "bench"], "need": RUST_BIN},
-        {"id": "blazepdf-mt", "name": "blazepdf (Rust, all cores)", "lang": "Rust", "cmd": [str(RUST_BIN), "bench"],
-         "need": RUST_BIN, "env": {"BLAZEPDF_THREADS": "0"}, "tasks": ["extract"]},
-        {"id": "blazepdf-py", "name": "blazepdf (Python)", "lang": "Python",
-         "cmd": [PY, str(ADAPTERS / "blazepdf_adapter.py")], "module": "blazepdf"},
+        {"id": "prasasti", "name": "prasasti (Rust)", "lang": "Rust", "cmd": [str(RUST_BIN), "bench"], "need": RUST_BIN},
+        {"id": "prasasti-mt", "name": "prasasti (Rust, all cores)", "lang": "Rust", "cmd": [str(RUST_BIN), "bench"],
+         "need": RUST_BIN, "env": {"PRASASTI_THREADS": "0"}, "tasks": ["extract"]},
+        {"id": "prasasti-py", "name": "prasasti (Python)", "lang": "Python",
+         "cmd": [PY, str(ADAPTERS / "prasasti_adapter.py")], "module": "prasasti"},
         {"id": "oxidize-pdf", "name": "oxidize-pdf", "lang": "Rust", "cmd": [str(COMPETITOR_BIN / "oxidize_pdf")],
          "need": COMPETITOR_BIN / "oxidize_pdf"},
         {"id": "pdf_oxide", "name": "pdf_oxide", "lang": "Rust", "cmd": [str(COMPETITOR_BIN / "pdf_oxide")],
@@ -287,7 +287,7 @@ def summary(result, es, rows, acc, robust, stress) -> str:
             return "fail", None
         return f"{r['median_ms']:.1f}", r["median_ms"]
 
-    lines = [f"## blazepdf comparison ({result['platform']}, {result['cpus']} CPUs)", ""]
+    lines = [f"## prasasti comparison ({result['platform']}, {result['cpus']} CPUs)", ""]
     docs = [d for d in ["huge", "irs", "iso", "arxiv", "bigtext", "bigscan"] if any(x["doc"] == d for x in rows)]
     hdr = "| Engine | Accuracy (order) | Content | " + " | ".join(f"{d} ms" for d in docs) + " | pages/s (huge) | Robust |"
     lines += [hdr, "|" + "---|" * (hdr.count("|") - 1)]

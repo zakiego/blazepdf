@@ -1,14 +1,14 @@
-# blazepdf for Python
+# prasasti for Python
 
-A very fast PDF text extractor with a Rust core: reading order (columns, tables), RC4/AES decryption, and recovery of damaged files.
+Fast text extraction from documents (PDF and plain text so far) with a Rust core. PDF support covers reading order (columns, tables), RC4/AES decryption and recovery of damaged files.
 
 ```python
-import blazepdf
+import prasasti
 
-doc = blazepdf.Document("paper.pdf")   # a path, bytes or bytearray
+doc = prasasti.Document("paper.pdf")   # a path, bytes or bytearray
 print(doc.page_count)
 pages = doc.extract_text()             # list[str]
 text = doc.text(threads=0)             # every core, pages joined by \f
 ```
 
-See https://github.com/zakiego/blazepdf for benchmarks and details. MIT or Apache-2.0.
+See https://github.com/zakiego/prasasti for benchmarks and details. MIT or Apache-2.0.

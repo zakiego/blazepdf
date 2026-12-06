@@ -1,40 +1,46 @@
-//! Node.js bindings for blazepdf (also loads in Bun).
+//! Node.js bindings for prasasti (also loads in Bun).
 
 use std::collections::HashMap;
 
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-fn to_err(e: blazepdf::Error) -> Error {
+fn to_err(e: prasasti::Error) -> Error {
     Error::from_reason(e.to_string())
 }
 
-fn extract_all(doc: &blazepdf::Document, threads: u32) -> Vec<String> {
+fn extract_all(doc: &prasasti::Document, threads: u32) -> Vec<String> {
     if threads == 1 { doc.extract_text() } else { doc.extract_text_parallel(threads as usize) }
 }
 
-/// An open PDF document.
+/// An open document (PDF or plain text, detected from the content).
 #[napi]
 pub struct Document {
-    inner: blazepdf::Document,
+    inner: prasasti::Document,
 }
 
 #[napi]
 impl Document {
-    /// Open a PDF file.
+    /// Open a file (PDF or plain text).
     #[napi(factory)]
     pub fn open(path: String, password: Option<String>) -> Result<Document> {
         let pw = password.unwrap_or_default();
-        blazepdf::Document::open_with_password(&path, pw.as_bytes()).map(|inner| Document { inner }).map_err(to_err)
+        prasasti::Document::open_with_password(&path, pw.as_bytes()).map(|inner| Document { inner }).map_err(to_err)
     }
 
-    /// Load a PDF from a Buffer or Uint8Array.
+    /// Load a document from a Buffer or Uint8Array.
     #[napi(factory)]
     pub fn from_buffer(data: Buffer, password: Option<String>) -> Result<Document> {
         let pw = password.unwrap_or_default();
-        blazepdf::Document::from_bytes_with_password(data.to_vec(), pw.as_bytes())
+        prasasti::Document::from_bytes_with_password(data.to_vec(), pw.as_bytes())
             .map(|inner| Document { inner })
             .map_err(to_err)
+    }
+
+    /// The detected format: "pdf" or "txt".
+    #[napi(getter)]
+    pub fn format(&self) -> String {
+        self.inner.format().name().to_string()
     }
 
     #[napi(getter)]
@@ -81,7 +87,7 @@ impl Document {
 #[napi]
 pub fn extract_text(path: String, password: Option<String>, threads: Option<u32>) -> Result<String> {
     let pw = password.unwrap_or_default();
-    let doc = blazepdf::Document::open_with_password(&path, pw.as_bytes()).map_err(to_err)?;
+    let doc = prasasti::Document::open_with_password(&path, pw.as_bytes()).map_err(to_err)?;
     Ok(extract_all(&doc, threads.unwrap_or(1)).join("\x0c"))
 }
 
@@ -89,12 +95,12 @@ pub fn extract_text(path: String, password: Option<String>, threads: Option<u32>
 #[napi]
 pub fn page_count(path: String, password: Option<String>) -> Result<u32> {
     let pw = password.unwrap_or_default();
-    let doc = blazepdf::Document::open_with_password(&path, pw.as_bytes()).map_err(to_err)?;
+    let doc = prasasti::Document::open_with_password(&path, pw.as_bytes()).map_err(to_err)?;
     Ok(doc.page_count() as u32)
 }
 
 /// Library version.
 #[napi]
 pub fn version() -> String {
-    blazepdf::VERSION.to_string()
+    prasasti::VERSION.to_string()
 }

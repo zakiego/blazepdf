@@ -1,6 +1,6 @@
-//! # blazepdf
+//! # prasasti-pdf
 //!
-//! A fast PDF reader focused on getting text out quickly and correctly:
+//! The PDF engine behind [prasasti](https://crates.io/crates/prasasti): a fast PDF reader focused on getting text out quickly and correctly:
 //!
 //! - text in reading order (columns, tables, shuffled content streams, words
 //!   placed without space characters)
@@ -10,12 +10,12 @@
 //! - optional page-parallel extraction
 //!
 //! ```no_run
-//! let doc = blazepdf::Document::open("paper.pdf")?;
+//! let doc = prasasti_pdf::Document::open("paper.pdf")?;
 //! println!("{} pages", doc.page_count());
 //! for (i, text) in doc.extract_text().iter().enumerate() {
 //!     println!("--- page {} ---\n{}", i + 1, text);
 //! }
-//! # Ok::<(), blazepdf::Error>(())
+//! # Ok::<(), prasasti_pdf::Error>(())
 //! ```
 
 pub mod cmap;

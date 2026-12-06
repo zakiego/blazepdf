@@ -30,7 +30,7 @@ jobs:
         with:
           target: ${{ matrix.target }}
           manylinux: auto
-          args: --release --out dist -m crates/blazepdf-python/Cargo.toml
+          args: --release --out dist -m crates/prasasti-python/Cargo.toml
       - uses: actions/upload-artifact@v7
         with:
           name: wheel-${{ matrix.os }}-${{ matrix.target }}
@@ -43,7 +43,7 @@ jobs:
       - uses: PyO3/maturin-action@v1
         with:
           command: sdist
-          args: --out dist -m crates/blazepdf-python/Cargo.toml
+          args: --out dist -m crates/prasasti-python/Cargo.toml
       - uses: actions/upload-artifact@v7
         with:
           name: sdist
@@ -77,7 +77,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     defaults:
       run:
-        working-directory: crates/blazepdf-node
+        working-directory: crates/prasasti-node
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -93,9 +93,9 @@ jobs:
         with:
           name: node-${{ matrix.target }}
           path: |
-            crates/blazepdf-node/*.node
-            crates/blazepdf-node/index.js
-            crates/blazepdf-node/index.d.ts
+            crates/prasasti-node/*.node
+            crates/prasasti-node/index.js
+            crates/prasasti-node/index.d.ts
 
   npm:
     needs: node-build
@@ -105,7 +105,7 @@ jobs:
       id-token: write
     defaults:
       run:
-        working-directory: crates/blazepdf-node
+        working-directory: crates/prasasti-node
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -115,7 +115,7 @@ jobs:
       - run: npm install
       - uses: actions/download-artifact@v8
         with:
-          path: crates/blazepdf-node/artifacts
+          path: crates/prasasti-node/artifacts
           pattern: node-*
       - run: |
           cp artifacts/node-x86_64-unknown-linux-gnu/index.js artifacts/node-x86_64-unknown-linux-gnu/index.d.ts .
@@ -133,7 +133,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - run: |
-          cargo publish -p blazepdf
-          cargo publish -p blazepdf-cli
+          cargo publish -p prasasti-pdf
+          cargo publish -p prasasti-txt
+          cargo publish -p prasasti
+          cargo publish -p prasasti-cli
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}

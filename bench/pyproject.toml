@@ -1,7 +1,7 @@
 [project]
-name = "blazepdf-bench"
+name = "prasasti-bench"
 version = "0.0.0"
-description = "Accuracy and speed comparison for blazepdf"
+description = "Accuracy and speed comparison for prasasti"
 requires-python = ">=3.10"
 dependencies = [
     "numpy",

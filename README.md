@@ -1,6 +1,18 @@
-# blazepdf
+# prasasti
 
-A very fast PDF text extractor with a Rust core and bindings for Python and Node.js.
+Fast text extraction from documents, with a Rust core and bindings for Python and Node.js. One API for every format; the format is detected from the file's content.
+
+Prasasti are the stone inscriptions of the Indonesian archipelago, its oldest written documents.
+
+| Format | Rust crate | Status |
+|---|---|---|
+| PDF | `prasasti-pdf` | text extraction, page count, decryption, recovery |
+| Plain text | `prasasti-txt` | UTF-8, UTF-16 and Windows-1252 detection |
+| More (DOCX, HTML, ...) | `prasasti-*` | planned |
+
+The `prasasti` package includes every format. Each format is also its own Rust crate, for when you only need one.
+
+PDF engine highlights:
 
 - Text in reading order: two-column layouts, tables row by row, content streams written out of order, and words placed without space characters
 - Opens encrypted files (RC4, AES-128, AES-256) and damaged ones (broken or missing cross-reference tables, truncated files)
@@ -8,34 +20,34 @@ A very fast PDF text extractor with a Rust core and bindings for Python and Node
 - Optional page-parallel extraction
 - MIT or Apache-2.0, no C dependencies, no AGPL engine underneath
 
-Status: early (0.1). Text extraction and page counting work; rendering, writing and merging are not done yet.
+Status: early (0.1). Text extraction and page counting work. Converting between formats, rendering and writing are not done yet.
 
 ## Python
 
 ```bash
-pip install blazepdf
+pip install prasasti
 ```
 
 ```python
-import blazepdf
+import prasasti
 
-doc = blazepdf.Document("paper.pdf")      # a path, bytes or bytearray
-print(doc.page_count)
+doc = prasasti.Document("paper.pdf")      # a path, bytes or bytearray
+print(doc.format, doc.page_count)       # "pdf", 15
 pages = doc.extract_text()                # list[str], one per page
 everything = doc.text(threads=0)          # all pages, every core
-blazepdf.extract_text("paper.pdf")        # one call, pages joined by \f
+prasasti.extract_text("notes.txt")        # any format, pages joined by \f
 ```
 
-The GIL is released while blazepdf works, so threads run in parallel.
+The GIL is released while prasasti works, so threads run in parallel.
 
 ## Node.js and Bun
 
 ```bash
-npm install blazepdf
+npm install prasasti
 ```
 
 ```js
-const { Document, extractText } = require("blazepdf");
+const { Document, extractText } = require("prasasti");
 
 const doc = Document.open("paper.pdf");   // or Document.fromBuffer(buf)
 console.log(doc.pageCount);
@@ -46,7 +58,7 @@ const all = extractText("paper.pdf");     // pages joined by \f
 ## Rust
 
 ```rust
-let doc = blazepdf::Document::open("paper.pdf")?;
+let doc = prasasti::Document::open("paper.pdf")?;
 for text in doc.extract_text() {
     println!("{text}");
 }
@@ -55,20 +67,20 @@ for text in doc.extract_text() {
 ## Command line
 
 ```bash
-cargo install blazepdf-cli
-blazepdf text paper.pdf -o paper.txt --threads 0
-blazepdf count paper.pdf
-blazepdf info paper.pdf
+cargo install prasasti-cli
+prasasti text paper.pdf -o paper.txt --threads 0
+prasasti count paper.pdf
+prasasti info paper.pdf
 ```
 
-## Benchmarks
+## Benchmarks (PDF)
 
 GitHub Actions, Linux x86_64, 4 CPUs (CI run 47596797779). Accuracy is token edit similarity against known text over six test files (prose, Unicode, two columns, tables, words without spaces, shuffled lines). Times are medians of repeated runs in a fresh process, one thread unless noted.
 
 | Engine | Accuracy | 2,000 pages | 60,000 pages (100 MB) | 72 scans (200 MB) | Opens damaged/encrypted |
 |---|---|---|---|---|---|
-| blazepdf | 100% | 60 ms | 2.2 s | 3 ms | 3/3 |
-| blazepdf, 4 threads | 100% | 31 ms | 1.1 s | 2 ms | 3/3 |
+| prasasti | 100% | 60 ms | 2.2 s | 3 ms | 3/3 |
+| prasasti, 4 threads | 100% | 31 ms | 1.1 s | 2 ms | 3/3 |
 | Poppler pdftotext | 100% | 475 ms | 16.9 s | 32 ms | 2/3 |
 | pdfminer.six | 98% | 16.7 s | | | 2/3 |
 | oxidize-pdf | 85% | 191 ms | 36.8 s | 209 ms | 2/3 |
@@ -78,7 +90,7 @@ GitHub Actions, Linux x86_64, 4 CPUs (CI run 47596797779). Accuracy is token edi
 | pdf_oxide | 83% | 1.05 s | 45.2 s | 429 ms | 3/3 |
 | lopdf | 69% | 684 ms | timeout | 142 ms | 3/3 |
 
-The Python binding runs within 5% of the Rust numbers. Every engine's output on the stress files was checked against the known text, and blazepdf recovered 100% of the words in all three.
+The Python binding runs within 5% of the Rust numbers. Every engine's output on the stress files was checked against the known text, and prasasti recovered 100% of the words in all three.
 
 The comparison runs in CI on every push (`bench/compare.py`, job "Accuracy and speed vs other libraries") against PyMuPDF, pypdfium2, Poppler, pypdf, pdfminer.six, oxidize-pdf, pdf_oxide and lopdf. It uses the corpus and scoring from [pdf-bench](https://github.com/zakiego/pdf-bench): accuracy is token edit similarity against known text, and speed is the median of repeated runs in a fresh process.
 
@@ -87,7 +99,7 @@ Run it yourself:
 ```bash
 uv run --project bench bench/fetch.py
 uv run --project bench bench/generate.py
-cargo build --release -p blazepdf-cli
+cargo build --release -p prasasti-cli
 uv run --project bench bench/compare.py
 ```
 

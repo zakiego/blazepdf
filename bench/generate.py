@@ -147,7 +147,7 @@ def gen_unicode(name: str) -> None:
     import glob
     import os
 
-    candidates = [os.environ.get("BLAZEPDF_UNICODE_FONT", "")] + UNICODE_FONTS
+    candidates = [os.environ.get("PRASASTI_UNICODE_FONT", "")] + UNICODE_FONTS
     candidates += sorted(glob.glob("/usr/share/fonts/**/unifont*.[ot]tf", recursive=True))
     candidates += sorted(glob.glob(str(ROOT / "fonts" / "*.[ot]tf")))
     text = "".join(sorted(set("".join(UNICODE_LINES))))
@@ -170,7 +170,7 @@ def gen_unicode(name: str) -> None:
                 except Exception as e2:  # noqa: BLE001
                     print(f"cannot convert {f}: {e2}")
     if font is None:
-        print("skipping unicode: no usable Unicode TrueType font (set BLAZEPDF_UNICODE_FONT)")
+        print("skipping unicode: no usable Unicode TrueType font (set PRASASTI_UNICODE_FONT)")
         return
     print(f"unicode font: {font}")
     style = ParagraphStyle("u", fontName="ArialUnicode", fontSize=12, leading=18)

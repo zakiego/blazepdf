@@ -1,6 +1,6 @@
 [package]
-name = "blazepdf"
-description = "A very fast PDF reader: text extraction with reading order, decryption and broken-file recovery"
+name = "prasasti-pdf"
+description = "PDF engine for prasasti: fast text extraction with reading order, decryption and damaged-file recovery"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

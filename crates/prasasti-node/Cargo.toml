@@ -1,5 +1,5 @@
 [package]
-name = "blazepdf-node"
+name = "prasasti-node"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,7 +10,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-blazepdf = { path = "../blazepdf" }
+prasasti = { path = "../prasasti" }
 napi = "3.16.3"
 napi-derive = "3.7.2"
 

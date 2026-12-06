@@ -34,7 +34,7 @@ def main() -> None:
         path = DOWNLOAD / name
         if not path.exists():
             print(f"downloading {url}")
-            req = urllib.request.Request(url, headers={"User-Agent": "blazepdf-bench/0.1"})
+            req = urllib.request.Request(url, headers={"User-Agent": "prasasti-bench/0.1"})
             with urllib.request.urlopen(req) as r:
                 path.write_bytes(r.read())
         got = hashlib.sha256(path.read_bytes()).hexdigest()
