@@ -1,0 +1,18 @@
+[package]
+name = "blazepdf-node"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+blazepdf = { path = "../blazepdf" }
+napi = "3.16.3"
+napi-derive = "3.7.2"
+
+[build-dependencies]
+napi-build = "2.7.0"

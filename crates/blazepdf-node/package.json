@@ -1,0 +1,29 @@
+{
+  "name": "blazepdf",
+  "version": "0.1.0",
+  "description": "A very fast PDF text extractor with reading order, decryption and damaged-file recovery (Rust core)",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts"],
+  "license": "MIT OR Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/zakiego/blazepdf" },
+  "keywords": ["pdf", "text-extraction", "parser", "rust", "napi"],
+  "engines": { "node": ">= 18" },
+  "napi": {
+    "binaryName": "blazepdf",
+    "targets": [
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+      "x86_64-apple-darwin",
+      "aarch64-apple-darwin",
+      "x86_64-pc-windows-msvc"
+    ]
+  },
+  "scripts": {
+    "build": "napi build --platform --release",
+    "test": "node --test test/"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "3.11.1"
+  }
+}
