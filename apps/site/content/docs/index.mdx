@@ -1,0 +1,72 @@
+---
+title: Overview
+description: Get the text out of PDFs and plain text files, in reading order, from Python, Node.js, Rust or the command line.
+---
+
+<Callout type="info" title="Experimental">
+  prasasti is still early, so things may change between releases. Text extraction and page counts work today. Rendering, writing and converting between formats don't exist yet.
+</Callout>
+
+prasasti reads documents and gives you their text, one string per page, in the order a person would read it. You hand it a file, it works out the format from the bytes, and every format answers through the same `Document` API.
+
+## The smallest run
+
+<Tabs items={["Python", "Node.js", "Rust", "Command line"]}>
+<Tab value="Python">
+
+```python
+import prasasti
+
+doc = prasasti.Document("report.pdf")
+print(doc.format, doc.page_count)   # pdf 15
+pages = doc.extract_text()          # list[str], one per page
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+const { Document } = require("prasasti")
+
+const doc = Document.open("report.pdf")
+console.log(doc.format, doc.pageCount) // pdf 15
+const pages = doc.extractText()        // string[], one per page
+```
+
+</Tab>
+<Tab value="Rust">
+
+```rust
+let doc = prasasti::Document::open("report.pdf")?;
+println!("{} {}", doc.format(), doc.page_count()); // pdf 15
+let pages = doc.extract_text();                     // Vec<String>, one per page
+```
+
+</Tab>
+<Tab value="Command line">
+
+```bash
+prasasti text report.pdf -o report.txt
+```
+
+</Tab>
+</Tabs>
+
+The [quick start](/docs/quickstart) installs it and walks through these lines.
+
+## What it reads
+
+| Format | What works |
+|---|---|
+| PDF | Text in reading order, page count, metadata, encrypted files (RC4, AES-128, AES-256), damaged files |
+| Plain text | UTF-8 and UTF-16 with or without a byte order mark, Windows-1252, form feeds as page breaks |
+| DOCX, HTML | Planned |
+
+[Formats](/docs/formats) has the details for each one.
+
+## Where to go next
+
+- You want it running: [Quick start](/docs/quickstart).
+- You need every call in your language: [Python](/docs/python), [Node.js](/docs/node), [Rust](/docs/rust) or the [command line](/docs/cli).
+- You want to know why two columns and tables come out right: [Reading order](/docs/reading-order).
+- You want the numbers: [Benchmarks](/docs/benchmarks).

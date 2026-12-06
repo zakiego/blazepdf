@@ -1,0 +1,71 @@
+@import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
+
+/* The docs use the landing's neutrals (components/landing/landing.css) in both
+   themes. Dark is the default; light is warm white with black text. */
+:root {
+  --color-fd-background: #fdfcfc;
+  --color-fd-foreground: #000;
+  --color-fd-muted: #f7f6f5;
+  --color-fd-muted-foreground: #6b6b6b;
+  --color-fd-popover: #fff;
+  --color-fd-popover-foreground: #000;
+  --color-fd-card: #f7f6f5;
+  --color-fd-card-foreground: #000;
+  --color-fd-border: #e5e5e5;
+  --color-fd-primary: #000;
+  --color-fd-primary-foreground: #fff;
+  --color-fd-secondary: #f0efed;
+  --color-fd-secondary-foreground: #000;
+  --color-fd-accent: #e9e7e4;
+  --color-fd-accent-foreground: #000;
+  --color-fd-ring: #000;
+}
+
+.dark {
+  --color-fd-background: #08090a;
+  --color-fd-foreground: #f7f8f8;
+  --color-fd-muted: #0f1011;
+  --color-fd-muted-foreground: #8a8f98;
+  --color-fd-popover: #0f1011;
+  --color-fd-popover-foreground: #f7f8f8;
+  --color-fd-card: #0f1011;
+  --color-fd-card-foreground: #f7f8f8;
+  --color-fd-border: #23252a;
+  --color-fd-primary: #f7f8f8;
+  --color-fd-primary-foreground: #08090a;
+  --color-fd-secondary: #141516;
+  --color-fd-secondary-foreground: #f7f8f8;
+  --color-fd-accent: #191a1b;
+  --color-fd-accent-foreground: #f7f8f8;
+  --color-fd-ring: #5e6ad2;
+}
+
+@theme {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+/* Long code lines wrap instead of scrolling the block sideways. */
+.prose pre,
+.prose pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.prose pre {
+  width: 100%;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-size-adjust: 100%;
+}
+
+body {
+  background: var(--color-fd-background);
+  color: var(--color-fd-foreground);
+  font-feature-settings: "cv01", "ss03";
+}

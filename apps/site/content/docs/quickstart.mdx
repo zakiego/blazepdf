@@ -1,0 +1,159 @@
+---
+title: Quick start
+description: Install prasasti, open a file and get its text, in Python, Node.js, Rust or the command line.
+---
+
+<Steps>
+<Step>
+
+### Install it
+
+<Tabs items={["Python", "Node.js", "Rust", "Command line"]}>
+<Tab value="Python">
+
+```bash
+pip install prasasti
+```
+
+Wheels ship for Linux, macOS and Windows, so there's nothing to compile.
+
+</Tab>
+<Tab value="Node.js">
+
+```bash
+npm install prasasti
+```
+
+It also loads in Bun.
+
+</Tab>
+<Tab value="Rust">
+
+```bash
+cargo add prasasti
+```
+
+</Tab>
+<Tab value="Command line">
+
+```bash
+cargo install prasasti-cli
+```
+
+This installs a binary named `prasasti`.
+
+</Tab>
+</Tabs>
+
+</Step>
+<Step>
+
+### Open a file and get its text
+
+<Tabs items={["Python", "Node.js", "Rust", "Command line"]}>
+<Tab value="Python">
+
+```python
+import prasasti
+
+doc = prasasti.Document("report.pdf")
+print(doc.format)       # "pdf"
+print(doc.page_count)   # 15
+first = doc.page_text(0)
+pages = doc.extract_text()
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+const { Document } = require("prasasti")
+
+const doc = Document.open("report.pdf")
+console.log(doc.format)    // "pdf"
+console.log(doc.pageCount) // 15
+const first = doc.pageText(0)
+const pages = doc.extractText()
+```
+
+</Tab>
+<Tab value="Rust">
+
+```rust
+let doc = prasasti::Document::open("report.pdf")?;
+println!("{}", doc.format());     // pdf
+println!("{}", doc.page_count()); // 15
+let first = doc.page_text(0)?;
+let pages = doc.extract_text();
+```
+
+</Tab>
+<Tab value="Command line">
+
+```bash
+prasasti info report.pdf
+prasasti text report.pdf -o report.txt
+```
+
+</Tab>
+</Tabs>
+
+Pages are numbered from 0. A plain text file works the same way, so `notes.txt` in place of `report.pdf` needs no other change.
+
+</Step>
+<Step>
+
+### Use every core for big files
+
+Pages don't depend on each other, so prasasti can read them in parallel. Pass `0` threads to use every core.
+
+<Tabs items={["Python", "Node.js", "Rust", "Command line"]}>
+<Tab value="Python">
+
+```python
+pages = doc.extract_text(threads=0)
+```
+
+</Tab>
+<Tab value="Node.js">
+
+```js
+const pages = doc.extractText(0)
+```
+
+</Tab>
+<Tab value="Rust">
+
+```rust
+let pages = doc.extract_text_parallel(0);
+```
+
+</Tab>
+<Tab value="Command line">
+
+```bash
+prasasti text report.pdf -o report.txt --threads 0
+```
+
+</Tab>
+</Tabs>
+
+</Step>
+</Steps>
+
+## A password-protected PDF
+
+Pass the password when you open the file. Files with an empty user password open without one.
+
+```python
+doc = prasasti.Document("locked.pdf", password="secret")
+```
+
+## All the text as one string
+
+Each binding has a shortcut that joins the pages with a form feed (`\f`), the same separator `pdftotext` uses.
+
+```python
+text = prasasti.extract_text("report.pdf")
+pages = text.split("\f")
+```

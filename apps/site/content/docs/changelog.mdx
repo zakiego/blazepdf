@@ -1,0 +1,33 @@
+---
+title: Changelog
+description: Every prasasti release, newest first.
+---
+
+prasasti uses [semantic versioning](https://semver.org). Each release is a git tag `vX.Y.Z` on `main`, published to crates.io, PyPI and npm under the same version.
+
+- While the version starts with `0.`, a minor bump (`0.2.0`) adds features or changes behavior. A patch bump (`0.1.1`) only fixes things.
+- From `1.0.0` on, a major bump means you have to do something when you upgrade, and the release notes say what.
+- Each release groups its changes by feature. Changes that need action from you on upgrade come first, under "Breaking".
+- Each entry ends with the PR that made it. The first release, `0.1.0`, sums up what existed before this changelog did, so its entries have no link.
+
+## Unreleased
+
+### Site
+
+- Added: A landing page and these docs at prasasti.zakiego.com, with `/llms.txt` for agents.
+
+## 0.1.0 (2026-12-06)
+
+### PDF
+
+- Added: Text of every page in reading order, with two columns, tables row by row, shuffled content and words placed without spaces.
+- Added: Opens encrypted files (RC4, AES-128, AES-256) and rebuilds damaged ones with a broken or missing cross-reference table.
+- Added: Page counts without reading pages, and page-parallel extraction with `threads=0`.
+
+### Plain text
+
+- Added: UTF-8, UTF-16 and Windows-1252, detected from the bytes, with form feeds as page breaks.
+
+### Packages
+
+- Added: One `Document` API in Rust, Python and Node.js, and a `prasasti` command line tool.
