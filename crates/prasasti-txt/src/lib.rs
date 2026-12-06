@@ -98,10 +98,11 @@ pub fn decode(bytes: &[u8]) -> (String, Encoding) {
         (decode_utf16(rest, true), Encoding::Utf16Le)
     } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
         (decode_utf16(rest, false), Encoding::Utf16Be)
+    } else if let Some(enc) = utf16_guess(&bytes[..bytes.len().min(8192)]) {
+        // checked before UTF-8: UTF-16 ASCII text is also valid UTF-8 (with NULs)
+        (decode_utf16(bytes, enc == Encoding::Utf16Le), enc)
     } else if let Ok(s) = std::str::from_utf8(bytes) {
         (s.to_owned(), Encoding::Utf8)
-    } else if let Some(enc) = utf16_guess(&bytes[..bytes.len().min(8192)]) {
-        (decode_utf16(bytes, enc == Encoding::Utf16Le), enc)
     } else {
         let s = bytes
             .iter()
