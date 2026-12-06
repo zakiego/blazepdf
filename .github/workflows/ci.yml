@@ -5,11 +5,6 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
-    inputs:
-      big:
-        description: "Also generate and test the 100 MB and 200 MB files"
-        type: boolean
-        default: false
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -90,17 +85,18 @@ jobs:
             bench/rust -> target
       - uses: astral-sh/setup-uv@v10.4.2
       - name: System tools
-        run: sudo apt-get update && sudo apt-get install -y qpdf poppler-utils fonts-unifont
+        run: sudo apt-get update && sudo apt-get install -y qpdf poppler-utils
       - uses: actions/cache@v6
         with:
           path: bench/corpus
-          key: corpus-${{ hashFiles('bench/generate.py', 'bench/fetch.py') }}-${{ inputs.big }}
+          key: corpus-v2-${{ hashFiles('bench/generate.py', 'bench/fetch.py') }}
       - name: Corpus
         run: |
+          mkdir -p bench/corpus/fonts
+          [ -f bench/corpus/fonts/unifont.otf ] || curl -sfL -o bench/corpus/fonts/unifont.otf https://unifoundry.com/pub/unifont/unifont-18.0.02/font-builds/unifont-18.0.02.otf
           uv sync --project bench
           uv run --project bench bench/fetch.py
           uv run --project bench bench/generate.py
-          if [ "${{ inputs.big }}" = "true" ]; then uv run --project bench bench/generate.py bigtext bigscan; fi
           ls -la bench/corpus/generated
       - name: Build blazepdf and competitors
         run: |
@@ -115,3 +111,49 @@ jobs:
         with:
           name: compare-results
           path: bench/results
+
+  compare-big:
+    name: 100 MB and 200 MB files
+    needs: rust
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            bench/rust -> target
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: System tools
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - uses: actions/cache@v6
+        with:
+          path: |
+            bench/corpus/generated/bigtext.*
+            bench/corpus/generated/bigscan.*
+          key: corpus-big-${{ hashFiles('bench/generate.py') }}
+      - name: Corpus
+        run: |
+          uv sync --project bench
+          [ -f bench/corpus/generated/bigtext.pdf ] || uv run --project bench bench/generate.py bigtext
+          [ -f bench/corpus/generated/bigscan.pdf ] || uv run --project bench bench/generate.py bigscan
+          ls -la bench/corpus/generated
+      - name: Build blazepdf and competitors
+        run: |
+          cargo build --release -p blazepdf-cli
+          cargo build --release --manifest-path bench/rust/Cargo.toml
+          uvx maturin@1.16.0 build --release --out dist -m crates/blazepdf-python/Cargo.toml
+          uv pip install --python bench/.venv dist/*.whl
+      - name: Compare
+        run: >-
+          uv run --project bench bench/compare.py --budget 1000 --timeout 600 --machine gha-linux-big
+          --docs bigtext,bigscan
+          --engines blazepdf,blazepdf-mt,blazepdf-py,oxidize-pdf,pdf_oxide,lopdf,pymupdf,pypdfium2,poppler
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: compare-big-results
+          path: bench/results/gha-linux-big/*.md
