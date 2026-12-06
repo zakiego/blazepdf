@@ -1,0 +1,18 @@
+[project]
+name = "blazepdf-bench"
+version = "0.0.0"
+description = "Accuracy and speed comparison for blazepdf"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "pdfminer.six",
+    "pillow",
+    "pymupdf",
+    "pypdf",
+    "pypdfium2",
+    "rapidfuzz",
+    "reportlab",
+]
+
+[tool.uv]
+package = false

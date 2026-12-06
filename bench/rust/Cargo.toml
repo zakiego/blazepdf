@@ -1,0 +1,21 @@
+# Competitor adapters (copied from github.com/zakiego/pdf-bench, MIT).
+# A separate workspace so the main build never compiles these.
+[workspace]
+
+[package]
+name = "pdf-bench-rust"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+lopdf = "0.48.0"
+oxidize-pdf = "5.7.0"
+pdf_oxide = "0.3.78"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+debug = false
