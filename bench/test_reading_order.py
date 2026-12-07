@@ -34,7 +34,7 @@ def result(platform: str = "linux-x86_64") -> dict:
         "scorers": {"families": "000000000000f001", "tagged": "000000000000f002"},
         "families": fam,
         "files": {"prose": {"order": 1.0, "content": 1.0}},
-        "tagged-geometry": {"p17.pdf": {"pages": 3, "blocks": 30, "bad_pages": 1, "broken": 2, "order_breaks": 1, "repeated": 0, "reversed_bad_pages": 3, "reversed_order_breaks": 27}},
+        "tagged-geometry": {"p17.pdf": {"pages": 3, "blocks": 30, "bad_pages": 1, "broken": 2, "order_breaks": 1, "repeated": 0, "reversed_bad_pages": 3, "reversed_order_breaks": 27, "truth": "00000000000000d1"}},
         "informational": {"top-to-bottom": {"invoice": {"pages": 100, "bad_pages": 70, "breaks": 200, "missing": 0}, "scan-skew": {"pages": 100, "bad_pages": 100, "breaks": 900, "missing": 0}}},
     }
 
@@ -239,6 +239,28 @@ class Ratchet(unittest.TestCase):
             code, out = self.run_quiet(ro.update, self.base(), r, accept, rel)
             self.assertEqual(code, 1, out)
         self.assertIn("LOST invoice fingerprint", out)
+
+    def test_tagged_row_keeps_its_truth_digest(self):
+        self.assertEqual(self.base()["tagged-geometry"]["p17.pdf"]["truth"], "00000000000000d1")
+
+    def test_truth_put_in_another_order_needs_relabel(self):
+        # the same blocks in prasasti's order: the reversed reader can't see it, the digest does
+        r = result()
+        r["tagged-geometry"]["p17.pdf"].update(truth="00000000000000d2", order_breaks=0, bad_pages=0)
+        code, out = self.run_quiet(ro.check, self.base(), r)
+        self.assertEqual(code, 1)
+        self.assertIn("LABELS tagged-geometry:p17.pdf truth", out)
+        code, out = self.run_quiet(ro.update, self.base(), r, set(), set())
+        self.assertEqual(code, 1, out)
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), {"tagged-geometry:p17.pdf"})[0], 0)
+        self.assertEqual(self.base()["tagged-geometry"]["p17.pdf"]["truth"], "00000000000000d2")
+
+    def test_truth_change_is_refused_with_a_changed_library(self):
+        r = result()
+        r["library"] = "2222222222222222"
+        r["tagged-geometry"]["p17.pdf"].update(truth="00000000000000d2", order_breaks=0)
+        code, out = self.run_quiet(ro.update, self.base(), r, set(), {"tagged-geometry:p17.pdf"})
+        self.assertEqual(code, 1, out)
 
     def test_run_without_library_or_scorers_is_refused(self):
         for key in ("library", "scorers"):

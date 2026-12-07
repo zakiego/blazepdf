@@ -28,8 +28,8 @@ artifact. --init writes the baseline when there is none.
 The baseline also keeps what each row was measured on, none of it from the
 library. A family row: a fingerprint of its generated pages and their truths,
 and the plain top-to-bottom reader's bad pages and breaks. A tagged row: the
-numbers of the truth's own blocks read backwards (the truth itself is pinned
-by digest). At the top, a hash of each scorer ("scorers": score.rs for the
+numbers of the truth's own blocks read backwards, and the digest of the truth
+("truth", which also pins the order of its blocks). At the top, a hash of each scorer ("scorers": score.rs for the
 families, block_score.py for the tagged files) and of the library's crates
 ("library"). A difference is `LABELS <row>`: the benchmark changed, not the
 library. That is a moved fingerprint or probe number, or a changed scorer
@@ -110,8 +110,12 @@ EXACT = {"pages", "blocks"}
 # What a row is measured on, none of it from the library. A family row: the
 # hash of its pages and truths, and the top-to-bottom reader's numbers. A
 # tagged row: the numbers of the truth's own blocks read backwards per page
-# (truth and scorer, no prasasti). A move is a relabel and needs --relabel <row>.
-LABEL_METRICS = ("fingerprint", "raster_bad_pages", "raster_breaks", "reversed_bad_pages", "reversed_order_breaks")
+# (truth and scorer, no prasasti), and the truth's digest, which also pins the
+# order of its blocks (the reversed numbers don't depend on it). A move is a
+# relabel and needs --relabel <row>.
+LABEL_METRICS = ("fingerprint", "raster_bad_pages", "raster_breaks", "reversed_bad_pages", "reversed_order_breaks", "truth")
+# The digest of a tagged truth as a row keeps it: the first 16 hex digits.
+TRUTH_DIGITS = 16
 # The scorers, hashed whole: a key of "scorers" in a run and the baseline, and
 # the section of rows each one scores. A row whose numbers move under a changed
 # scorer is a relabel too.
@@ -124,7 +128,10 @@ LIBRARY = ("crates/prasasti", "crates/prasasti-pdf", "crates/prasasti-txt", "cra
 TOLERANCE = 1e-9
 SECTIONS = ("families", "files", "tagged")
 # Tagged files and the SHA-256 of their truth (tagged_truth.digest). A different
-# digest stops the run: a new pdfminer must not move the score quietly.
+# digest stops the run: a new pdfminer must not move the score quietly. Each
+# tagged row also keeps the digest ("truth"), so moving a pin here, whatever
+# the new truth's order, is `LABELS tagged-geometry:<file> truth` and needs
+# --relabel.
 # --admit, content order (pdftotext -raw), errors per 100 blocks on b208cb7:
 TAGGED = {
     # 0.08 (5 of 6,093 blocks)
@@ -277,6 +284,7 @@ def run_tagged() -> dict:
         back = file_score(t["pages"], reversed_texts(t["pages"]), t["artifacts"])
         row["reversed_bad_pages"] = back["bad_pages"]
         row["reversed_order_breaks"] = back["order_breaks"]
+        row["truth"] = got[:TRUTH_DIGITS]
         rows[name] = row
     return rows
 
@@ -394,7 +402,7 @@ def baseline_of(result: dict) -> dict:
         b["library"] = result["library"]
     if "scorers" in result:
         b["scorers"] = dict(result["scorers"])
-    tagged_metrics = ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated", "reversed_bad_pages", "reversed_order_breaks")
+    tagged_metrics = ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated", "reversed_bad_pages", "reversed_order_breaks", "truth")
     b.update(
         {
             "families": {k: family_row(k, f, result) for k, f in result.get("families", {}).items()},
