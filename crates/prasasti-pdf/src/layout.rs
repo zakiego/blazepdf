@@ -26,6 +26,8 @@ struct Item {
     x1: f32,
     y: f32,
     size: f32,
+    /// `y` before scripts are moved onto the baseline of their text
+    drawn_y: f32,
 }
 
 #[derive(Clone)]
@@ -75,7 +77,7 @@ pub fn layout(page: &PageRuns) -> String {
                 .map(|&i| {
                     let r = &runs[i];
                     if turn == 0.0 {
-                        return Item { run: i, x0: r.x0, x1: r.x1.max(r.x0), y: r.y0, size: r.size };
+                        return Item { run: i, x0: r.x0, x1: r.x1.max(r.x0), y: r.y0, size: r.size, drawn_y: r.y0 };
                     }
                     let (s, c) = (-turn.to_radians()).sin_cos();
                     let rot = |x: f32, y: f32| -> (f32, f32) {
@@ -84,7 +86,7 @@ pub fn layout(page: &PageRuns) -> String {
                     };
                     let (ax, ay) = rot(r.x0, r.y0);
                     let (bx, _) = rot(r.x1, r.y1);
-                    Item { run: i, x0: ax.min(bx), x1: ax.max(bx), y: ay, size: r.size }
+                    Item { run: i, x0: ax.min(bx), x1: ax.max(bx), y: ay, size: r.size, drawn_y: ay }
                 })
                 .collect();
             level_straight_lines(runs, &members, &straight, &mut items);
@@ -165,6 +167,9 @@ fn median(mut v: Vec<f32>) -> f32 {
 fn layout_group(page: &PageRuns, mut items: Vec<Item>, out: &mut String) {
     let runs = &page.runs;
     // 1. lines
+    for it in &mut items {
+        it.drawn_y = it.y;
+    }
     let mut lines = form_lines(&mut items);
     if snap_scripts(&mut items, &lines) {
         lines = form_lines(&mut items);
@@ -179,10 +184,11 @@ fn layout_group(page: &PageRuns, mut items: Vec<Item>, out: &mut String) {
         let mut last: Option<Item> = None;
         for k in a..b {
             let it = items[k];
-            // drop exact duplicates (text drawn twice for a bold effect)
+            // drop exact duplicates (text drawn twice for a bold effect), by
+            // where they were drawn: a script moved onto the same text is not one
             if let Some(l) = last {
                 if (it.x0 - l.x0).abs() < 0.05 * it.size
-                    && (it.y - l.y).abs() < 0.05 * it.size
+                    && (it.drawn_y - l.drawn_y).abs() < 0.05 * it.size
                     && run_text(page, &runs[it.run]) == run_text(page, &runs[l.run])
                 {
                     continue;
@@ -322,7 +328,7 @@ fn snap_line(items: &mut [Item], from: (usize, usize), to: (usize, usize), lande
         let cover = |o: &Item| x1.min(o.x1) - x0.max(o.x0) > 0.6 * size && (o.y - y).abs() >= 1.15 * size.max(o.size);
         let blocked = || (first..last.max(first)).any(|m| Some(m) != base && cover(&items[m])) || landed.near(to.0, x0, x1).any(cover);
         if let Some(k) = base.filter(|_| !blocked()) {
-            landed.add(to.0, Item { run: 0, x0, x1, y, size });
+            landed.add(to.0, Item { run: 0, x0, x1, y, size, drawn_y: y });
             let y = items[k].y;
             for it in &mut items[i..j] {
                 it.y = y;
@@ -1461,6 +1467,29 @@ mod tests {
         // a superscript right over a subscript (TeX d with both) still joins the line
         let p = sized(&[("lrate =", 160.0, 165.0, 10.0), ("d", 197.6, 165.0, 10.0), ("-0.5", 202.8, 169.2, 7.0), ("model", 202.8, 162.1, 7.0), ("times rate", 223.0, 165.0, 10.0)]);
         assert_eq!(layout(&p), "lrate = d-0.5model times rate");
+    }
+
+    /// A small run moved onto the baseline of a larger run with the same text
+    /// at the same left edge is still printed: only text drawn twice at one
+    /// spot is a duplicate.
+    #[test]
+    fn small_run_moved_onto_same_text_is_kept() {
+        // the small copy has almost no advance and sits 4.2pt lower
+        let mut p = PageRuns::default();
+        push(&mut p, "ab", 100.0, 704.0, 112.0, 704.0, 12.0);
+        push(&mut p, "ab", 100.0, 699.8, 100.5, 699.8, 8.0);
+        push(&mut p, "next line", 100.0, 680.0, 145.0, 680.0, 10.0);
+        let text = layout(&p);
+        assert_eq!(text.matches("ab").count(), 2, "{text:?}");
+        assert!(text.ends_with("next line"), "{text:?}");
+        // the small copy is 4pt lower, after a run that ends where both start
+        let mut p = PageRuns::default();
+        push(&mut p, "zz", 215.0, 572.0, 225.0, 572.0, 10.0);
+        push(&mut p, "xyz", 225.0, 572.0, 240.0, 572.0, 10.0);
+        push(&mut p, "xyz", 225.0, 568.0, 235.5, 568.0, 7.0);
+        let text = layout(&p);
+        assert_eq!(text.matches("xyz").count(), 2, "{text:?}");
+        assert!(text.contains("zz"), "{text:?}");
     }
 
     /// Guard: lines after a drop cap are not pulled onto the cap's baseline.
