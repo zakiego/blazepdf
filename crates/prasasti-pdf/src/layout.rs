@@ -889,9 +889,10 @@ fn heading_under_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usi
 /// set over both columns (author blocks side by side over the gutter): the
 /// lowest gap above which every line sits on one side of the cut, none
 /// starts at the left edge of the column under it (the blocks are centred,
-/// the columns flush left), each side sits a blank line or more above its
-/// column, and below which the band still holds columns of three lines or
-/// more.
+/// the columns flush left), each side has two lines or more (a heading
+/// over each column is one line), each side sits a blank line or more
+/// above its column, and below which the band still holds columns of three
+/// lines or more.
 fn blocks_over_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usize, to: usize, bans: &mut Vec<Ban>) -> Option<usize> {
     let cut = vertical_cut(segs, &sorted[from..to], bans, 2)?;
     let med = median(sorted[from..to].iter().map(|&i| segs[i].size).collect()).max(1.0);
@@ -913,6 +914,17 @@ fn blocks_over_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usize
         });
         if !set_in {
             break;
+        }
+        // an author block is a name over an institute, while a heading over
+        // each column is one line: each side needs two lines or more
+        let two = [true, false].iter().all(|&left| {
+            let mut ls: Vec<usize> = piece.iter().filter(|&&i| side(left, i)).map(|&i| segs[i].line).collect();
+            ls.sort_unstable();
+            ls.dedup();
+            ls.len() >= 2
+        });
+        if !two {
+            continue;
         }
         let apart = [true, false].iter().all(|&left| {
             let low = piece.iter().filter(|&&i| side(left, i)).fold(f32::MAX, |m, &i| m.min(segs[i].y));
@@ -1633,6 +1645,23 @@ mod tests {
         assert!(out.starts_with(title), "title first:\n{out}");
         assert!(out.find("author2@example.org").unwrap() < out.find("Abstract").unwrap(), "authors after the abstract:\n{out}");
         assert!(out.ends_with(&body.join("\n")), "columns out of order:\n{out}");
+    }
+
+    /// A one-line heading centred over each of two columns, under a title
+    /// across the page: each heading stays at the top of its own column.
+    #[test]
+    fn column_headings_stay_with_their_columns() {
+        let title = "T1 A comparison of the two plans";
+        let (left, right) = ("Before the change", "After the change");
+        let centred = |t: &str, cx: f32, size: f32| cx - t.chars().count() as f32 * size * 0.25;
+        let out = layout(&page_of(&[
+            one(title, centred(title, 306.0, 16.0), 760.0, 16.0),
+            one(left, centred(left, 170.0, 12.0), 730.0, 12.0),
+            one(right, centred(right, 440.0, 12.0), 730.0, 12.0),
+            column("L", 50.0, 706.0, 10),
+            column("R", 320.0, 706.0, 10),
+        ]));
+        assert_eq!(out, format!("{title}\n{left}\n{}\n{right}\n{}", col_text("L", 10), col_text("R", 10)));
     }
 
     /// A two-line block at the left that starts one line below the top of a
