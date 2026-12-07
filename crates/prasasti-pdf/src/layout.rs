@@ -1080,4 +1080,45 @@ mod tests {
         turned(&mut p, "upside down two", 400.0, 112.0, 10.0, 180.0);
         assert_eq!(layout(&p), format!("{}\nupside down one\nupside down two", col_text("B", 3)));
     }
+
+    /// GUARD: header and footer first in the stream, single column.
+    #[test]
+    fn header_and_footer_drawn_first() {
+        let p = page_of(&[one("Page 3 of 12", 280.0, 40.0, 9.0), one("Running Header", 270.0, 760.0, 9.0), column("B", 72.0, 700.0, 5)]);
+        assert_eq!(layout(&p), format!("Running Header\n{}\nPage 3 of 12", col_text("B", 5)));
+    }
+
+    /// GUARD: a footer split left and right under a single column is one line.
+    #[test]
+    fn split_header_and_footer_single_column() {
+        let p = page_of(&[column("B", 72.0, 700.0, 5), one("Company Confidential", 72.0, 40.0, 9.0), one("Page 3 of 12", 480.0, 40.0, 9.0), one("Annual Report", 72.0, 760.0, 9.0), one("Section 4", 480.0, 760.0, 9.0)]);
+        assert_eq!(layout(&p), format!("Annual Report Section 4\n{}\nCompany Confidential Page 3 of 12", col_text("B", 5)));
+    }
+
+    /// GUARD: lines closer than normal leading, very small text, tiny columns.
+    #[test]
+    fn tight_and_tiny_text() {
+        let tight: Vec<(String, f32, f32, f32)> = (0..4).map(|i| (format!("tight line {}", i + 1), 72.0, 700.0 - 9.0 * i as f32, 10.0)).collect();
+        assert_eq!(layout(&page_of(&[tight])), "tight line 1\ntight line 2\ntight line 3\ntight line 4");
+        let tiny: Vec<(String, f32, f32, f32)> = (0..4).map(|i| (format!("tiny line {}", i + 1), 72.0, 700.0 - 1.0 * i as f32, 0.8)).collect();
+        assert_eq!(layout(&page_of(&[tiny])), "tiny line 1\ntiny line 2\ntiny line 3\ntiny line 4");
+        let col = |tag: &str, x: f32| -> Vec<(String, f32, f32, f32)> { (0..6).map(|i| (format!("{tag}{} aaaa bbbb cccc dddd eeee ffff gggg hhhh", i + 1), x, 700.0 - 0.6 * i as f32, 0.5)).collect() };
+        assert_eq!(layout(&page_of(&[col("L", 50.0), col("R", 80.0)])), format!("{}\n{}", col_text("L", 6), col_text("R", 6)));
+    }
+
+    /// GUARD: empty page, one word, runs of only spaces, runs with broken coordinates.
+    #[test]
+    fn degenerate_pages() {
+        assert_eq!(layout(&PageRuns::default()), "");
+        assert_eq!(layout(&sized(&[("word", 72.0, 700.0, 10.0)])), "word");
+        assert_eq!(layout(&sized(&[(" ", 72.0, 700.0, 10.0), ("   ", 72.0, 680.0, 10.0)])).trim(), "");
+        let mut p = sized(&[("ok text", 72.0, 700.0, 10.0)]);
+        push(&mut p, "nan", f32::NAN, 700.0, f32::NAN, 700.0, 10.0);
+        push(&mut p, "inf", f32::INFINITY, 650.0, f32::INFINITY, 650.0, 10.0);
+        push(&mut p, "zero", 200.0, 700.0, 200.0, 700.0, 10.0);
+        let text = layout(&p);
+        for word in ["ok text", "nan", "inf", "zero"] {
+            assert!(text.contains(word), "{word} missing from {text:?}");
+        }
+    }
 }

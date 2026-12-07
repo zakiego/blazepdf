@@ -136,6 +136,10 @@ mod tests {
         out
     }
 
+    fn form_xobject(content: &str, entries: &str) -> String {
+        format!("<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] {} /Resources << /Font << /F1 3 0 R >> >> /Length {} >>\nstream\n{}\nendstream", entries, content.len(), content)
+    }
+
     fn page_text(content: &str) -> String {
         pages_text(&[(content, "", "")], &[]).remove(0)
     }
@@ -269,5 +273,100 @@ mod tests {
         c.push_str("ET");
         let want = (1..=4).map(|l| (1..=8).map(|w| format!("w{l}x{w}")).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n");
         assert_eq!(page_text(&c), want);
+    }
+
+    /// GUARD: header and footer drawn first, through a form XObject.
+    #[test]
+    fn e2e_header_and_footer_in_a_form_xobject() {
+        let c = format!("q /Fm1 Do Q {}", body(72.0, 700.0, "B", 4));
+        let f = form_xobject("BT /F1 9 Tf 1 0 0 1 250 40 Tm (Page 3 of 12) Tj 1 0 0 1 72 760 Tm (Company Confidential) Tj ET", "");
+        let t = pages_text(&[(&c, "", "/XObject << /Fm1 6 0 R >>")], &[f]);
+        assert_eq!(t[0], format!("Company Confidential\n{}\nPage 3 of 12", body_text("B", 4)));
+    }
+
+    /// GUARD: a form with its own matrix, drawn inside nested q and cm. The form's
+    /// line lands at y = (300 + 10) * 2 - 100 = 520, between the body and the last line.
+    #[test]
+    fn e2e_form_matrix_and_nested_state() {
+        let c = format!("{} q 1 0 0 1 0 -100 cm q 2 0 0 2 0 0 cm /Fm1 Do Q Q BT /F1 10 Tf 72 500 Td (after form) Tj ET", body(72.0, 700.0, "B", 2));
+        let f = form_xobject("BT /F1 5 Tf 36 300 Td (inside form scaled) Tj ET", "/Matrix [1 0 0 1 0 10]");
+        let t = pages_text(&[(&c, "", "/XObject << /Fm1 6 0 R >>")], &[f]);
+        assert_eq!(t[0], format!("{}\ninside form scaled\nafter form", body_text("B", 2)));
+    }
+
+    /// GUARD: top-left origin, the way Chrome and Skia write pages.
+    #[test]
+    fn e2e_flipped_page_matrix() {
+        let c = "1 0 0 -1 0 792 cm BT /F1 10 Tf 1 0 0 -1 72 100 Tm (first line) Tj 1 0 0 -1 72 114 Tm (second line) Tj 1 0 0 -1 72 760 Tm (footer line) Tj 1 0 0 -1 72 128 Tm (third line) Tj ET";
+        assert_eq!(page_text(c), "first line\nsecond line\nthird line\nfooter line");
+    }
+
+    /// GUARD: pages with /Rotate whose text is turned to read upright on screen.
+    #[test]
+    fn e2e_rotated_pages() {
+        let up = "BT /F1 10 Tf 0 1 -1 0 100 72 Tm (rotated first) Tj 0 1 -1 0 114 72 Tm (rotated second) Tj 0 1 -1 0 128 72 Tm (rotated third) Tj ET";
+        let down = "BT /F1 10 Tf 0 -1 1 0 500 720 Tm (down first) Tj 0 -1 1 0 486 720 Tm (down second) Tj ET";
+        let t = pages_text(&[(up, "/Rotate 90", ""), (down, "/Rotate 270", "")], &[]);
+        assert_eq!(t, vec!["rotated first\nrotated second\nrotated third".to_string(), "down first\ndown second".to_string()]);
+    }
+
+    /// GUARD: footer first, body bottom to top, header last in the stream.
+    #[test]
+    fn e2e_reverse_stream_order() {
+        let c = "BT /F1 10 Tf 1 0 0 1 250 40 Tm (Page 1) Tj 1 0 0 1 72 676 Tm (line three) Tj 1 0 0 1 72 688 Tm (line two) Tj 1 0 0 1 72 700 Tm (line one) Tj 1 0 0 1 72 760 Tm (Header) Tj ET";
+        assert_eq!(page_text(c), "Header\nline one\nline two\nline three\nPage 1");
+    }
+
+    /// GUARD: no content, only spaces, one word, operators but no text.
+    #[test]
+    fn e2e_empty_and_tiny_pages() {
+        let t = pages_text(&[("", "", ""), ("BT /F1 10 Tf 72 700 Td ( ) Tj 0 -12 Td (   ) Tj ET", "", ""), ("BT /F1 10 Tf 72 700 Td (word) Tj ET", "", ""), ("BT ET q Q", "", "")], &[]);
+        assert_eq!(t.len(), 4);
+        assert_eq!(t[0], "");
+        assert_eq!(t[1].trim(), "");
+        assert_eq!(t[2], "word");
+        assert_eq!(t[3], "");
+    }
+
+    /// GUARD: every way to start a new line.
+    #[test]
+    fn e2e_line_operators() {
+        let c = "BT /F1 10 Tf 12 TL 72 700 Td (one) Tj T* (two) Tj (three) ' 0 0 (four) \" 0 -14 TD (five) Tj T* (six) Tj ET";
+        assert_eq!(page_text(c), "one\ntwo\nthree\nfour\nfive\nsix");
+    }
+
+    /// GUARD: a table whose cells were written column by column.
+    #[test]
+    fn e2e_table_written_column_by_column() {
+        let mut c = String::from("BT /F1 10 Tf ");
+        for (ci, col) in [["Item", "Widget", "Gadget"], ["Qty", "2", "14"], ["Price", "10.00", "5.50"]].iter().enumerate() {
+            for (ri, cell) in col.iter().enumerate() {
+                c.push_str(&format!("1 0 0 1 {} {} Tm ({cell}) Tj ", 72 + 120 * ci, 700 - 16 * ri));
+            }
+        }
+        c.push_str("ET");
+        assert_eq!(page_text(&c), "Item Qty Price\nWidget 2 10.00\nGadget 14 5.50");
+    }
+
+    /// GUARD: text in render mode 3 (the invisible layer of a scan) is extracted.
+    #[test]
+    fn e2e_invisible_text_is_extracted() {
+        let c = "BT /F1 10 Tf 3 Tr 72 700 Td (invisible ocr text) Tj 0 Tr 0 -12 Td (visible text) Tj ET";
+        assert_eq!(page_text(c), "invisible ocr text\nvisible text");
+    }
+
+    /// GUARD: 300 nested q. Text after the matching Q is back in place.
+    #[test]
+    fn e2e_deep_state_nesting() {
+        let mut c = String::new();
+        for _ in 0..300 {
+            c.push_str("q 1 0 0 1 0 -1 cm ");
+        }
+        c.push_str("BT /F1 10 Tf 72 700 Td (deep text) Tj ET ");
+        for _ in 0..300 {
+            c.push_str("Q ");
+        }
+        c.push_str("BT /F1 10 Tf 72 500 Td (after restore) Tj ET BT /F1 10 Tf 72 450 Td (last line) Tj ET");
+        assert_eq!(page_text(&c), "after restore\nlast line\ndeep text");
     }
 }
