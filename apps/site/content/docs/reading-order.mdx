@@ -18,9 +18,23 @@ Letters that share a baseline form a line. Within a line, a gap wider than about
 
 Segments are then ordered by cutting the page into regions. A vertical cut is only taken where both sides look like real columns: wide segments, stacked over several lines. So a two-column article reads the whole left column, then the whole right one.
 
+## Headers, footers and page numbers
+
+A title, a running header or a footer that runs across both columns usually doesn't stop the columns from being found. prasasti looks for the band of the page that holds the columns, even when there's a full-width line above it and another below. The header comes first, then the left column, then the right column, then the footer. A page number centred in the gutter between the columns belongs to neither of them, so it comes after both.
+
 ## Tables
 
-The same rule keeps tables together. Table cells are narrow and sit side by side, so they don't look like columns and no vertical cut goes through them. Each row comes back as one line, with its cells in order from left to right.
+Table cells with short values (names, numbers, prices) are narrow, so they never look like columns and no vertical cut goes through them. Each row comes back as one line, with its cells in order from left to right.
+
+Cells that hold whole sentences are wide enough to look like columns. Those still read row by row when the cells on each row share a baseline and the rows are spaced further apart than lines of text, the way most tables are set.
+
+## A date beside a heading
+
+A CV or a report often has a date or a value at the right end of a row, set apart by a wide gap: an employer on the left, the years on the right. The two sides share their baselines and the right side has one entry per heading, so prasasti reads them as rows, not as a second column. The date stays on the line of the heading it belongs to. The same goes for dates on the left of each entry, for a date with a place under it, and for short values of different widths set flush right on three or more rows. When the same page also has a block in two columns, such as a list of skills, the dates stay on their rows, also for an entry that comes after the block, and a block of three rows or more still reads one column after the other. A heading under the block comes after both of its columns when it is at least as large as the text of the block, sits closer to its own text than to the block, and has two or more lines of text close under it.
+
+## Superscripts and subscripts
+
+A superscript or a footnote marker sits higher than the text around it, and a subscript sits lower. prasasti puts each one back on the line of the text it touches, so `E = mc2` comes out as one line instead of a `2` on a line of its own.
 
 ## Text stored out of order
 
@@ -29,6 +43,40 @@ Some files write the bottom of the page first, or draw each line in a shuffled o
 ## Words without spaces
 
 Some programs place every word on its own and never write a space character. prasasti puts the spaces back by comparing the gap between two words with the width of a space in that font.
+
+## Scanned pages
+
+The text layer of a scanned page is rarely straight. When the text is drawn at an angle of a few degrees, prasasti turns the page back by the typical angle of its text before it forms lines, so the lines keep their order and the words of each line stay together. Lines drawn exactly straight on the same page, such as the short lines of an OCR text layer or a footer added later, turn with the page too, and each of them stays one line. Text turned on its side or upside down is read on its own, after the upright text.
+
+## Limits
+
+Some layouts can't be told apart from the position of the text alone, so they don't come out the way a person would read them.
+
+- A footer split into a left piece and a right piece under two columns: each piece comes out after the column above it.
+- A table whose rows are as close as lines of text, or most of whose cells fill their column, can read column by column.
+- A narrow table or a figure beside a column of text: the table rows and the text lines are interleaved.
+- A cell centred vertically beside a cell of two lines comes out between those two lines.
+- A drop cap comes out on the line that shares its baseline, not at the start of the paragraph.
+- Text turned on its side, such as a stamp in the margin, comes after all the upright text instead of where it sits on the page.
+- Columns under many separate full-width blocks, such as the first page of a paper with a title, authors, affiliations, an abstract and a footnote, can still come out line by line.
+- Author blocks in two rows over two columns come before the columns, but the lines of one row can mix with the lines of the other.
+- Only two rows with a date set flush right look like a full column beside a column of two lines, so those two dates come out after the rest of the page.
+- A note beside a paragraph that sits exactly on one of its baselines is read as part of that line.
+- One-line list items set in from the edge of a column, with a blank line between them and each on a baseline of the other column, can split both columns into pieces of a few lines.
+- Three or more short lines set flush right beside a block of text, such as an invoice number, a date and payment terms beside the address of a letterhead, are read as values on the rows of that block.
+- A letterhead set right above a table, with no full-width text between them, can be read across, or the first cell of the table's header row can come out before the right-hand block of the letterhead.
+- A single entry with a date over a place looks the same as a letterhead when nothing sets it apart: no heading above it with extra space under the heading, no bullet under it that runs across the page, and no other entry on the page whose bullets do. The date and the place then come after the lines beside them. The same goes for two rows of labels and values right under a heading at the normal line spacing, which can come out as all the labels, then all the values.
+- Two or more columns of short one-line items, a few words each and more than two and a half times the font size apart, can have their columns read across. So can three columns of cards of two lines.
+- Two rows of two columns under a heading, such as a short list of skills at the end of a page, are read across, one row at a time.
+- Entries with three rows of long values beside their labels, such as a name, a role and a team on the left and a date, a place and a contract at the right, can come out as all the labels, then all the values.
+- Pairs of a label and a value on each row of a form, as close as lines of text, can come out as all the labels, then all the values.
+- Entries made of a heading and a single line under it, with a date beside each heading, can lose their dates to the end of the page when the entries follow each other closely (dates closer than two and a half times the font size). Dates of clearly different widths set flush right still stay on their rows.
+- A line centred over three or more columns, such as a byline or an affiliation, comes out after the first column when it sits less than twice the font size above the columns. A footer that runs under some of the columns but not all of them can also come out between the columns.
+- The last paragraph of the left column, one or two lines after a blank line, can be taken for a heading and come out after the right column when full-width text follows close under it.
+- A letterhead whose name is set larger than its address, or with text right under it, can have its address read across together with the lines beside it, such as an invoice number and a date.
+- A heading under a block in two columns comes out before the right column when it is smaller than the text of the block, sits closer to the block than to its own text, or has a single line or widely spaced table rows under it.
+- Two signature blocks side by side, three short lines each with room for the signature, are read across, one line of each block at a time.
+- Author blocks over two columns that start flush with the left edge of each column, or sit less than twice the font size above the columns, can put the second author after the whole left column.
 
 ## How well it works
 

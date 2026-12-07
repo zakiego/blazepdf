@@ -95,26 +95,32 @@ mod tests {
 
     /// Build a minimal PDF with the given page content streams.
     pub(crate) fn make_pdf(pages: &[&str]) -> Vec<u8> {
+        make_pdf_ext(&pages.iter().map(|c| (*c, "", "")).collect::<Vec<_>>(), &[])
+    }
+
+    /// Like `make_pdf`, with extra page entries, extra resources and extra objects.
+    /// pages: (content stream, page dictionary entries, resource entries).
+    /// `extra` objects are numbered from `4 + 2 * pages.len()`.
+    fn make_pdf_ext(pages: &[(&str, &str, &str)], extra: &[String]) -> Vec<u8> {
         let mut out = b"%PDF-1.7\n".to_vec();
-        let mut offsets = Vec::new();
         let n = pages.len();
-        // 1: catalog, 2: pages, 3: font, then page/content pairs
+        // 1: catalog, 2: pages, 3: font, then page/content pairs, then `extra`
         let mut objs: Vec<String> = vec![
             "<< /Type /Catalog /Pages 2 0 R >>".into(),
-            format!(
-                "<< /Type /Pages /Count {} /Kids [{}] >>",
-                n,
-                (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect::<Vec<_>>().join(" ")
-            ),
+            format!("<< /Type /Pages /Count {} /Kids [{}] >>", n, (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect::<Vec<_>>().join(" ")),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
         ];
-        for (i, c) in pages.iter().enumerate() {
+        for (i, (content, page, resources)) in pages.iter().enumerate() {
             objs.push(format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] {} /Resources << /Font << /F1 3 0 R >> {} >> /Contents {} 0 R >>",
+                page,
+                resources,
                 5 + 2 * i
             ));
-            objs.push(format!("<< /Length {} >>\nstream\n{}\nendstream", c.len(), c));
+            objs.push(format!("<< /Length {} >>\nstream\n{}\nendstream", content.len(), content));
         }
+        objs.extend(extra.iter().cloned());
+        let mut offsets = Vec::new();
         for (i, o) in objs.iter().enumerate() {
             offsets.push(out.len());
             out.extend_from_slice(format!("{} 0 obj\n{}\nendobj\n", i + 1, o).as_bytes());
@@ -128,6 +134,34 @@ mod tests {
             format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", objs.len() + 1, xref).as_bytes(),
         );
         out
+    }
+
+    fn form_xobject(content: &str, entries: &str) -> String {
+        format!("<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] {} /Resources << /Font << /F1 3 0 R >> >> /Length {} >>\nstream\n{}\nendstream", entries, content.len(), content)
+    }
+
+    fn page_text(content: &str) -> String {
+        pages_text(&[(content, "", "")], &[]).remove(0)
+    }
+
+    fn pages_text(pages: &[(&str, &str, &str)], extra: &[String]) -> Vec<String> {
+        Document::from_bytes(make_pdf_ext(pages, extra)).unwrap().extract_text()
+    }
+
+    const FILL: &str = "lorem ipsum dolor sit amet consectetur elit";
+
+    /// `n` lines of 10pt text at `x`, 12pt apart, one `Tm` each.
+    fn body(x: f32, top: f32, tag: &str, n: usize) -> String {
+        let mut s = String::from("BT /F1 10 Tf ");
+        for i in 0..n {
+            s.push_str(&format!("1 0 0 1 {} {} Tm ({}{} {FILL}) Tj ", x, top - 12.0 * i as f32, tag, i + 1));
+        }
+        s.push_str("ET ");
+        s
+    }
+
+    fn body_text(tag: &str, n: usize) -> String {
+        (0..n).map(|i| format!("{tag}{} {FILL}", i + 1)).collect::<Vec<_>>().join("\n")
     }
 
     #[test]
@@ -179,5 +213,204 @@ mod tests {
         let t = doc.extract_text();
         assert_eq!(t[0], "first\nsecond\nthird");
         assert_eq!(t[1], "one two");
+    }
+
+    /// Used to fail: the dates came out after the last line.
+    #[test]
+    fn e2e_right_aligned_dates() {
+        let mut c = String::from("BT /F1 12 Tf 1 0 0 1 51 730 Tm (Studies) Tj /F1 10 Tf ");
+        let mut y = 714.0;
+        for (name, date, lines) in [("Northfield Institute", "Feb 2021 - Present", 3), ("Eastbrook Academy", "Sep 2015 - Jun 2019", 4), ("Summer Programme run by Four Partner Schools", "Apr 2018 - Oct 2018", 2)] {
+            c.push_str(&format!("1 0 0 1 51 {y} Tm ({name}) Tj 1 0 0 1 470 {y} Tm ({date}) Tj "));
+            for k in 1..lines {
+                c.push_str(&format!("1 0 0 1 51 {} Tm (- detail {k} of this entry) Tj ", y - 14.0 * k as f32));
+            }
+            y -= 14.0 * lines as f32 + 4.0;
+        }
+        c.push_str("ET");
+        assert_eq!(
+            page_text(&c),
+            "Studies\n\
+             Northfield Institute Feb 2021 - Present\n\
+             - detail 1 of this entry\n\
+             - detail 2 of this entry\n\
+             Eastbrook Academy Sep 2015 - Jun 2019\n\
+             - detail 1 of this entry\n\
+             - detail 2 of this entry\n\
+             - detail 3 of this entry\n\
+             Summer Programme run by Four Partner Schools Apr 2018 - Oct 2018\n\
+             - detail 1 of this entry"
+        );
+    }
+
+    /// Dates beside their entries stay on their rows when a two-column skills
+    /// block follows on the same page.
+    #[test]
+    fn e2e_dated_entries_and_a_two_column_block() {
+        let mut c = String::from("BT /F1 12 Tf 1 0 0 1 51 730 Tm (Studies) Tj /F1 10 Tf ");
+        let mut want = vec!["Studies".to_string()];
+        let mut y = 712;
+        for (name, date) in [("Northfield Institute", "Feb 2021 - Present"), ("Eastbrook Academy", "Sep 2015 - Jun 2019"), ("Four Partner Schools", "Apr 2018 - Oct 2018")] {
+            c.push_str(&format!("1 0 0 1 51 {y} Tm ({name}) Tj 1 0 0 1 470 {y} Tm ({date}) Tj "));
+            c.push_str(&format!("1 0 0 1 51 {} Tm (- Grade: A in every course) Tj 1 0 0 1 51 {} Tm (- Focus: number theory) Tj ", y - 13, y - 26));
+            want.extend([format!("{name} {date}"), "- Grade: A in every course".into(), "- Focus: number theory".into()]);
+            y -= 45;
+        }
+        c.push_str("/F1 12 Tf 1 0 0 1 51 560 Tm (Skills) Tj /F1 10 Tf ");
+        want.push("Skills".into());
+        for i in 0..5 {
+            c.push_str(&format!("1 0 0 1 51 {y} Tm (- left skill number {n} with detail) Tj 1 0 0 1 310 {y} Tm (- right skill number {n} with detail) Tj ", y = 542 - 13 * i, n = i + 1));
+        }
+        c.push_str("ET");
+        want.extend((1..=5).map(|n| format!("- left skill number {n} with detail")));
+        want.extend((1..=5).map(|n| format!("- right skill number {n} with detail")));
+        assert_eq!(page_text(&c), want.join("\n"));
+    }
+
+    /// Entries with a date over a place at a tab stop, each followed by two
+    /// bullets long enough to cross under the dates: every date and place
+    /// stays on its row instead of being cut into a column of its own.
+    #[test]
+    fn e2e_date_over_place_between_long_bullets() {
+        let bullet = "- built and shipped the thing for every team in the company and then measured it for a full year afterwards";
+        let mut c = String::from("BT /F1 12 Tf 1 0 0 1 51 740 Tm (Experience) Tj /F1 10 Tf ");
+        let mut want = vec!["Experience".to_string()];
+        let mut y = 716;
+        for (name, role, date, place) in [("Northfield Institute", "Research Assistant", "Feb 2021 - Present", "Springfield, Ohio"), ("Eastbrook Academy of Arts", "Teaching Fellow", "Sep 2015 - Jun 2019", "Lakeside, Vermont"), ("Four Partner Schools", "Visiting Tutor", "Apr 2018 - Oct 2018", "Remote")] {
+            c.push_str(&format!("1 0 0 1 51 {y} Tm ({name}) Tj 1 0 0 1 430 {y} Tm ({date}) Tj "));
+            c.push_str(&format!("1 0 0 1 51 {r} Tm ({role}) Tj 1 0 0 1 430 {r} Tm ({place}) Tj ", r = y - 13));
+            c.push_str(&format!("1 0 0 1 51 {} Tm ({bullet}) Tj 1 0 0 1 51 {} Tm ({bullet}) Tj ", y - 26, y - 39));
+            want.extend([format!("{name} {date}"), format!("{role} {place}"), bullet.into(), bullet.into()]);
+            y -= 62;
+        }
+        c.push_str("ET");
+        assert_eq!(page_text(&c), want.join("\n"));
+    }
+
+    /// Used to fail: the columns came out interleaved.
+    #[test]
+    fn e2e_columns_between_header_and_footer() {
+        let header = "Annual Report 2025 - Section 4: Financial Statements and Notes to the Accounts";
+        let footer = "Company Confidential - Internal Use Only - Do Not Distribute - Page 3 of 12";
+        let c = format!("BT /F1 9 Tf 1 0 0 1 150 760 Tm ({header}) Tj ET {} {} BT /F1 9 Tf 1 0 0 1 150 40 Tm ({footer}) Tj ET", body(50.0, 700.0, "L", 5), body(320.0, 700.0, "R", 5));
+        assert_eq!(page_text(&c), format!("{header}\n{}\n{}\n{footer}", body_text("L", 5), body_text("R", 5)));
+    }
+
+    /// Used to fail: "2\nE = mc is famous\nH2O is water\nplain line".
+    #[test]
+    fn e2e_superscript_and_subscript_rise() {
+        let c = "BT /F1 10 Tf 72 700 Td (E = mc) Tj 4 Ts /F1 7 Tf (2) Tj 0 Ts /F1 10 Tf ( is famous) Tj 0 -12 Td (H) Tj -2.5 Ts /F1 7 Tf (2) Tj 0 Ts /F1 10 Tf (O is water) Tj 0 -12 Td (plain line) Tj ET";
+        assert_eq!(page_text(c), "E = mc2 is famous\nH2O is water\nplain line");
+    }
+
+    /// Used to fail: every line came out as its right part, then its left part.
+    #[test]
+    fn e2e_skewed_scan_with_one_run_per_word() {
+        let mut c = String::from("BT /F1 10 Tf ");
+        let (s, co) = (1.0f64.to_radians().sin(), 1.0f64.to_radians().cos());
+        for line in 0..4 {
+            for w in 0..8 {
+                let (x, y) = (72.0 + 55.0 * w as f64, 700.0 - 12.0 * line as f64);
+                c.push_str(&format!("{co:.5} {s:.5} {:.5} {co:.5} {:.2} {:.2} Tm (w{}x{}) Tj ", -s, x * co - y * s, x * s + y * co, line + 1, w + 1));
+            }
+        }
+        c.push_str("ET");
+        let want = (1..=4).map(|l| (1..=8).map(|w| format!("w{l}x{w}")).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n");
+        assert_eq!(page_text(&c), want);
+    }
+
+    /// Guard: header and footer drawn first, through a form XObject.
+    #[test]
+    fn e2e_header_and_footer_in_a_form_xobject() {
+        let c = format!("q /Fm1 Do Q {}", body(72.0, 700.0, "B", 4));
+        let f = form_xobject("BT /F1 9 Tf 1 0 0 1 250 40 Tm (Page 3 of 12) Tj 1 0 0 1 72 760 Tm (Company Confidential) Tj ET", "");
+        let t = pages_text(&[(&c, "", "/XObject << /Fm1 6 0 R >>")], &[f]);
+        assert_eq!(t[0], format!("Company Confidential\n{}\nPage 3 of 12", body_text("B", 4)));
+    }
+
+    /// Guard: a form with its own matrix, drawn inside nested q and cm. The form's
+    /// line lands at y = (300 + 10) * 2 - 100 = 520, between the body and the last line.
+    #[test]
+    fn e2e_form_matrix_and_nested_state() {
+        let c = format!("{} q 1 0 0 1 0 -100 cm q 2 0 0 2 0 0 cm /Fm1 Do Q Q BT /F1 10 Tf 72 500 Td (after form) Tj ET", body(72.0, 700.0, "B", 2));
+        let f = form_xobject("BT /F1 5 Tf 36 300 Td (inside form scaled) Tj ET", "/Matrix [1 0 0 1 0 10]");
+        let t = pages_text(&[(&c, "", "/XObject << /Fm1 6 0 R >>")], &[f]);
+        assert_eq!(t[0], format!("{}\ninside form scaled\nafter form", body_text("B", 2)));
+    }
+
+    /// Guard: top-left origin, the way Chrome and Skia write pages.
+    #[test]
+    fn e2e_flipped_page_matrix() {
+        let c = "1 0 0 -1 0 792 cm BT /F1 10 Tf 1 0 0 -1 72 100 Tm (first line) Tj 1 0 0 -1 72 114 Tm (second line) Tj 1 0 0 -1 72 760 Tm (footer line) Tj 1 0 0 -1 72 128 Tm (third line) Tj ET";
+        assert_eq!(page_text(c), "first line\nsecond line\nthird line\nfooter line");
+    }
+
+    /// Guard: pages with /Rotate whose text is turned to read upright on screen.
+    #[test]
+    fn e2e_rotated_pages() {
+        let up = "BT /F1 10 Tf 0 1 -1 0 100 72 Tm (rotated first) Tj 0 1 -1 0 114 72 Tm (rotated second) Tj 0 1 -1 0 128 72 Tm (rotated third) Tj ET";
+        let down = "BT /F1 10 Tf 0 -1 1 0 500 720 Tm (down first) Tj 0 -1 1 0 486 720 Tm (down second) Tj ET";
+        let t = pages_text(&[(up, "/Rotate 90", ""), (down, "/Rotate 270", "")], &[]);
+        assert_eq!(t, vec!["rotated first\nrotated second\nrotated third".to_string(), "down first\ndown second".to_string()]);
+    }
+
+    /// Guard: footer first, body bottom to top, header last in the stream.
+    #[test]
+    fn e2e_reverse_stream_order() {
+        let c = "BT /F1 10 Tf 1 0 0 1 250 40 Tm (Page 1) Tj 1 0 0 1 72 676 Tm (line three) Tj 1 0 0 1 72 688 Tm (line two) Tj 1 0 0 1 72 700 Tm (line one) Tj 1 0 0 1 72 760 Tm (Header) Tj ET";
+        assert_eq!(page_text(c), "Header\nline one\nline two\nline three\nPage 1");
+    }
+
+    /// Guard: no content, only spaces, one word, operators but no text.
+    #[test]
+    fn e2e_empty_and_tiny_pages() {
+        let t = pages_text(&[("", "", ""), ("BT /F1 10 Tf 72 700 Td ( ) Tj 0 -12 Td (   ) Tj ET", "", ""), ("BT /F1 10 Tf 72 700 Td (word) Tj ET", "", ""), ("BT ET q Q", "", "")], &[]);
+        assert_eq!(t.len(), 4);
+        assert_eq!(t[0], "");
+        assert_eq!(t[1].trim(), "");
+        assert_eq!(t[2], "word");
+        assert_eq!(t[3], "");
+    }
+
+    /// Guard: every way to start a new line.
+    #[test]
+    fn e2e_line_operators() {
+        let c = "BT /F1 10 Tf 12 TL 72 700 Td (one) Tj T* (two) Tj (three) ' 0 0 (four) \" 0 -14 TD (five) Tj T* (six) Tj ET";
+        assert_eq!(page_text(c), "one\ntwo\nthree\nfour\nfive\nsix");
+    }
+
+    /// Guard: a table whose cells were written column by column.
+    #[test]
+    fn e2e_table_written_column_by_column() {
+        let mut c = String::from("BT /F1 10 Tf ");
+        for (ci, col) in [["Item", "Widget", "Gadget"], ["Qty", "2", "14"], ["Price", "10.00", "5.50"]].iter().enumerate() {
+            for (ri, cell) in col.iter().enumerate() {
+                c.push_str(&format!("1 0 0 1 {} {} Tm ({cell}) Tj ", 72 + 120 * ci, 700 - 16 * ri));
+            }
+        }
+        c.push_str("ET");
+        assert_eq!(page_text(&c), "Item Qty Price\nWidget 2 10.00\nGadget 14 5.50");
+    }
+
+    /// Guard: text in render mode 3 (the invisible layer of a scan) is extracted.
+    #[test]
+    fn e2e_invisible_text_is_extracted() {
+        let c = "BT /F1 10 Tf 3 Tr 72 700 Td (invisible ocr text) Tj 0 Tr 0 -12 Td (visible text) Tj ET";
+        assert_eq!(page_text(c), "invisible ocr text\nvisible text");
+    }
+
+    /// Guard: 300 nested q. Text after the matching Q is back in place.
+    #[test]
+    fn e2e_deep_state_nesting() {
+        let mut c = String::new();
+        for _ in 0..300 {
+            c.push_str("q 1 0 0 1 0 -1 cm ");
+        }
+        c.push_str("BT /F1 10 Tf 72 700 Td (deep text) Tj ET ");
+        for _ in 0..300 {
+            c.push_str("Q ");
+        }
+        c.push_str("BT /F1 10 Tf 72 500 Td (after restore) Tj ET BT /F1 10 Tf 72 450 Td (last line) Tj ET");
+        assert_eq!(page_text(&c), "after restore\nlast line\ndeep text");
     }
 }

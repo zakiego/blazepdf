@@ -113,7 +113,7 @@ uv run --project bench bench/compare.py
 
 ## How the reading order works
 
-Runs on the same baseline form lines, and a line splits into segments at gaps wider than about one em. Segments are then ordered by a restricted XY-cut: a vertical cut is only taken where both sides look like real columns (wide segments over several lines). That keeps table rows together while two-column articles still read left column first. Spaces between separately placed words are inferred from the gap and the font's space width.
+Runs on the same baseline form lines, and a line splits into segments at gaps wider than about one em. Superscripts and subscripts join the line of the text they touch, and a slightly skewed scan is turned straight first. Segments are then ordered by a restricted XY-cut: a vertical cut is only taken where both sides look like real columns (wide segments over several lines), and a full-width header or footer around the columns doesn't block it. When the two sides share their baselines the way table rows or a date beside a heading do, they stay on one line. That keeps table rows and dated entries together while two-column articles still read left column first. Spaces between separately placed words are inferred from the gap and the font's space width.
 
 ## License
 
