@@ -76,7 +76,8 @@ Tags are followed only as far as they can be checked:
 
 - Tags that put two blocks in the wrong order once or twice on a page, such as a right column tagged before the left one, pass the check, since a figure or a table placed where the text mentions it looks the same.
 - Replacement text stored with the tags, for a formula or an abbreviation, isn't used, and neither is the description of a figure. The text drawn on the page is.
-- Right-to-left and vertical text usually fail the check, so those pages are read by position.
+- Inside a block, the order the text is drawn in is checked too. A block whose text is turned or vertical, drawn right to left, or drawn out of order, such as a formula drawn one font at a time, is read by position, and so is a printed line the tags cut in two with the second part first. The blocks around it still follow the tags.
+- The order between blocks of turned or vertical text isn't checked, so wrong tags there are followed.
 
 Some layouts can't be told apart from the position of the text alone, so they don't come out the way a person would read them.
 

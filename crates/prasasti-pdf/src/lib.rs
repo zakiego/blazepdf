@@ -812,6 +812,174 @@ mod tests {
         assert_eq!((auto.as_str(), tags.as_str()), (geometry.as_str(), geometry.as_str()));
     }
 
+    /// Lines of one or two characters: what a word cut into pieces looks like.
+    fn short_lines(s: &str) -> usize {
+        s.lines().filter(|l| (1..=2).contains(&l.trim().chars().count())).count()
+    }
+
+    // review-2-1 finding 1: text that isn't upright, in tag order
+
+    #[test]
+    fn tags_turned_lines_one_block_each() {
+        let c: String = ["rotated first line", "rotated second line", "rotated third line"]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| format!("/P <</MCID {i}>> BDC BT /F1 10 Tf 0 1 -1 0 {} 72 Tm ({t}) Tj ET EMC\n", 100 + 14 * i))
+            .collect();
+        let d = Document::from_bytes(make_pdf_cat(TAG_CAT, &[(&c, "/Rotate 90", "")], &[tree(&[("P", vec![0]), ("P", vec![1]), ("P", vec![2])])])).unwrap();
+        let t = |o| d.page_text_with(0, &TextOptions::with_order(o)).unwrap();
+        assert_eq!(t(Order::Geometry).lines().count(), 3, "{}", t(Order::Geometry));
+        assert_eq!(t(Order::Auto), t(Order::Geometry));
+        assert_eq!(t(Order::Tags).lines().count(), 3, "{}", t(Order::Tags));
+    }
+
+    #[test]
+    fn tags_turned_kerned_lines_stay_whole() {
+        let c = "/P <</MCID 0>> BDC BT /F1 10 Tf 0 1 -1 0 100 72 Tm [(rota) -80 (ted fi) 60 (rst li) -90 (ne)] TJ ET EMC\n\
+                 /P <</MCID 1>> BDC BT /F1 10 Tf 0 1 -1 0 114 72 Tm [(sec) -80 (ond li) 70 (ne)] TJ ET EMC\n";
+        let d = Document::from_bytes(make_pdf_cat(TAG_CAT, &[(c, "/Rotate 90", "")], &[tree(&[("P", vec![0]), ("P", vec![1])])])).unwrap();
+        let t = |o| d.page_text_with(0, &TextOptions::with_order(o)).unwrap();
+        let geometry = t(Order::Geometry);
+        assert_eq!(geometry.lines().count(), 2, "{geometry}");
+        assert_eq!(t(Order::Auto), geometry);
+        assert_eq!(t(Order::Tags), geometry);
+    }
+
+    #[test]
+    fn tags_turned_heads_in_an_upright_page() {
+        // a table whose column heads run up the page (NIST SP 800-63B, Table 10-1)
+        let mut c = String::new();
+        let heads = ["Memorized secrets", "Look-up Secrets", "Out of Band"];
+        for (i, h) in heads.iter().enumerate() {
+            c.push_str(&format!("/TH <</MCID {i}>> BDC BT /F1 10 Tf 0 1 -1 0 {} 600 Tm [({}) -60 ({})] TJ ET EMC\n", 200 + 40 * i, &h[..4], &h[4..]));
+        }
+        let mut body = Vec::new();
+        for i in 0..20u32 {
+            let t = format!("Body line {i} of the page with enough letters to count");
+            c.push_str(&tl(3 + i, 72.0, 560.0 - 12.0 * i as f32, &t));
+            body.push(t);
+        }
+        let t = tree(&[("TH", vec![0]), ("TH", vec![1]), ("TH", vec![2]), ("P", (3..23).collect())]);
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[t]);
+        for h in heads {
+            assert!(geometry.contains(h), "{geometry}");
+            assert!(auto.contains(h), "{auto}");
+            assert!(tags.contains(h), "{tags}");
+        }
+        assert_eq!(short_lines(&auto), 0, "{auto}");
+        assert_eq!(short_lines(&tags), 0, "{tags}");
+    }
+
+    #[test]
+    fn tags_vertical_font_kerned_line_stays_whole() {
+        // Identity-V: two vertical lines, each drawn with a kerned TJ array in a
+        // form (the page's resources can only name F1), right line first
+        let font = "<< /Type /Font /Subtype /Type0 /BaseFont /Vert /Encoding /Identity-V /DescendantFonts [7 0 R] /ToUnicode 8 0 R >>";
+        let cid = "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Vert /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>";
+        let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /U def 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfrange <0041> <005A> <0041> endbfrange endcmap CMapName currentdict /CMap defineresource pop end end";
+        let cmap = format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len());
+        let form = |c: &str| format!("<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << /Font << /F2 9 0 R >> >> /Length {} >>\nstream\n{c}\nendstream", c.len());
+        let f0 = form("BT /F2 10 Tf 1 0 0 1 300 700 Tm [<00410042> 50 <00430044> -40 <0045>] TJ ET");
+        let f1 = form("BT /F2 10 Tf 1 0 0 1 280 700 Tm [<0046> 30 <00470048>] TJ ET");
+        let c = "/P <</MCID 0>> BDC /Fm0 Do EMC /P <</MCID 1>> BDC /Fm1 Do EMC";
+        let t = tree(&[("P", vec![0]), ("P", vec![1])]);
+        let (auto, geometry, tags) = orders(TAG_CAT, c, "/XObject << /Fm0 10 0 R /Fm1 11 0 R >>", &[t, cid.into(), cmap, font.into(), f0, f1]);
+        assert!(geometry.contains("ABCDE") && geometry.contains("FGH"), "{geometry}");
+        for s in [&auto, &tags] {
+            assert!(s.contains("ABCDE") && s.contains("FGH"), "{s}");
+            assert_eq!(short_lines(s), 0, "{s}");
+        }
+    }
+
+    // review-2-1 finding 2: drawing order inside a block followed blind
+
+    #[test]
+    fn tags_one_sequence_drawn_shuffled() {
+        let order = [3, 0, 6, 1, 7, 2, 5, 4];
+        let body: String = order.iter().map(|i| format!("BT /F1 10 Tf 1 0 0 1 72 {} Tm (line {i} text) Tj ET\n", 700 - 12 * i)).collect();
+        let c = format!("/P <</MCID 0>> BDC\n{body}EMC\n");
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[tree(&[("P", vec![0])])]);
+        assert_eq!(geometry, (0..8).map(|i| format!("line {i} text")).collect::<Vec<_>>().join("\n"));
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_one_block_drawn_shuffled() {
+        let order = [3u32, 0, 6, 1, 7, 2, 5, 4];
+        let c: String = order.iter().enumerate().map(|(k, &i)| tl(k as u32, 72.0, 700.0 - 12.0 * i as f32, &format!("line {i} text"))).collect();
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[tree(&[("P", (0..8).collect())])]);
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_one_sequence_two_columns_drawn_row_by_row() {
+        let mut c = "/Sect <</MCID 0>> BDC\n".to_string();
+        for i in 0..12 {
+            let y = 700 - 12 * i;
+            c.push_str(&format!("BT /F1 10 Tf 1 0 0 1 72 {y} Tm (Left column line {i} of the text) Tj ET BT /F1 10 Tf 1 0 0 1 330 {y} Tm (Right column line {i} of the text) Tj ET\n"));
+        }
+        c.push_str("EMC\n");
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[tree(&[("P", vec![0])])]);
+        assert!(geometry.starts_with("Left column line 0 of the text\nLeft column line 1"), "{geometry}");
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_row_drawn_right_first() {
+        let mut c = String::new();
+        for i in 0..6u32 {
+            let y = 700.0 - 14.0 * i as f32;
+            c.push_str(&format!("/P <</MCID {i}>> BDC BT /F1 10 Tf 1 0 0 1 400 {y} Tm (100.00) Tj ET BT /F1 10 Tf 1 0 0 1 72 {y} Tm (Item number {i}) Tj ET EMC\n"));
+        }
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[tree(&(0..6).map(|i| ("P", vec![i])).collect::<Vec<_>>())]);
+        assert!(geometry.starts_with("Item number 0 100.00\n"), "{geometry}");
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_words_drawn_right_to_left() {
+        let mut c = String::new();
+        for i in 0..3 {
+            let y = 700 - 14 * i;
+            c.push_str(&format!("/P <</MCID {i}>> BDC BT /F1 10 Tf 1 0 0 1 300 {y} Tm (w{i}a) Tj 1 0 0 1 250 {y} Tm (w{i}b) Tj 1 0 0 1 200 {y} Tm (w{i}c) Tj ET EMC\n"));
+        }
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[tree(&[("P", vec![0]), ("P", vec![1]), ("P", vec![2])])]);
+        assert_eq!(geometry.lines().count(), 3, "{geometry}");
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_spans_drawn_right_to_left() {
+        let mut c = String::new();
+        let mut t = Vec::new();
+        for i in 0..3u32 {
+            let y = 700 - 14 * i;
+            for (k, x) in [300, 250, 200].iter().enumerate() {
+                let m = 3 * i + k as u32;
+                c.push_str(&format!("/Span <</MCID {m}>> BDC BT /F1 10 Tf 1 0 0 1 {x} {y} Tm (w{i}{k}) Tj ET EMC\n"));
+            }
+            t.push(("P", vec![3 * i, 3 * i + 1, 3 * i + 2]));
+        }
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[tree(&t)]);
+        assert_eq!(geometry.lines().count(), 3, "{geometry}");
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_formula_drawn_by_font_keeps_its_line() {
+        // the letters of a line, then its accents and signs: drawn by font, not in reading order
+        let mut c = String::new();
+        let mut want = Vec::new();
+        for i in 0..4u32 {
+            let y = 700.0 - 14.0 * i as f32;
+            c.push_str(&format!("/P <</MCID {i}>> BDC BT /F1 10 Tf 1 0 0 1 72 {y} Tm (let l) Tj 1 0 0 1 110 {y} Tm (Lum) Tj ET BT /F1 10 Tf 1 0 0 1 98 {y} Tm (=) Tj 1 0 0 1 128 {y} Tm (\\(C\\)) Tj ET EMC\n"));
+            want.push("let l = Lum(C)");
+        }
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[tree(&(0..4).map(|i| ("P", vec![i])).collect::<Vec<_>>())]);
+        assert_eq!(geometry, want.join("\n"));
+        assert_eq!(auto, geometry);
+    }
+
     #[test]
     fn order_names_round_trip() {
         for o in [Order::Auto, Order::Geometry, Order::Tags] {

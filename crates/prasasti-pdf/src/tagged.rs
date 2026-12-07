@@ -25,6 +25,9 @@ const LEFT: f32 = 1.0;
 const MAX_BETWEEN_SHARE: f32 = 0.25;
 /// Backward steps between blocks allowed whatever their share.
 const MIN_BETWEEN: u32 = 3;
+/// Inside a block, a gap wider than this many ems on one line is a gutter
+/// between two columns of text drawn row by row.
+const GUTTER: f32 = 6.0;
 
 /// A run, or the part of one, in one marked-content sequence.
 #[derive(Clone, Copy, Debug)]
@@ -32,6 +35,8 @@ pub struct Piece {
     pub run: Run,
     pub mcid: u32,
     pub scope: u32,
+    /// Characters other than white space.
+    pub letters: u32,
 }
 
 /// The runs of a page cut where a mark falls inside them, in drawing order.
@@ -63,6 +68,7 @@ pub fn pieces(page: &PageRuns) -> Vec<Piece> {
                     run: head,
                     mcid,
                     scope,
+                    letters: letters(page, &head),
                 });
                 cur.start = k.at;
                 cur.x0 = k.x;
@@ -75,6 +81,7 @@ pub fn pieces(page: &PageRuns) -> Vec<Piece> {
             run: cur,
             mcid,
             scope,
+            letters: letters(page, &cur),
         });
     }
     out
@@ -133,7 +140,7 @@ struct Ordered {
 
 /// The pieces in tree order, the ones the tree doesn't reach, and what the
 /// trust check reads.
-fn order(page: &PageRuns, pieces: &[Piece], leaves: &[Leaf]) -> Ordered {
+fn order(pieces: &[Piece], leaves: &[Leaf]) -> Ordered {
     let mut by: HashMap<(u32, u32), Vec<u32>> = HashMap::new();
     let mut stats = Stats::default();
     let mut loose = Vec::new();
@@ -142,7 +149,7 @@ fn order(page: &PageRuns, pieces: &[Piece], leaves: &[Leaf]) -> Ordered {
             loose.push(i as u32);
         } else if p.mcid == NO_TAG {
             loose.push(i as u32);
-            stats.untagged += letters(page, &p.run);
+            stats.untagged += p.letters;
         } else {
             by.entry((p.scope, p.mcid)).or_default().push(i as u32);
         }
@@ -157,7 +164,7 @@ fn order(page: &PageRuns, pieces: &[Piece], leaves: &[Leaf]) -> Ordered {
             loose.extend(v);
             continue;
         }
-        let inked = |i: &&u32| letters(page, &pieces[**i as usize].run) > 0;
+        let inked = |i: &&u32| pieces[**i as usize].letters > 0;
         let first = &pieces[*v.iter().find(inked).unwrap_or(&v[0]) as usize].run;
         let last = &pieces[*v.iter().rev().find(inked).unwrap_or(&v[v.len() - 1]) as usize].run;
         let mut g = Group {
@@ -174,7 +181,7 @@ fn order(page: &PageRuns, pieces: &[Piece], leaves: &[Leaf]) -> Ordered {
         };
         for &i in &v {
             let r = &pieces[i as usize].run;
-            g.letters += letters(page, r);
+            g.letters += pieces[i as usize].letters;
             g.x0 = g.x0.min(r.x0.min(r.x1));
             g.x1 = g.x1.max(r.x0.max(r.x1));
             g.size = g.size.max(r.size);
@@ -187,7 +194,7 @@ fn order(page: &PageRuns, pieces: &[Piece], leaves: &[Leaf]) -> Ordered {
     // marked content the tree never reaches
     for v in by.into_values() {
         for i in v {
-            stats.orphan += letters(page, &pieces[i as usize].run);
+            stats.orphan += pieces[i as usize].letters;
             loose.push(i);
         }
     }
@@ -276,6 +283,95 @@ fn lay(page: &mut PageRuns, pieces: &[Piece], ids: &[u32]) -> String {
     s
 }
 
+/// Whether the pieces of a block (`ids`, in tree order) can be written in the
+/// order they come: every piece upright and, with `check`, the order goes
+/// down the page and left to right along each line.
+///
+/// Inside one marked-content sequence, and between the sequences of one block
+/// whose tags copy the drawing order, nothing else checks that order. Text
+/// drawn by font (a formula), right to left, row by row over two columns or
+/// shuffled would be written in that order. A piece that goes back on its
+/// line (more than an em left of where the one before ended, and not drawn
+/// over it like an accent or a bold copy), up a line (not as the top of a
+/// column to the right), or across a gutter, says the block is better read by
+/// position. Text that isn't upright always is: lines are formed from upright
+/// baselines below.
+fn in_order(pieces: &[Piece], ids: &[(u32, u32)], check: bool) -> bool {
+    let mut prev: Option<Run> = None;
+    for &(i, _) in ids {
+        let r = pieces[i as usize].run;
+        if !upright(&r) {
+            return false;
+        }
+        if !check || pieces[i as usize].letters == 0 {
+            continue;
+        }
+        if let Some(p) = prev {
+            let em = p.size.max(r.size);
+            if back_on_line(&p, &r) || (same_line(&p, &r) && r.x0 - p.x1 > GUTTER * em) {
+                return false;
+            }
+            // up a line, and not as the top of a column right of the piece before
+            if r.y0 > p.y0 + UP * em && r.x0 < p.x1 - COLUMN_SLACK * em {
+                return false;
+            }
+        }
+        prev = Some(r);
+    }
+    true
+}
+
+fn same_line(p: &Run, r: &Run) -> bool {
+    (r.y0 - p.y0).abs() <= 0.5 * p.size.max(r.size)
+}
+
+/// `r` starts on the line of `p` more than an em left of where `p` ended, and
+/// isn't drawn over `p` (an accent, a bold copy). Upright text only.
+fn back_on_line(p: &Run, r: &Run) -> bool {
+    let em = p.size.max(r.size);
+    upright(p) && upright(r) && same_line(p, r) && !over(p, r) && r.x0 < p.x1 - LEFT * em
+}
+
+/// `r` lies within the width of `p`: drawn over it, like an accent or a bold copy.
+fn over(p: &Run, r: &Run) -> bool {
+    let em = p.size.max(r.size);
+    r.x0 >= p.x0 - 0.5 * em && r.x1 <= p.x1 + 0.5 * em
+}
+
+/// A combining mark: an accent written over or under the letter before it.
+fn combining(c: char) -> bool {
+    matches!(c as u32, 0x0300..=0x036F | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
+}
+
+/// Text that is nothing but combining marks and spaces (and has a mark).
+fn marks_only(t: &str) -> bool {
+    t.chars().any(combining) && t.chars().all(|c| c.is_whitespace() || combining(c))
+}
+
+/// Where the line of `last`, the last piece with letters of `ids`, starts:
+/// the leftmost piece with letters on that line, walking back from the end.
+fn line_start(pieces: &[Piece], ids: &[(u32, u32)], last: &Run) -> f32 {
+    let mut x = last.x0;
+    for e in ids.iter().rev() {
+        let r = pieces[e.0 as usize].run;
+        if pieces[e.0 as usize].letters == 0 {
+            continue;
+        }
+        if !same_line(last, &r) {
+            break;
+        }
+        x = x.min(r.x0);
+    }
+    x
+}
+
+/// The last and the first piece with letters of `ids`.
+fn inked(pieces: &[Piece], ids: &[(u32, u32)]) -> (Option<Run>, Option<Run>) {
+    let ink = |e: &&(u32, u32)| pieces[e.0 as usize].letters > 0;
+    let run = |e: &(u32, u32)| pieces[e.0 as usize].run;
+    (ids.iter().rev().find(ink).map(run), ids.iter().find(ink).map(run))
+}
+
 /// The line being written: its baseline, size and direction.
 struct Line {
     y: f32,
@@ -283,8 +379,12 @@ struct Line {
     dir: i32,
 }
 
-/// Loose text above the body, the body in tree order, the rest of the loose text.
-fn emit(page: &mut PageRuns, pieces: &[Piece], o: &Ordered) -> String {
+/// Loose text above the body, the body in tree order, the rest of the loose
+/// text. A block that isn't `in_order` is laid out by position on its own, in
+/// its place in tree order. With `check`, so is a block together with the
+/// blocks after it that start back inside its last line, and with the accents
+/// on that line tagged as blocks of their own.
+fn emit(page: &mut PageRuns, pieces: &[Piece], o: &Ordered, check: bool) -> String {
     let mut out = String::with_capacity(page.text.len() + page.text.len() / 8);
     let body_top = o
         .body
@@ -298,59 +398,60 @@ fn emit(page: &mut PageRuns, pieces: &[Piece], o: &Ordered) -> String {
     out.push_str(&lay(page, pieces, &head));
     let mut line: Option<Line> = None;
     let mut prev: Option<(Run, u32)> = None;
-    for &(i, block) in &o.body {
-        let r = pieces[i as usize].run;
-        let text = text_of(page, &r);
-        let dir = layout::direction(&r).0;
-        let Some((p, pb)) = prev else {
-            if !out.is_empty() {
-                out.push('\n');
+    let mut k = 0;
+    let block_end = |k: usize| k + o.body[k..].iter().take_while(|e| e.1 == o.body[k].1).count();
+    while k < o.body.len() {
+        // a block, with the blocks after it that start back inside its last
+        // line: tags that cut one printed line in two and put the second part
+        // first, or follow a drawing order that goes back (a formula drawn by
+        // font). A block wholly left of that line, such as a table's number
+        // tagged after its title, is a reading of its own and stays.
+        let mut end = block_end(k);
+        while check && end < o.body.len() {
+            let next = block_end(end);
+            let (last, _) = inked(pieces, &o.body[k..end]);
+            let (_, first) = inked(pieces, &o.body[end..next]);
+            match (last, first) {
+                (Some(p), Some(r)) if back_on_line(&p, &r) && r.x1 > line_start(pieces, &o.body[k..end], &p) =>
+                {
+                    end = next
+                }
+                // an accent tagged as a block of its own, before or after its line
+                (Some(p), Some(r))
+                    if upright(&p)
+                        && upright(&r)
+                        && same_line(&p, &r)
+                        && (marks_only(text_of(page, &p))
+                            || o.body[end..next].iter().all(|e| marks_only(text_of(page, &pieces[e.0 as usize].run)))) =>
+                {
+                    end = next
+                }
+                _ => break,
             }
-            out.push_str(text);
-            line = Some(Line {
-                y: r.y0,
-                size: r.size,
-                dir,
-            });
-            prev = Some((r, block));
-            continue;
-        };
-        // text drawn twice at one spot (a bold effect)
-        if (r.x0 - p.x0).abs() < 0.05 * r.size
-            && (r.y0 - p.y0).abs() < 0.05 * r.size
-            && text == text_of(page, &p)
-        {
+        }
+        let ids = &o.body[k..end];
+        k = end;
+        if in_order(pieces, ids, check) {
+            for &(i, block) in ids {
+                write_piece(page, pieces, i, block, &mut out, &mut line, &mut prev);
+            }
             continue;
         }
-        let l = line.as_mut().expect("a line once a piece is written");
-        let off = (r.y0 - l.y).abs();
-        let level = off <= 0.45 * r.size.min(l.size).max(0.5 * r.size.max(l.size))
-            && r.x0 >= p.x1 - 0.5 * p.size.max(r.size);
-        // a superscript or subscript: smaller, near the baseline, where the line is
-        let script =
-            r.size < 0.95 * l.size && off <= 0.75 * l.size && (r.x0 - p.x1).abs() <= l.size;
-        if dir == l.dir && (level || script) {
-            if level && !script {
-                l.size = l.size.max(r.size);
-            }
-            let gap = r.x0 - p.x1;
-            let thr = (0.15 * p.size.max(r.size)).min(0.6 * p.space.max(0.05 * p.size));
-            if (gap > thr || pb != block) && !out.ends_with(' ') && !text.starts_with(' ') {
-                out.push(' ');
-            }
-        } else {
-            while out.ends_with(' ') {
-                out.pop();
-            }
+        let ids: Vec<u32> = ids.iter().map(|e| e.0).collect();
+        let t = lay(page, pieces, &ids);
+        if t.is_empty() {
+            continue;
+        }
+        while out.ends_with(' ') {
+            out.pop();
+        }
+        if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
-            *l = Line {
-                y: r.y0,
-                size: r.size,
-                dir,
-            };
         }
-        out.push_str(text);
-        prev = Some((r, block));
+        out.push_str(&t);
+        // the next piece starts a line of its own
+        line = None;
+        prev = None;
     }
     let t = lay(page, pieces, &tail);
     if !t.is_empty() {
@@ -365,14 +466,79 @@ fn emit(page: &mut PageRuns, pieces: &[Piece], o: &Ordered) -> String {
     out
 }
 
+/// Write one piece of the body: on the line being written, or on a new one.
+fn write_piece(
+    page: &PageRuns,
+    pieces: &[Piece],
+    i: u32,
+    block: u32,
+    out: &mut String,
+    line: &mut Option<Line>,
+    prev: &mut Option<(Run, u32)>,
+) {
+    let r = pieces[i as usize].run;
+    let text = text_of(page, &r);
+    let dir = layout::direction(&r).0;
+    let Some((p, pb)) = *prev else {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(text);
+        *line = Some(Line {
+            y: r.y0,
+            size: r.size,
+            dir,
+        });
+        *prev = Some((r, block));
+        return;
+    };
+    // text drawn twice at one spot (a bold effect)
+    if (r.x0 - p.x0).abs() < 0.05 * r.size
+        && (r.y0 - p.y0).abs() < 0.05 * r.size
+        && text == text_of(page, &p)
+    {
+        return;
+    }
+    let l = line.as_mut().expect("a line once a piece is written");
+    let off = (r.y0 - l.y).abs();
+    // on the line, after the piece before or drawn over it (an accent placed after its line)
+    let level = off <= 0.45 * r.size.min(l.size).max(0.5 * r.size.max(l.size))
+        && (r.x0 >= p.x1 - 0.5 * p.size.max(r.size) || (same_line(&p, &r) && over(&p, &r)));
+    // a superscript or subscript: smaller, near the baseline, where the line is
+    let script =
+        r.size < 0.95 * l.size && off <= 0.75 * l.size && (r.x0 - p.x1).abs() <= l.size;
+    if dir == l.dir && (level || script) {
+        if level && !script {
+            l.size = l.size.max(r.size);
+        }
+        let gap = r.x0 - p.x1;
+        let thr = (0.15 * p.size.max(r.size)).min(0.6 * p.space.max(0.05 * p.size));
+        if (gap > thr || pb != block) && !out.ends_with(' ') && !text.starts_with(' ') {
+            out.push(' ');
+        }
+    } else {
+        while out.ends_with(' ') {
+            out.pop();
+        }
+        out.push('\n');
+        *l = Line {
+            y: r.y0,
+            size: r.size,
+            dir,
+        };
+    }
+    out.push_str(text);
+    *prev = Some((r, block));
+}
+
 /// The text of a page in the order of `leaves`, its leaves in tree order.
 /// `None` (read it by position) when no leaf has text on the page, or, with
 /// `gate`, when the tags can't be trusted.
 pub fn page_text(page: &mut PageRuns, leaves: &[Leaf], gate: bool) -> Option<String> {
     let pieces = pieces(page);
-    let o = order(page, &pieces, leaves);
+    let o = order(&pieces, leaves);
     if o.stats.tagged == 0 || (gate && !trusted(&o.stats)) {
         return None;
     }
-    Some(emit(page, &pieces, &o))
+    Some(emit(page, &pieces, &o, gate))
 }
