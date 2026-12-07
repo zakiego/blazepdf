@@ -243,20 +243,24 @@ fn form_lines(items: &mut [Item]) -> Vec<(usize, usize)> {
 /// text it touches. Returns true when something moved.
 fn snap_scripts(items: &mut [Item], lines: &[(usize, usize)]) -> bool {
     let mut moved = false;
+    let mut landed: Vec<(usize, Item)> = Vec::new(); // (line start, extent) of moved scripts
     for w in 0..lines.len().saturating_sub(1) {
         let (upper, lower) = (lines[w], lines[w + 1]);
         let big = items[upper.0..lower.1].iter().fold(0.0f32, |m, it| m.max(it.size));
         if items[upper.0].y - items[lower.0].y > 0.75 * big {
             continue;
         }
-        moved |= snap_line(items, upper, lower);
-        moved |= snap_line(items, lower, upper);
+        moved |= snap_line(items, upper, lower, &mut landed);
+        moved |= snap_line(items, lower, upper, &mut landed);
     }
     moved
 }
 
-/// Move the scripts of line `from` onto their base in line `to`.
-fn snap_line(items: &mut [Item], from: (usize, usize), to: (usize, usize)) -> bool {
+/// Move the scripts of line `from` onto their base in line `to`. A script is
+/// not moved where it would cover, by more than about a character, other text
+/// of that line that sits a full line away from it (two small lines stacked
+/// beside large text). A superscript over a subscript is closer than that.
+fn snap_line(items: &mut [Item], from: (usize, usize), to: (usize, usize), landed: &mut Vec<(usize, Item)>) -> bool {
     let mut moved = false;
     let mut i = from.0;
     while i < from.1 {
@@ -274,7 +278,10 @@ fn snap_line(items: &mut [Item], from: (usize, usize), to: (usize, usize)) -> bo
                 && rise >= -(0.6 * size).min(0.4 * b.size)
                 && ((x0 - b.x1).abs() <= 0.5 * size || (b.x0 - x1).abs() <= 0.5 * size)
         });
-        if let Some(k) = base {
+        let cover = |o: &Item| x1.min(o.x1) - x0.max(o.x0) > 0.6 * size && (o.y - y).abs() >= 1.15 * size.max(o.size);
+        let blocked = || (to.0..to.1).any(|m| Some(m) != base && cover(&items[m])) || landed.iter().any(|(l, o)| *l == to.0 && cover(o));
+        if let Some(k) = base.filter(|_| !blocked()) {
+            landed.push((to.0, Item { run: 0, x0, x1, y, size }));
             let y = items[k].y;
             for it in &mut items[i..j] {
                 it.y = y;
@@ -1237,6 +1244,19 @@ mod tests {
     fn small_line_under_large_line_stays_separate() {
         let p = sized(&[("42", 72.0, 700.0, 30.0), ("active users", 72.0, 688.0, 8.0), ("Chapter", 300.0, 700.0, 24.0), ("overview and scope", 400.0, 700.0, 10.0)]);
         assert_eq!(layout(&p), "42 Chapter overview and scope\nactive users");
+    }
+
+    /// Two small lines stacked beside large text are not both moved onto its
+    /// baseline, where they would run together as one word.
+    #[test]
+    fn stacked_small_lines_beside_large_text_stay_apart() {
+        let p = sized(&[("97%", 72.0, 700.0, 20.0), ("uptime in", 104.0, 706.0, 8.0), ("the last year", 104.0, 696.4, 8.0)]);
+        assert_eq!(layout(&p), "uptime in\n97%the last year");
+        let p = sized(&[("97%", 72.0, 700.0, 20.0), ("uptime in", 104.0, 706.0, 8.0), ("the last year", 104.0, 695.3, 8.0)]);
+        assert_eq!(layout(&p), "97%uptime in\nthe last year");
+        // a superscript right over a subscript (TeX d with both) still joins the line
+        let p = sized(&[("lrate =", 160.0, 165.0, 10.0), ("d", 197.6, 165.0, 10.0), ("-0.5", 202.8, 169.2, 7.0), ("model", 202.8, 162.1, 7.0), ("times rate", 223.0, 165.0, 10.0)]);
+        assert_eq!(layout(&p), "lrate = d-0.5model times rate");
     }
 
     /// Guard: lines after a drop cap are not pulled onto the cap's baseline.
