@@ -531,6 +531,115 @@ class LineShape(unittest.TestCase):
         self.assertNotIn("PDF32000_2008.pdf", ro.TAGGED)
 
 
+class TornRows(unittest.TestCase):
+    """Printed lines torn apart, seen against pdftotext -layout (review-2-2 findings 1 and 5)."""
+
+    # an algorithm step and its comment, and a line of two prose columns
+    PRINTED = "17: ê ← NTT(e)          ▷ run NTT k times\n" "Left column line one     Right column line one\n" "1     x\n"
+
+    def test_pairs_of_a_printed_line(self):
+        self.assertEqual(ro.row_pairs(self.PRINTED), ["17entte" + "runnttktimes", "leftcolumnlineone" + "rightcolumnlineone"])
+
+    def test_a_statement_torn_from_its_comment_counts(self):
+        kept = "17: e ← NTT(e)̂ ▷ run NTT k times\nLeft column line one Right column line one"
+        torn = "17: e ← ̂ NTT(e)\n18: x\n▷ run NTT k times\nLeft column line one\nLeft column line two\nRight column line one"
+        self.assertEqual(ro.torn_rows(self.PRINTED, kept), 0)
+        self.assertEqual(ro.torn_rows(self.PRINTED, torn), 2)
+
+    def test_a_row_on_two_output_lines_next_to_each_other_is_not_torn(self):
+        # white space is not scored: only a pair with other text between its halves is torn
+        self.assertEqual(ro.torn_rows("Left column line one     Right column line one", "Left column line one\nRight column line one"), 0)
+
+    def test_an_accent_is_not_part_of_the_line(self):
+        # NFKC would compose e and U+0302 into one letter and miss the row
+        self.assertEqual(ro.bare("ê"), "e")
+        self.assertEqual(ro.bare("\U0001d41e"), "e")
+
+    def test_worse_pages(self):
+        geometry = [(1, 0, 0, 0), (0, 2, 0, 0), (0, 0, 0, 3)]
+        auto = [(0, 0, 0, 0), (0, 2, 1, 0), (0, 0, 0, 4)]
+        self.assertEqual(ro.worse_pages(geometry, auto), 2)
+        self.assertEqual(ro.worse_pages(geometry, geometry), 0)
+
+    def test_metrics_are_ratcheted(self):
+        self.assertLessEqual({"torn_rows", "worse_pages"}, ro.LOWER_IS_BETTER)
+        self.assertLessEqual({"torn_rows", "worse_pages"}, set(ro.TAGGED_METRICS))
+        self.assertEqual(set(ro.WITNESS_METRICS), {"torn_rows", "worse_pages"})
+
+
+class Witness(unittest.TestCase):
+    """The torn rows depend on the pdftotext they were measured with."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.saved = (ro.ROOT, ro.BASELINE, ro.in_ci)
+        ro.in_ci = lambda: False
+        ro.ROOT = Path(self.tmp.name)
+        ro.BASELINE = ro.ROOT / "baseline.json"
+        ro.BASELINE.write_text(ro.dump_baseline(ro.baseline_of(self.run_with("pdftotext version 24.02.0", 26, 5))))
+
+    def tearDown(self):
+        ro.ROOT, ro.BASELINE, ro.in_ci = self.saved
+        self.tmp.cleanup()
+
+    @staticmethod
+    def run_with(witness: str, torn: int, worse: int) -> dict:
+        r = result()
+        r["witness"] = witness
+        r["tagged-geometry"]["p17.pdf"]["torn_rows"] = 20
+        r["tagged-auto"]["p17.pdf"].update(torn_rows=torn, worse_pages=worse)
+        return r
+
+    def quiet(self, fn, *args) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = fn(*args)
+        return code, out.getvalue()
+
+    def base(self) -> dict:
+        return json.loads(ro.BASELINE.read_text())
+
+    def test_baseline_names_its_witness(self):
+        self.assertEqual(self.base()["witness"], "pdftotext version 24.02.0")
+
+    def test_same_witness_is_enforced(self):
+        d = ro.compare(self.base(), ro.baseline_of(self.run_with("pdftotext version 24.02.0", 42, 5)))
+        self.assertIn("WORSE tagged-auto:p17.pdf torn_rows 26 -> 42", d.worse)
+        d = ro.compare(self.base(), ro.baseline_of(self.run_with("pdftotext version 24.02.0", 26, 6)))
+        self.assertIn("WORSE tagged-auto:p17.pdf worse_pages 5 -> 6", d.worse)
+
+    def test_another_witness_only_warns_locally(self):
+        code, out = self.quiet(ro.check, self.base(), self.run_with("pdftotext version 26.12.0", 42, 9))
+        self.assertEqual(code, 0, out)
+        self.assertIn("warning: tagged-auto:p17.pdf torn_rows 26 -> 42", out)
+
+    def test_another_witness_fails_in_ci(self):
+        ro.in_ci = lambda: True
+        code, out = self.quiet(ro.check, self.base(), self.run_with("pdftotext version 26.12.0", 26, 5))
+        self.assertEqual(code, 1)
+        self.assertIn("pdftotext", out)
+
+    def test_update_keeps_the_witness_numbers_of_another_pdftotext(self):
+        r = self.run_with("pdftotext version 26.12.0", 42, 9)
+        r["tagged-auto"]["p17.pdf"]["broken"] = 0
+        code, out = self.quiet(ro.update, self.base(), r, set())
+        self.assertEqual(code, 0, out)
+        b = self.base()
+        self.assertEqual(b["witness"], "pdftotext version 24.02.0")
+        self.assertEqual((b["tagged-auto"]["p17.pdf"]["torn_rows"], b["tagged-auto"]["p17.pdf"]["worse_pages"]), (26, 5))
+
+    def test_update_from_a_results_file_takes_its_witness(self):
+        code, out = self.quiet(ro.update, self.base(), self.run_with("pdftotext version 25.03.0", 24, 4), set(), set(), False, True)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.base()["witness"], "pdftotext version 25.03.0")
+        self.assertEqual(self.base()["tagged-auto"]["p17.pdf"]["torn_rows"], 24)
+        self.assertIn("WITNESS", out)
+
+    def test_diff_names_a_new_witness(self):
+        new = ro.baseline_of(self.run_with("pdftotext version 25.03.0", 26, 5))
+        self.assertIn("WITNESS pdftotext version 24.02.0 -> pdftotext version 25.03.0", ro.baseline_diff(self.base(), new))
+
+
 @unittest.skipUnless(ro.CLI.exists() and (ro.DL / "p17.pdf").exists(), "needs the release CLI and the reading-order corpus")
 class Orders(unittest.TestCase):
     """The bench reads each section in the order it names (review-1-4)."""

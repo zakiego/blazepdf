@@ -114,8 +114,28 @@ drawing order, which on math is not the printed order. So every tagged row
 also counts its line shape, from the output alone: lines of 1 or 2
 characters (short_lines) and combining marks with no letter before them
 (detached_marks). Both ratchet like the block numbers, and the same count
-for geometry is the yardstick for auto. PDF 32000 (SHAPE_ONLY) has those two
-numbers and nothing else: no truth, so no pdfminer in CI.
+for geometry is the yardstick for auto. PDF 32000 (SHAPE_ONLY) has those
+numbers and torn_rows, and no block scores: no truth, so no pdfminer in CI.
+
+Neither count sees a printed line torn in two with other text between its
+halves (an algorithm step whose comment comes out three steps later, review-2-2
+finding 1), and both can be lowered by gluing fragments onto one wrong line.
+So every tagged row also counts torn_rows against a witness outside prasasti:
+each printed line of `pdftotext -layout` is cut where 3 or more spaces stand,
+and two neighbouring pieces (3 letters each, 10 together, accents left out)
+must come out as one run. Two real columns are torn by any reader that reads
+them as columns, so torn_rows says which order tears more, not how many tears
+are wrong: on p17 most of auto's extra torn rows are columns geometry glues.
+And each tagged-auto row counts worse_pages: pages where auto is worse than
+geometry on any per-page number (block errors, short lines, detached marks,
+torn rows). Both ratchet like the rest.
+
+pdftotext output differs between versions, so the baseline names the one its
+torn rows were measured with ("witness", CI's poppler-utils). A run with
+another one only warns about torn_rows and worse_pages, --update keeps the
+baseline's, and only --update --from a results file (CI's artifact) takes new
+ones (a WITNESS line). In CI a different pdftotext fails --check. The tagged
+section stops without pdftotext.
 
 Not a score: when pdftotext is on PATH, the mean per-page token similarity to
 its output on three real files is printed and written under "informational".
@@ -147,7 +167,7 @@ from pathlib import Path
 from rapidfuzz.distance import Levenshtein
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from block_score import file_score, line_shape  # noqa: E402
+from block_score import bare, file_score, line_shape, page_measures, row_pairs, torn_rows, worse_pages  # noqa: E402,F401
 from compare import ACCURACY, DOCS, content_f1, order_score, tokens  # noqa: E402
 from tagged_truth import INSIDE, NotTagged, digest, page_blocks, read, truth  # noqa: E402,F401
 
@@ -169,7 +189,11 @@ PLATFORM_ROW = "scan-skew"
 # no truth, and see what the block scores can't (a word cut into one piece
 # per line, an accent away from its letter).
 LINE_SHAPE = ("short_lines", "detached_marks")
-LOWER_IS_BETTER = {"bad_pages", "breaks", "missing", "broken", "order_breaks", "repeated", *LINE_SHAPE}
+# Numbers measured against pdftotext -layout (block_score.torn_rows), so they
+# depend on its version too: the baseline names it ("witness"), and a run with
+# another pdftotext only warns about them (see the usage text).
+WITNESS_METRICS = ("torn_rows", "worse_pages")
+LOWER_IS_BETTER = {"bad_pages", "breaks", "missing", "broken", "order_breaks", "repeated", *LINE_SHAPE, *WITNESS_METRICS}
 HIGHER_IS_BETTER = {"order", "content"}
 # What a tagged row is measured on. It depends on the truth alone, so it moves
 # only when the truth or the scorer changes, and a move counts as worse.
@@ -189,7 +213,7 @@ TRUTH_DIGITS = 16
 SCORERS = {"families": ("families",), "tagged": ("tagged-geometry", "tagged-auto")}
 # The sections of tagged rows, and the order each one reads the files in.
 TAGGED_SECTIONS = {"tagged-geometry": "geometry", "tagged-auto": "auto"}
-TAGGED_METRICS = ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated", *LINE_SHAPE, "reversed_bad_pages", "reversed_order_breaks", "truth")
+TAGGED_METRICS = ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated", *LINE_SHAPE, *WITNESS_METRICS, "reversed_bad_pages", "reversed_order_breaks", "truth")
 BLOCK_SCORE = BENCH / "block_score.py"
 # The crates the measured binaries are built from. --relabel is refused when
 # they differ from the baseline's: a relabel is measured on the library the
@@ -346,6 +370,38 @@ def reversed_texts(pages: list[dict]) -> list[str]:
     return ["\n".join(reversed(p["blocks"])) for p in pages]
 
 
+def witness() -> str:
+    """The pdftotext the torn rows are measured against: the first line of
+    `pdftotext -v`. The tagged section stops without one."""
+    if not shutil.which("pdftotext"):
+        raise Stop("the tagged section needs pdftotext on PATH (poppler-utils): torn_rows are measured against pdftotext -layout")
+    v = subprocess.run(["pdftotext", "-v"], capture_output=True, text=True)
+    lines = (v.stderr or v.stdout).strip().splitlines()
+    return lines[0].strip() if lines else "pdftotext"
+
+
+def shaped(pdf: Path, t: dict | None) -> dict:
+    """The numbers of one file in every section of TAGGED_SECTIONS that need
+    no truth (line shape, torn rows) and, with a truth `t`, the block scores;
+    and worse_pages in tagged-auto: pages where auto is worse than geometry on
+    any per-page number (block_score.page_measures)."""
+    printed = pdftotext_pages(pdf, "-layout")
+    rows, per = {}, {}
+    for section, order in TAGGED_SECTIONS.items():
+        texts = prasasti_text(pdf, order=order)
+        row = file_score(t["pages"], texts, t["artifacts"]) if t else {}
+        row.update(line_shape(texts))
+        per[section] = []
+        for i, text in enumerate(texts):
+            blocks = t["pages"][i]["blocks"] if t and i < len(t["pages"]) else None
+            artifact = t["artifacts"][i] if t and i < len(t["artifacts"]) else ""
+            per[section].append(page_measures(text, printed[i] if i < len(printed) else "", blocks, artifact))
+        row["torn_rows"] = sum(m[3] for m in per[section])
+        rows[section] = row
+    rows["tagged-auto"]["worse_pages"] = worse_pages(per["tagged-geometry"], per["tagged-auto"])
+    return rows
+
+
 def run_tagged() -> tuple[dict, dict]:
     """Rows of every section in TAGGED_SECTIONS, and the informational rows of
     tag order on every page."""
@@ -365,10 +421,7 @@ def run_tagged() -> tuple[dict, dict]:
         if got != want:
             raise Stop(f"truth changed for {name} ({inside}): digest {got}, pinned {want}")
         back = file_score(t["pages"], reversed_texts(t["pages"]), t["artifacts"])
-        for section, order in TAGGED_SECTIONS.items():
-            texts = prasasti_text(pdf, order=order)
-            row = file_score(t["pages"], texts, t["artifacts"])
-            row.update(line_shape(texts))
+        for section, row in shaped(pdf, t).items():
             row["reversed_bad_pages"] = back["bad_pages"]
             row["reversed_order_breaks"] = back["order_breaks"]
             row["truth"] = got[:TRUTH_DIGITS]
@@ -378,8 +431,8 @@ def run_tagged() -> tuple[dict, dict]:
         pdf = DL / name
         if not pdf.exists():
             raise Stop(f"missing {pdf.relative_to(ROOT)} (uv run --project bench bench/fetch.py --set reading-order)")
-        for section, order in TAGGED_SECTIONS.items():
-            out[section][name] = line_shape(prasasti_text(pdf, order=order))
+        for section, row in shaped(pdf, None).items():
+            out[section][name] = row
     return out, tag_order
 
 
@@ -432,10 +485,23 @@ def files_table(files: dict) -> list[str]:
 
 
 def tagged_table(rows: dict) -> list[str]:
-    lines = ["| File | Pages | Bad pages | Blocks | Broken | Order breaks | Repeated | Lines of 1-2 chars | Detached marks |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    worse = any("worse_pages" in r for r in rows.values())
+    head = "| File | Pages | Bad pages | Blocks | Broken | Order breaks | Repeated | Lines of 1-2 chars | Detached marks | Torn rows |"
+    lines = [head + (" Pages worse than geometry |" if worse else ""), "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|" + ("---:|" if worse else "")]
     for name, r in rows.items():
-        cells = [r.get(m, "") for m in ("pages", "bad_pages", "blocks", "broken", "order_breaks", "repeated", *LINE_SHAPE)]
+        cells = [r.get(m, "") for m in ("pages", "bad_pages", "blocks", "broken", "order_breaks", "repeated", *LINE_SHAPE, "torn_rows", *(["worse_pages"] if worse else []))]
         lines.append(f"| {name} | " + " | ".join(str(c) for c in cells) + " |")
+    return lines
+
+
+def gap_table(geometry: dict, auto: dict) -> list[str]:
+    """Auto minus geometry per file, for the numbers that need no truth: a
+    positive number is where auto shreds or tears more than geometry does."""
+    lines = ["| File | Lines of 1-2 chars | Detached marks | Torn rows |", "|---|---:|---:|---:|"]
+    for name, a in auto.items():
+        g = geometry.get(name, {})
+        cells = [f"{a[m] - g[m]:+d}" if m in a and m in g else "" for m in (*LINE_SHAPE, "torn_rows")]
+        lines.append(f"| {name} | " + " | ".join(cells) + " |")
     return lines
 
 
@@ -458,6 +524,8 @@ def report(result: dict) -> str:
         parts += ["### Reading order: tagged files (geometric order)", "", *tagged_table(result["tagged-geometry"]), ""]
     if result.get("tagged-auto"):
         parts += ["### Reading order: tagged files (tag order where the tags can be trusted)", "", *tagged_table(result["tagged-auto"]), ""]
+        if result.get("tagged-geometry"):
+            parts += [f"### Reading order: tagged files, auto minus geometry (torn rows against {result.get('witness', 'pdftotext')})", "", *gap_table(result["tagged-geometry"], result["tagged-auto"]), ""]
     tag_order = result.get("informational", {}).get("tag-order")
     if tag_order:
         parts += ["### Reading order: tagged files, tag order on every page (not a score)", "", *tagged_table(tag_order), ""]
@@ -502,6 +570,8 @@ def baseline_of(result: dict) -> dict:
         b["library"] = result["library"]
     if "scorers" in result:
         b["scorers"] = dict(result["scorers"])
+    if "witness" in result:
+        b["witness"] = result["witness"]
     b.update(
         {
             "families": {k: family_row(k, f, result) for k, f in result.get("families", {}).items()},
@@ -569,6 +639,7 @@ def compare(base: dict, cur: dict) -> Diff:
     """Every difference between the baseline and `cur`, a baseline_of a run."""
     d = Diff()
     off_platform = base["platform"] != cur["platform"]
+    off_witness = "witness" in base and base["witness"] != cur.get("witness")
     b_rows, c_rows = rows(base), rows(cur)
     for name in b_rows.keys() - c_rows.keys():
         d.shape.append(f"MISSING {name}: in the baseline, not in this run")
@@ -605,7 +676,9 @@ def compare(base: dict, cur: dict) -> Diff:
                     continue
                 got_worse = new > old
             line = f"{name} {metric} {old} -> {new}"
-            if name == PLATFORM_ROW and off_platform:
+            if metric in WITNESS_METRICS and off_witness:
+                d.warn.append(f"warning: {line} (the baseline is measured with {base['witness']}, this run with {cur.get('witness')}; not enforced here)")
+            elif name == PLATFORM_ROW and off_platform:
                 d.warn.append(f"warning: {line} (baseline is {base['platform']}, this run is {cur['platform']}; not enforced here)")
             elif got_worse:
                 d.worse.append(f"WORSE {line}")
@@ -671,6 +744,9 @@ def check(base: dict, result: dict) -> int:
     if in_ci() and base["platform"] != result["platform"]:
         print(f"error: the baseline is from {base['platform']}, this CI run is {result['platform']}; take the baseline from CI (--update --from the reading-order artifact)", file=sys.stderr)
         return 1
+    if in_ci() and "witness" in base and base["witness"] != result.get("witness"):
+        print(f"error: the baseline's torn rows are measured with {base['witness']}, this CI run has {result.get('witness')}; take them from CI (--update --from the reading-order artifact)", file=sys.stderr)
+        return 1
     if base["pages"] != result["pages"]:
         print(f"error: the baseline has {base['pages']} pages per family, this run {result['pages']}", file=sys.stderr)
         return 2
@@ -696,7 +772,7 @@ def check(base: dict, result: dict) -> int:
 def dump_baseline(b: dict) -> str:
     """One row per line, so a diff of the baseline shows which rows moved."""
     head = f'{{"schema": {b["schema"]}, "pages": {b["pages"]}, "platform": {json.dumps(b["platform"])}'
-    for key in ("library", "scorers"):
+    for key in ("library", "scorers", "witness"):
         if key in b:
             head += f", {json.dumps(key)}: {json.dumps(b[key])}"
     parts = [head]
@@ -713,9 +789,29 @@ def row_of(line: str) -> str:
     return line.split()[1].rstrip(":")
 
 
-def update(base: dict | None, result: dict, accept: set[str], relabel: set[str] | None = None, library_changed: bool = False) -> int:
+def keep_witness(base: dict, cur: dict) -> None:
+    """Give `cur` the baseline's witness and its WITNESS_METRICS: numbers
+    measured with another pdftotext don't replace them."""
+    cur["witness"] = base["witness"]
+    for section in TAGGED_SECTIONS:
+        for name, row in cur.get(section, {}).items():
+            old = base.get(section, {}).get(name, {})
+            for m in WITNESS_METRICS:
+                if m in old:
+                    row[m] = old[m]
+                else:
+                    row.pop(m, None)
+
+
+def update(base: dict | None, result: dict, accept: set[str], relabel: set[str] | None = None, library_changed: bool = False, from_file: bool = False) -> int:
     relabel = relabel or set()
     cur = baseline_of(result)
+    if base is not None and "witness" in base and base["witness"] != cur.get("witness"):
+        if from_file and "witness" in cur:
+            print(f"WITNESS {base['witness']} -> {cur['witness']}: the torn rows and worse pages are taken from this results file")
+        else:
+            print(f"note: this run measured torn rows with {cur.get('witness')}, the baseline with {base['witness']}; the baseline's torn rows and worse pages are kept (take new ones from CI with --from)")
+            keep_witness(base, cur)
     panics = {k: f["panics"] for k, f in result.get("families", {}).items() if f.get("panics", 0) > 0}
     if panics:
         print(f"refusing to update: layout panicked ({panics})", file=sys.stderr)
@@ -820,10 +916,12 @@ def baseline_diff(old: dict, new: dict) -> list[str]:
             lines.append(f"SCORER {key} {a} -> {b}")
     if old.get("platform") != new.get("platform"):
         lines.append(f"PLATFORM {old.get('platform')} -> {new.get('platform')}")
+    if old.get("witness") != new.get("witness"):
+        lines.append(f"WITNESS {old.get('witness')} -> {new.get('witness')}")
     if old.get("pages") != new.get("pages"):
         lines.append(f"PAGES {old.get('pages')} -> {new.get('pages')}")
         return lines
-    d = compare({**old, "platform": new["platform"]}, new)
+    d = compare({**old, "platform": new["platform"], **({"witness": new["witness"]} if "witness" in new else {})}, new)
     # the advice after ": " is for a run, not for a committed baseline
     for line in d.worse + d.labels + d.lost + d.shape + d.better:
         lines.append(line.split(": ")[0])
@@ -866,6 +964,7 @@ def run(args, only: list[str]) -> dict:
         result["files"] = run_files()
     tag_order = {}
     if "tagged" in only:
+        result["witness"] = witness()
         tagged, tag_order = run_tagged()
         result.update(tagged)
     else:
@@ -952,7 +1051,7 @@ def main() -> int:
     if args.check:
         return check(base, result)
     if args.update:
-        return update(base, result, {r for r in args.accept_worse.split(",") if r}, {r for r in args.relabel.split(",") if r}, args.library_changed)
+        return update(base, result, {r for r in args.accept_worse.split(",") if r}, {r for r in args.relabel.split(",") if r}, args.library_changed, bool(args.source))
     if args.init:
         return init(result)
     return 0

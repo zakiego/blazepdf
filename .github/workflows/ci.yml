@@ -110,9 +110,9 @@ jobs:
           [ -f bench/corpus/fonts/unifont.otf ] || curl -sfL -o bench/corpus/fonts/unifont.otf https://unifoundry.com/pub/unifont/unifont-18.0.02/font-builds/unifont-18.0.02.otf
           uv run --project bench bench/fetch.py --set reading-order
           uv run --project bench bench/generate.py prose unicode columns tables nospaces shuffled
-      # only the "Not a score" table needs pdftotext, and the script skips it when missing
+      # pdftotext -layout is the witness of the tagged rows' torn_rows, and the
+      # baseline names the version it was measured with
       - name: System tools
-        continue-on-error: true
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
       - name: Ratchet tests
         run: uv run bench/test_reading_order.py
