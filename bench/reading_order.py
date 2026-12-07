@@ -6,12 +6,23 @@
 
 Usage:
   uv run bench/reading_order.py [--pages N] [--only families,files,tagged] [--json PATH] [--no-build]
+  uv run bench/reading_order.py --check
+  uv run bench/reading_order.py --update [--accept-worse row,row] [--from results.json]
+  uv run bench/reading_order.py --init [--from results.json]
   uv run bench/reading_order.py --admit <pdf>
 
 Sections:
   families  generated pages per layout family (bench/reading-order), errors per family
   files     the six generated PDFs with a known text, order and content scores
   tagged    real tagged PDFs, scored by blocks against the order of their tags
+
+--check compares every number with bench/reading-order-baseline.json and exits
+1 when any is worse, or better without the baseline updated (the baseline only
+ratchets down, and every improvement shows in a diff). --update rewrites the
+baseline from the run, refusing a worse number unless --accept-worse names its
+row (a family id, files:<name> or tagged-geometry:<file>). --from takes the
+numbers from a results file instead of running, for copying the Linux numbers
+from the CI artifact. --init writes the baseline from nothing.
 
 --admit scores one tagged file with prasasti, pdftotext and pdftotext -raw
 (content order). A file is admitted when content order has at most 1 error per
@@ -56,6 +67,14 @@ DL = BENCH / "corpus" / "download"
 CLI = ROOT / "target" / "release" / "prasasti"
 FAMILIES_BIN = ROOT / "target" / "release" / "reading-order-bench"
 DEFAULT_JSON = BENCH / "results" / "reading-order.json"
+BASELINE = BENCH / "reading-order-baseline.json"
+# The one family whose numbers depend on the platform's math library (sin, cos,
+# tan in the generator, atan2 in the layout). Off the baseline's platform a
+# difference there is a warning, everywhere else it fails.
+PLATFORM_ROW = "scan-skew"
+LOWER_IS_BETTER = {"bad_pages", "breaks", "missing", "broken", "order_breaks"}
+HIGHER_IS_BETTER = {"order", "content"}
+TOLERANCE = 1e-9
 SECTIONS = ("families", "files", "tagged")
 # Tagged files and the SHA-256 of their truth (tagged_truth.digest). A different
 # digest stops the run: a new pdfminer must not move the score quietly.
@@ -297,13 +316,151 @@ def report(result: dict) -> str:
     return "\n".join(parts)
 
 
+def local_platform() -> str:
+    """`<os>-<arch>` the way the families binary names it (std::env::consts)."""
+    import platform
+
+    os_name = {"Darwin": "macos", "Linux": "linux", "Windows": "windows"}.get(platform.system(), platform.system().lower())
+    arch = {"arm64": "aarch64", "AMD64": "x86_64"}.get(platform.machine(), platform.machine())
+    return f"{os_name}-{arch}"
+
+
+def baseline_of(result: dict) -> dict:
+    """The numbers of a run that the baseline keeps."""
+    return {
+        "schema": 1,
+        "pages": result["pages"],
+        "platform": result["platform"],
+        "families": {k: {m: f[m] for m in ("bad_pages", "breaks", "missing")} for k, f in result.get("families", {}).items()},
+        "files": {k: {m: f[m] for m in ("order", "content")} for k, f in result.get("files", {}).items()},
+        "tagged-geometry": {k: {m: f[m] for m in ("bad_pages", "broken", "order_breaks")} for k, f in result.get("tagged-geometry", {}).items()},
+    }
+
+
+def rows(b: dict) -> dict[str, dict]:
+    """Rows by name: a family id, files:<name>, tagged-geometry:<file>."""
+    out = dict(b.get("families", {}))
+    out.update({f"files:{k}": v for k, v in b.get("files", {}).items()})
+    out.update({f"tagged-geometry:{k}": v for k, v in b.get("tagged-geometry", {}).items()})
+    return out
+
+
+def compare(base: dict, cur: dict) -> tuple[list[str], list[str], list[str], list[str]]:
+    """(worse, better, missing or extra rows, warnings), one line each. `cur` is a baseline_of a run."""
+    worse, better, shape, warn = [], [], [], []
+    off_platform = base["platform"] != cur["platform"]
+    b_rows, c_rows = rows(base), rows(cur)
+    for name in b_rows.keys() - c_rows.keys():
+        shape.append(f"MISSING {name}: in the baseline, not in this run")
+    for name in c_rows.keys() - b_rows.keys():
+        shape.append(f"EXTRA {name}: in this run, not in the baseline (run --update and commit)")
+    for name in sorted(b_rows.keys() & c_rows.keys(), key=list(b_rows).index):
+        b, c = b_rows[name], c_rows[name]
+        for metric in sorted(b.keys() | c.keys()):
+            if metric not in b or metric not in c:
+                shape.append(f"MISSING {name} {metric}")
+                continue
+            old, new = b[metric], c[metric]
+            if metric in HIGHER_IS_BETTER:
+                diff = new - old
+                if abs(diff) <= TOLERANCE:
+                    continue
+                got_worse = diff < 0
+            else:
+                if new == old:
+                    continue
+                got_worse = new > old
+            line = f"{name} {metric} {old} -> {new}"
+            if name == PLATFORM_ROW and off_platform:
+                warn.append(f"warning: {line} (baseline is {base['platform']}, this run is {cur['platform']}; not enforced here)")
+            elif got_worse:
+                worse.append(f"WORSE {line}")
+            else:
+                better.append(f"BETTER {line}: run --update and commit")
+    return worse, better, shape, warn
+
+
+def check(base: dict, result: dict) -> int:
+    if base["pages"] != result["pages"]:
+        print(f"error: the baseline has {base['pages']} pages per family, this run {result['pages']}", file=sys.stderr)
+        return 2
+    cur = baseline_of(result)
+    worse, better, shape, warn = compare(base, cur)
+    panics = {k: f["panics"] for k, f in result.get("families", {}).items() if f.get("panics", 0) > 0}
+    for line in warn + worse + better + shape:
+        print(line)
+    for k, n in panics.items():
+        print(f"PANIC {k}: layout panicked on {n} pages")
+    if worse or better or shape or panics:
+        print(f"check failed against {BASELINE.relative_to(ROOT)}")
+        return 1
+    print(f"check passed: every number matches {BASELINE.relative_to(ROOT)}")
+    return 0
+
+
+def dump_baseline(b: dict) -> str:
+    """One row per line, so a diff of the baseline shows which rows moved."""
+    head = f'{{"schema": {b["schema"]}, "pages": {b["pages"]}, "platform": {json.dumps(b["platform"])}'
+    parts = [head]
+    for section in ("families", "files", "tagged-geometry"):
+        body = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in b[section].items())
+        parts.append(f' {json.dumps(section)}: {{\n{body}\n }}' if body else f" {json.dumps(section)}: {{}}")
+    return ",\n".join(parts) + "}\n"
+
+
+def update(base: dict | None, result: dict, accept: set[str]) -> int:
+    cur = baseline_of(result)
+    panics = {k: f["panics"] for k, f in result.get("families", {}).items() if f.get("panics", 0) > 0}
+    if panics:
+        print(f"refusing to update: layout panicked ({panics})", file=sys.stderr)
+        return 1
+    if base is not None:
+        if base["pages"] != cur["pages"]:
+            print(f"error: the baseline has {base['pages']} pages per family, this run {cur['pages']}", file=sys.stderr)
+            return 2
+        # strict here: a platform change still needs --accept-worse for a worse row
+        worse, better, shape, _ = compare({**base, "platform": cur["platform"]}, cur)
+        refused = [w for w in worse if w.split()[1] not in accept]
+        for line in worse + better + shape:
+            print(line)
+        if refused:
+            print("refusing to update: the rows above got worse; name them in --accept-worse and say why in the PR", file=sys.stderr)
+            return 1
+    BASELINE.write_text(dump_baseline(cur))
+    print(f"wrote {BASELINE.relative_to(ROOT)} ({cur['platform']}, {cur['pages']} pages per family)")
+    return 0
+
+
+def run(args, only: list[str]) -> dict:
+    if not args.no_build:
+        need = (["reading-order-bench"] if "families" in only else []) + (["prasasti-cli"] if {"files", "tagged"} & set(only) else [])
+        if need:
+            build(need)
+    result: dict = {"schema": 1, "pages": args.pages, "platform": local_platform()}
+    if "families" in only:
+        fam = run_families(args.pages)
+        result["platform"] = fam["platform"]
+        result["families"] = fam["families"]
+    if "files" in only:
+        result["files"] = run_files()
+    result["tagged-geometry"] = run_tagged() if "tagged" in only else {}
+    result["informational"] = run_informational() if {"files", "tagged"} & set(only) else {}
+    return result
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--pages", type=int, default=20000, help="pages per family (default 20000)")
     ap.add_argument("--only", default=",".join(SECTIONS), help="comma-separated sections: " + ",".join(SECTIONS))
     ap.add_argument("--json", default=str(DEFAULT_JSON), help="results file (default bench/results/reading-order.json)")
     ap.add_argument("--no-build", action="store_true", help="use the binaries in target/release as they are")
-    ap.add_argument("--admit", metavar="PDF", help="score one tagged file with prasasti and pdftotext, then exit")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="compare with the committed baseline")
+    mode.add_argument("--update", action="store_true", help="rewrite the baseline from this run")
+    mode.add_argument("--init", action="store_true", help="write the baseline from nothing")
+    mode.add_argument("--admit", metavar="PDF", help="score one tagged file with prasasti and pdftotext, then exit")
+    ap.add_argument("--accept-worse", default="", metavar="ROWS", help="with --update: rows allowed to get worse")
+    ap.add_argument("--from", dest="source", metavar="JSON", help="with --update or --init: take the numbers from a results file")
     args = ap.parse_args()
     if args.admit:
         if not args.no_build:
@@ -313,41 +470,44 @@ def main() -> int:
         except Stop as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
+    if args.source and not (args.update or args.init):
+        print("error: --from needs --update or --init", file=sys.stderr)
+        return 2
     only = [s for s in args.only.split(",") if s]
     unknown = [s for s in only if s not in SECTIONS]
     if unknown:
         print(f"unknown section {','.join(unknown)}; known: {','.join(SECTIONS)}", file=sys.stderr)
         return 2
-
-    if not args.no_build:
-        need = (["reading-order-bench"] if "families" in only else []) + (["prasasti-cli"] if {"files", "tagged"} & set(only) else [])
-        if need:
-            build(need)
-
-    result: dict = {"schema": 1, "pages": args.pages}
-    try:
-        if "families" in only:
-            fam = run_families(args.pages)
-            result["platform"] = fam["platform"]
-            result["families"] = fam["families"]
-        if "files" in only:
-            result["files"] = run_files()
-        result["tagged-geometry"] = run_tagged() if "tagged" in only else {}
-        result["informational"] = run_informational() if {"files", "tagged"} & set(only) else {}
-    except Stop as e:
-        print(f"error: {e}", file=sys.stderr)
+    base = json.loads(BASELINE.read_text()) if BASELINE.exists() else None
+    if (args.check or args.update) and base is None:
+        print(f"error: no baseline at {BASELINE.relative_to(ROOT)} (run --init)", file=sys.stderr)
         return 2
 
-    md = report(result)
-    print(md)
-    out = Path(args.json)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(result, indent=1) + "\n")
-    print(f"wrote {out}")
-    step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if step_summary:
-        with open(step_summary, "a") as f:
-            f.write(md + "\n")
+    if args.source:
+        result = json.loads(Path(args.source).read_text())
+    else:
+        try:
+            result = run(args, only)
+        except Stop as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
+        md = report(result)
+        print(md)
+        out = Path(args.json)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(result, indent=1) + "\n")
+        print(f"wrote {out}")
+        step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+        if step_summary:
+            with open(step_summary, "a") as f:
+                f.write(md + "\n")
+
+    if args.check:
+        return check(base, result)
+    if args.update:
+        return update(base, result, {r for r in args.accept_worse.split(",") if r})
+    if args.init:
+        return update(None, result, set())
     return 0
 
 
