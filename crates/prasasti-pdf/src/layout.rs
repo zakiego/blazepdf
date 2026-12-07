@@ -536,12 +536,19 @@ fn row_anchored(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], 
     // the same side holds a block of lines and lone values on the other side's
     // rows (dated entries above a two-column block): no single verdict fits,
     // so leave it to smaller bands. A value is a few characters wide, so a
-    // bullet or a mark does not count.
+    // bullet or a mark does not count. A lone value is a block of one or two
+    // lines (a date, a date over a place) on a baseline of the other side,
+    // set out to the right of where the side's blocks of lines start. A
+    // caption or a footnote starts where its column starts, so it is not one.
     let blocks = blocks(segs, small);
     let value = |i: usize| segs[i].x1 - segs[i].x0 >= 3.0 * segs[i].size;
-    let on_rows = |i: usize| other.binary_search_by_key(&segs[i].line, |l| l.0).is_ok();
-    if blocks.iter().any(|b| b.1 >= 3) && blocks.iter().any(|(b, n)| *n == 1 && b.iter().any(|&i| value(i) && on_rows(i))) {
-        return Verdict::Neither;
+    if blocks.iter().any(|b| b.1 >= 3) {
+        let on_baseline = |i: usize| other.binary_search_by_key(&segs[i].line, |l| l.0).is_ok_and(|k| (other[k].1 - segs[i].y).abs() <= 0.15 * med);
+        let block_left = blocks.iter().filter(|b| b.1 >= 3).flat_map(|b| b.0.iter()).fold(f32::MAX, |m, &i| m.min(segs[i].x0));
+        let mut lone = blocks.iter().filter(|b| b.1 <= 2).flat_map(|b| b.0.iter().copied()).filter(|&i| value(i) && on_baseline(i)).peekable();
+        if lone.peek().is_some() && lone.all(|i| segs[i].x0 - block_left > 2.0 * med) {
+            return Verdict::Neither;
+        }
     }
     // a side whose lines do not stack, or that is a few separate blocks of one
     // or two lines (a date over a place), each on a baseline of the other
@@ -1066,6 +1073,76 @@ mod tests {
             y -= 58.0;
         }
         assert_eq!(layout(&sized(&items)), want.join("\n"));
+    }
+
+    /// Entries with a date over a place on the right, then a two-column skills
+    /// block: the dates and places stay on their rows and the block reads
+    /// column by column.
+    #[test]
+    fn date_over_place_beside_a_two_column_block() {
+        let entries = [("Northfield Institute", "Research Assistant", "Feb 2021 - Present", "Springfield, Ohio"), ("Eastbrook Academy of Arts", "Teaching Fellow", "Sep 2015 - Jun 2019", "Lakeside, Vermont"), ("Four Partner Schools", "Visiting Tutor", "Apr 2018 - Oct 2018", "Remote")];
+        let mut items: Vec<(String, f32, f32, f32)> = vec![("Experience".into(), 51.0, 740.0, 12.0)];
+        let mut want = vec!["Experience".to_string()];
+        let mut y = 716.0;
+        for (name, role, date, place) in entries {
+            items.extend([(name.into(), 51.0, y, 10.0), (date.into(), 430.0, y, 10.0), (role.into(), 51.0, y - 13.0, 10.0), (place.into(), 430.0, y - 13.0, 10.0)]);
+            items.extend([("- built the thing and shipped it".into(), 51.0, y - 26.0, 10.0), ("- measured the thing afterwards".into(), 51.0, y - 39.0, 10.0)]);
+            want.extend([format!("{name} {date}"), format!("{role} {place}"), "- built the thing and shipped it".into(), "- measured the thing afterwards".into()]);
+            y -= 62.0;
+        }
+        items.push(("Skills".into(), 51.0, y, 12.0));
+        want.push("Skills".into());
+        for i in 0..5 {
+            let row = y - 18.0 - 13.0 * i as f32;
+            items.push((format!("- left skill number {} with detail", i + 1), 51.0, row, 10.0));
+            items.push((format!("- right skill number {} with detail", i + 1), 310.0, row, 10.0));
+        }
+        want.extend((1..=5).map(|i| format!("- left skill number {i} with detail")));
+        want.extend((1..=5).map(|i| format!("- right skill number {i} with detail")));
+        assert_eq!(layout(&page_of(&[items])), want.join("\n"));
+    }
+
+    /// Two columns on one baseline grid, `n` lines of the left one and the
+    /// right lines listed in `right`, plus one extra run.
+    fn columns_with_a_lone_line(right: &[usize], extra: (&str, f32, f32)) -> PageRuns {
+        let mut p = PageRuns::default();
+        for i in 1..=30 {
+            let t = words("L", i, 46);
+            let y = 700.0 - 12.0 * (i - 1) as f32;
+            push(&mut p, &t, 50.0, y, 50.0 + t.len() as f32 * 5.0, y, 10.0);
+        }
+        for &i in right {
+            let t = words("R", i, 46);
+            let y = 700.0 - 12.0 * (i - 1) as f32;
+            push(&mut p, &t, 320.0, y, 320.0 + t.len() as f32 * 5.0, y, 10.0);
+        }
+        let (t, y, size) = extra;
+        push(&mut p, t, 320.0, y, 320.0 + t.len() as f32 * size * 0.5, y, size);
+        p
+    }
+
+    fn word_lines(tag: &str, range: impl Iterator<Item = usize>) -> String {
+        range.map(|i| words(tag, i, 46)).collect::<Vec<_>>().join("\n")
+    }
+
+    /// A one-line figure caption in the right column, with space above and
+    /// below it, stays in that column.
+    #[test]
+    fn one_line_caption_in_a_column_keeps_columns() {
+        let right: Vec<usize> = (1..=10).chain(24..=30).collect();
+        let caption = "Figure 2: throughput by batch size";
+        let p = columns_with_a_lone_line(&right, (caption, 700.0 - 12.0 * 19.0, 10.0));
+        assert_eq!(layout(&p), format!("{}\n{}\n{caption}\n{}", word_lines("L", 1..=30), word_lines("R", 1..=10), word_lines("R", 24..=30)));
+    }
+
+    /// A one-line footnote at the foot of the right column comes after that
+    /// column.
+    #[test]
+    fn one_line_footnote_under_a_column_keeps_columns() {
+        let right: Vec<usize> = (1..=24).collect();
+        let note = "1 Corresponding author, see the appendix";
+        let p = columns_with_a_lone_line(&right, (note, 700.0 - 12.0 * 29.0, 8.0));
+        assert_eq!(layout(&p), format!("{}\n{}\n{note}", word_lines("L", 1..=30), word_lines("R", 1..=24)));
     }
 
     /// Guard: a full left column beside a right column of only two lines (the
