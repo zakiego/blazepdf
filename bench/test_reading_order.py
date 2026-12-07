@@ -225,6 +225,46 @@ class Ratchet(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("library", out)
 
+    # a library change that moves the pages' fingerprint (a new input written into every page), no count moved
+
+    def library_and_fingerprints_moved(self) -> dict:
+        r = result()
+        r["library"] = "2222222222222222"
+        r["families"]["invoice"]["fingerprint"] = "00000000000000cc"
+        r["families"]["scan-skew"]["fingerprint"] = "00000000000000dd"
+        return r
+
+    def test_fingerprints_moving_with_the_library_need_both_flags(self):
+        r = self.library_and_fingerprints_moved()
+        both = {"invoice", "scan-skew"}
+        for rel, lib in ((set(), False), (both, False), (set(), True)):
+            code, out = self.run_quiet(ro.update, self.base(), r, set(), rel, lib)
+            self.assertEqual(code, 1, out)
+        code, out = self.run_quiet(ro.update, self.base(), r, set(), both, True)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.base()["library"], "2222222222222222")
+        self.assertEqual(self.base()["families"]["invoice"]["fingerprint"], "00000000000000cc")
+
+    def test_library_changed_refuses_a_relabeled_row_whose_count_moved(self):
+        r = self.library_and_fingerprints_moved()
+        r["families"]["invoice"]["bad_pages"] = 40
+        code, out = self.run_quiet(ro.update, self.base(), r, set(), {"invoice", "scan-skew"}, True)
+        self.assertEqual(code, 1, out)
+        self.assertIn("invoice", out)
+
+    def test_library_changed_needs_a_changed_library(self):
+        r = result()
+        r["families"]["invoice"]["fingerprint"] = "00000000000000cc"
+        code, out = self.run_quiet(ro.update, self.base(), r, set(), {"invoice"}, True)
+        self.assertEqual(code, 1, out)
+
+    def test_library_changed_lets_rows_not_relabeled_get_better(self):
+        r = self.library_and_fingerprints_moved()
+        r["families"]["scan-skew"]["fingerprint"] = "00000000000000bb"
+        r["families"]["scan-skew"]["bad_pages"] = 4
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), {"invoice"}, True)[0], 0)
+        self.assertEqual(self.base()["families"]["scan-skew"]["bad_pages"], 4)
+
     def test_layout_change_updates_the_library(self):
         r = result()
         r["library"] = "2222222222222222"

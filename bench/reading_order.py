@@ -7,7 +7,7 @@
 Usage:
   uv run bench/reading_order.py [--pages N] [--only families,files,tagged] [--json PATH] [--no-build]
   uv run bench/reading_order.py --check
-  uv run bench/reading_order.py --update [--accept-worse row,row] [--relabel row,row] [--from results.json]
+  uv run bench/reading_order.py --update [--accept-worse row,row] [--relabel row,row [--library-changed]] [--from results.json]
   uv run bench/reading_order.py --init [--from results.json]
   uv run bench/reading_order.py --admit <pdf>
 
@@ -37,7 +37,22 @@ under a row whose numbers moved. --check fails on it, and --update takes it
 only when --relabel names the row. --relabel is refused when the library
 differs from the baseline's, so a relabel is measured on the library the
 baseline was: a step records its layout change with a plain --update and its
-benchmark change in a second one. A relabeled row that gets worse still needs
+benchmark change in a second one. The one exception is a library change that
+itself moves what rows are measured on (a new field of PageRuns written into
+every page's fingerprint): --relabel <rows> --library-changed names both, and
+is refused when any count of a relabeled row moved.
+
+A step that gives the layout a new input (drawn rules, several pages read as
+one document) lands in three updates, so its gain is a BETTER line under the
+normal ratchet and not part of a relabel:
+  1. Library: add the input and read nothing from it. The page fingerprint
+     writes it only when it isn't empty. Plain --update, no number moves (or
+     --relabel <rows> --library-changed if every page carries it).
+  2. Benchmark: the generators draw the input. --update --relabel <rows>, and
+     no count may move: the new pages are the old pages plus the input.
+  3. Library: read the input. Plain --update; the BETTER lines are the gain.
+In the other order (read first, draw second) the whole gain lands as a
+relabel together with whatever else the generator edit changed. A relabeled row that gets worse still needs
 --accept-worse, and a run that lost what a row is measured on (an older
 results file) is refused whatever the flags. So every change to bench/ that
 moves a number is named in the command, the commit and the PR.
@@ -576,7 +591,7 @@ def row_of(line: str) -> str:
     return line.split()[1].rstrip(":")
 
 
-def update(base: dict | None, result: dict, accept: set[str], relabel: set[str] | None = None) -> int:
+def update(base: dict | None, result: dict, accept: set[str], relabel: set[str] | None = None, library_changed: bool = False) -> int:
     relabel = relabel or set()
     cur = baseline_of(result)
     panics = {k: f["panics"] for k, f in result.get("families", {}).items() if f.get("panics", 0) > 0}
@@ -608,12 +623,23 @@ def update(base: dict | None, result: dict, accept: set[str], relabel: set[str] 
         if unused:
             print(f"refusing to update: --relabel {','.join(sorted(unused))}, but nothing those rows are measured on changed", file=sys.stderr)
             return 1
+        new_library = "library" in base and base["library"] != cur["library"]
+        if library_changed and not (relabel and new_library):
+            print("refusing to update: --library-changed goes with --relabel, for a library change that moves what the relabeled rows are measured on; the library here is the baseline's or nothing is relabeled", file=sys.stderr)
+            return 1
         if relabel:
             if "library" not in base:
                 print("warning: the baseline names no library yet; this update writes it, and the next --relabel is measured against it")
-            elif base["library"] != cur["library"]:
-                print(f"refusing to update: --relabel needs the library the baseline was measured on ({base['library']}), this run is {cur['library']}; update the layout change first (no --relabel), then relabel on top of it", file=sys.stderr)
+            elif new_library and not library_changed:
+                print(f"refusing to update: --relabel needs the library the baseline was measured on ({base['library']}), this run is {cur['library']}; update the layout change first (no --relabel), then relabel on top of it, or, when the library change itself moves what the rows are measured on (a new input written into every page) and no count of theirs moved, add --library-changed", file=sys.stderr)
                 return 1
+            elif new_library:
+                b_rows, c_rows = rows(base), rows(cur)
+                counted = sorted(n for n in relabel if moved(b_rows[n], c_rows[n]))
+                if counted:
+                    print(f"refusing to update: --library-changed takes a relabel only when no count of the relabeled rows moved, and {','.join(counted)} did; split the change (see the usage text)", file=sys.stderr)
+                    return 1
+                print(f"LIBRARY {base['library']} -> {cur['library']}: relabeled with the library, no count of those rows moved")
         # a relabeled row is measured on something else, and it still may not get worse unnamed
         refused = [w for w in d.worse if row_of(w) not in accept]
         refused += [m for m in d.shape if m.startswith("MISSING") and row_of(m) not in accept]
@@ -674,6 +700,7 @@ def main() -> int:
     mode.add_argument("--admit", metavar="PDF", help="score one tagged file with prasasti and pdftotext, then exit")
     ap.add_argument("--accept-worse", default="", metavar="ROWS", help="with --update: rows allowed to get worse")
     ap.add_argument("--relabel", default="", metavar="ROWS", help="with --update: rows whose pages, labels, probe numbers or scorer changed")
+    ap.add_argument("--library-changed", action="store_true", help="with --update --relabel: the library change itself moved what the relabeled rows are measured on, and none of their counts moved")
     ap.add_argument("--from", dest="source", metavar="JSON", help="with --update or --init: take the numbers from a results file")
     args = ap.parse_args()
     if args.admit:
@@ -684,6 +711,9 @@ def main() -> int:
         except Stop as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
+    if args.library_changed and not args.update:
+        print("error: --library-changed needs --update", file=sys.stderr)
+        return 2
     if args.source and not (args.update or args.init):
         print("error: --from needs --update or --init", file=sys.stderr)
         return 2
@@ -722,7 +752,7 @@ def main() -> int:
     if args.check:
         return check(base, result)
     if args.update:
-        return update(base, result, {r for r in args.accept_worse.split(",") if r}, {r for r in args.relabel.split(",") if r})
+        return update(base, result, {r for r in args.accept_worse.split(",") if r}, {r for r in args.relabel.split(",") if r}, args.library_changed)
     if args.init:
         return update(None, result, set())
     return 0
