@@ -413,28 +413,33 @@ fn side_lines(segs: &[Seg], side: &[usize]) -> Vec<(usize, f32, f32, f32)> {
 
 type SideLine = (usize, f32, f32, f32);
 
-/// A line that sits alone in the gutter (a centred page number) belongs to
-/// neither column, so the page is not two columns at that height.
+/// A line that sits alone in the gutter above or below everything else (a
+/// centred page number, a running header) belongs to neither column, so the
+/// page is not two columns at that height. A whole column, or a mark between
+/// two lines of the columns, is not such a line.
 fn gutter_stray(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], rl: &[SideLine]) -> bool {
     let has = |lines: &[SideLine], line: usize| lines.binary_search_by_key(&line, |l| l.0).is_ok();
     let alone = |own: &[usize], i: usize| own.iter().filter(|&&j| segs[j].line == segs[i].line).count() == 1;
+    // true when the candidates are at most two lines, and one of them is past
+    // the other segments of its side and above or below all the rest
+    let stray = |cand: &[usize], past: &dyn Fn(usize) -> bool| {
+        if cand.is_empty() || cand.len() > 2 {
+            return false;
+        }
+        let rest = left.iter().chain(right.iter()).filter(|i| !cand.contains(i));
+        let (lo, hi) = rest.fold((f32::MAX, f32::MIN), |(lo, hi), &i| (lo.min(segs[i].y), hi.max(segs[i].y)));
+        cand.iter().any(|&i| past(i) && (segs[i].y > hi || segs[i].y < lo))
+    };
     let edge = median(left.iter().map(|&i| segs[i].x1).collect());
     let cand: Vec<usize> = left.iter().copied().filter(|&i| segs[i].x0 > edge && !has(rl, segs[i].line) && alone(left, i)).collect();
-    if !cand.is_empty() {
-        let reach = left.iter().filter(|i| !cand.contains(i)).fold(f32::MIN, |m, &i| m.max(segs[i].x1));
-        if cand.iter().any(|&i| segs[i].x0 >= reach) {
-            return true;
-        }
+    let reach = left.iter().filter(|i| !cand.contains(i)).fold(f32::MIN, |m, &i| m.max(segs[i].x1));
+    if stray(&cand, &|i| segs[i].x0 >= reach) {
+        return true;
     }
     let edge = median(right.iter().map(|&i| segs[i].x0).collect());
     let cand: Vec<usize> = right.iter().copied().filter(|&i| segs[i].x1 < edge && !has(ll, segs[i].line) && alone(right, i)).collect();
-    if !cand.is_empty() {
-        let reach = right.iter().filter(|i| !cand.contains(i)).fold(f32::MAX, |m, &i| m.min(segs[i].x0));
-        if cand.iter().any(|&i| segs[i].x1 <= reach) {
-            return true;
-        }
-    }
-    false
+    let reach = right.iter().filter(|i| !cand.contains(i)).fold(f32::MAX, |m, &i| m.min(segs[i].x0));
+    stray(&cand, &|i| segs[i].x1 <= reach)
 }
 
 /// True when the two sides are the cells of rows, not columns of text: their
@@ -876,6 +881,39 @@ mod tests {
         let text = |tag: &str| (0..5).map(|i| format!("{tag}{} aaaa bbbb cccc dddd eeee", i + 1)).collect::<Vec<_>>().join("\n");
         let p = page_of(&[col("A", 40.0), col("B", 220.0), col("C", 400.0)]);
         assert_eq!(layout(&p), format!("{}\n{}\n{}", text("A"), text("B"), text("C")));
+    }
+
+    /// A middle column that is shorter than its neighbours and half a line off
+    /// their baselines is still a column, not text alone in a gutter.
+    #[test]
+    fn short_off_grid_middle_column_reads_in_order() {
+        let col = |tag: &str, x: f32, top: f32, n: usize| -> Vec<(String, f32, f32, f32)> { (0..n).map(|i| (format!("{tag}{} aaaa bbbb cccc dddd eeee", i + 1), x, top - 12.0 * i as f32, 10.0)).collect() };
+        let text = |tag: &str, n: usize| (0..n).map(|i| format!("{tag}{} aaaa bbbb cccc dddd eeee", i + 1)).collect::<Vec<_>>().join("\n");
+        for (top, n) in [(694.0, 20), (694.0, 29), (695.0, 20), (574.0, 20)] {
+            let p = page_of(&[col("A", 40.0, 700.0, 30), col("C", 400.0, 700.0, 30), col("B", 220.0, top, n)]);
+            assert_eq!(layout(&p), format!("{}\n{}\n{}", text("A", 30), text("B", n), text("C", 30)), "middle column at {top} with {n} lines");
+        }
+    }
+
+    /// A small mark in the gutter between two baselines does not break the
+    /// columns apart.
+    #[test]
+    fn mark_in_the_gutter_mid_page_keeps_columns() {
+        let p = page_of(&[column("L", 50.0, 700.0, 12), column("R", 320.0, 700.0, 12), one("*", 290.0, 634.0, 9.0)]);
+        let left: Vec<String> = col_text("L", 12).lines().map(String::from).collect();
+        assert_eq!(layout(&p), format!("{}\n*\n{}\n{}", left[..6].join("\n"), left[6..].join("\n"), col_text("R", 12)));
+    }
+
+    /// Line numbers in the gutter every ten lines do not chop the columns.
+    #[test]
+    fn line_numbers_in_the_gutter_keep_columns() {
+        let mut parts = vec![column("L", 50.0, 700.0, 30), column("R", 320.0, 700.0, 30)];
+        for k in 1..=3 {
+            parts.push(one(&format!("{}", k * 10), 288.0, 700.0 - 12.0 * (k * 10 - 1) as f32 - 6.0, 7.0));
+        }
+        let left: Vec<String> = col_text("L", 30).lines().map(String::from).collect();
+        let want = format!("{}\n10\n{}\n20\n{}\n30\n{}", left[..10].join("\n"), left[10..20].join("\n"), left[20..].join("\n"), col_text("R", 30));
+        assert_eq!(layout(&page_of(&parts)), want);
     }
 
     const TABLE: [(&str, &str); 5] = [
