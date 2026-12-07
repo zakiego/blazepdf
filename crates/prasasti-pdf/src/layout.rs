@@ -483,8 +483,10 @@ fn row_anchored(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], 
     if stacked(segs, small) < 0.5 {
         return Verdict::Rows;
     }
-    // values set flush right against left-aligned text
-    if flush_right(rl, med) && !flush_right(ll, med) {
+    // short values set flush right against left-aligned text (a right-aligned
+    // block of long lines is a column, such as right-to-left text)
+    let short = rl.iter().all(|l| l.3 - l.2 < 12.0 * med);
+    if short && flush_right(rl, med) && !flush_right(ll, med) {
         return Verdict::Rows;
     }
     Verdict::Columns
@@ -876,6 +878,63 @@ mod tests {
         for (summary, n, rows) in [(true, 3, 5), (false, 3, 5), (false, 4, 3)] {
             let (p, want) = entries_and_skills(summary, n, rows);
             assert_eq!(layout(&p), want, "summary {summary}, {n} entries, {rows} skill rows");
+        }
+    }
+
+    /// "{tag}{n} aaaa bbbb ..." cut to `chars` characters.
+    fn words(tag: &str, n: usize, chars: usize) -> String {
+        let fill = "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn";
+        let head = format!("{tag}{n} ");
+        format!("{head}{}", &fill[..chars.saturating_sub(head.len()).min(fill.len())])
+    }
+
+    /// A right-aligned run ending at `right`, 10pt.
+    fn flush(p: &mut PageRuns, t: &str, right: f32, y: f32) {
+        push(p, t, right - t.len() as f32 * 5.0, y, right, y, 10.0);
+    }
+
+    /// A left-aligned block beside a right-aligned block of long lines on the
+    /// same baselines (a letterhead) reads block by block.
+    #[test]
+    fn letterhead_blocks_read_one_after_the_other() {
+        let left = ["Acme Corporation Limited", "12 Example Street, Suite 400", "Springfield, IL 62701", "United States of America"];
+        let right = ["Invoice number: INV-2024-0042", "Invoice date: 12 March 2024", "Due date: 11 April 2024", "Customer reference: 88213"];
+        let mut p = PageRuns::default();
+        for i in 0..4 {
+            let y = 740.0 - 12.0 * i as f32;
+            push(&mut p, left[i], 60.0, y, 60.0 + left[i].len() as f32 * 5.0, y, 10.0);
+            flush(&mut p, right[i], 552.0, y);
+        }
+        let body: Vec<String> = (1..=3).map(|i| format!("Body{i} Dear customer, please find below the summary of the services delivered in the last period.")).collect();
+        for (i, b) in body.iter().enumerate() {
+            let y = 660.0 - 12.0 * i as f32;
+            push(&mut p, b, 60.0, y, 60.0 + b.len() as f32 * 5.0, y, 10.0);
+        }
+        assert_eq!(layout(&p), format!("{}\n{}\n{}", left.join("\n"), right.join("\n"), body.join("\n")));
+    }
+
+    /// A ragged-right column beside a right-aligned, ragged-left column (how
+    /// unjustified right-to-left text is set) reads column by column.
+    #[test]
+    fn right_aligned_column_beside_left_aligned_column() {
+        let lw = [44, 40, 46, 38, 45, 42, 46, 30, 44, 41];
+        let rw = [40, 44, 36, 45, 41, 46, 39, 28, 43, 37];
+        let title = "SERVICE AGREEMENT between the first party and the second party, as set out in the clauses below";
+        for with_title in [false, true] {
+            let mut p = PageRuns::default();
+            if with_title {
+                push(&mut p, title, 60.0, 760.0, 60.0 + title.len() as f32 * 5.0, 760.0, 10.0);
+            }
+            for i in 0..10 {
+                let y = 700.0 - 12.0 * i as f32;
+                let en = words("EN", i + 1, lw[i]);
+                push(&mut p, &en, 60.0, y, 60.0 + en.len() as f32 * 5.0, y, 10.0);
+                flush(&mut p, &words("AR", i + 1, rw[i]), 552.0, y);
+            }
+            let en: Vec<String> = (0..10).map(|i| words("EN", i + 1, lw[i])).collect();
+            let ar: Vec<String> = (0..10).map(|i| words("AR", i + 1, rw[i])).collect();
+            let body = format!("{}\n{}", en.join("\n"), ar.join("\n"));
+            assert_eq!(layout(&p), if with_title { format!("{title}\n{body}") } else { body });
         }
     }
 
