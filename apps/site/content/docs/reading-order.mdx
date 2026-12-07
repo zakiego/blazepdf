@@ -30,7 +30,7 @@ Cells that hold whole sentences are wide enough to look like columns. Those stil
 
 ## A date beside a heading
 
-A CV or a report often has a date or a value at the right end of a row, set apart by a wide gap: an employer on the left, the years on the right. The two sides share their baselines and the right side has one entry per heading, so prasasti reads them as rows, not as a second column. The date stays on the line of the heading it belongs to. The same goes for dates on the left of each entry, for a date with a place under it, and for values of different widths set flush right on three or more rows. When the same page also has a block in two columns, such as a list of skills, the dates stay on their rows and the block still reads one column after the other.
+A CV or a report often has a date or a value at the right end of a row, set apart by a wide gap: an employer on the left, the years on the right. The two sides share their baselines and the right side has one entry per heading, so prasasti reads them as rows, not as a second column. The date stays on the line of the heading it belongs to. The same goes for dates on the left of each entry, for a date with a place under it, and for short values of different widths set flush right on three or more rows. When the same page also has a block in two columns, such as a list of skills, the dates stay on their rows and the block still reads one column after the other.
 
 ## Superscripts and subscripts
 
@@ -46,7 +46,7 @@ Some programs place every word on its own and never write a space character. pra
 
 ## Scanned pages
 
-The text layer of a scanned page is rarely straight. When the text is drawn at an angle of a few degrees, prasasti turns the page back by the typical angle of its text before it forms lines, so the lines keep their order and the words of each line stay together. Text drawn straight on the same page, such as a footer added later, is left as it is. Text turned on its side or upside down is read on its own, after the upright text.
+The text layer of a scanned page is rarely straight. When the text is drawn at an angle of a few degrees, prasasti turns the page back by the typical angle of its text before it forms lines, so the lines keep their order and the words of each line stay together. Lines drawn exactly straight on the same page, such as the short lines of an OCR text layer or a footer added later, turn with the page too, and each of them stays one line. Text turned on its side or upside down is read on its own, after the upright text.
 
 ## Limits
 
@@ -61,6 +61,7 @@ Some layouts can't be told apart from the position of the text alone, so they do
 - Columns under many separate full-width blocks, such as the first page of a paper with a title, authors, affiliations, an abstract and a footnote, can still come out line by line.
 - Only two rows with a date set flush right look like a full column beside a column of two lines, so those two dates come out after the rest of the page.
 - A note beside a paragraph that sits exactly on one of its baselines is read as part of that line.
+- Entries made of a heading and a single line under it, with a date beside each heading, can lose their dates to the end of the page when the entries follow each other closely (dates closer than two and a half times the font size). Dates of clearly different widths set flush right still stay on their rows.
 
 ## How well it works
 
