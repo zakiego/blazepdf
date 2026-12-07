@@ -3,7 +3,8 @@
 //! 1. Runs are grouped by writing direction and turned so text is horizontal.
 //!    Runs within a few degrees of a direction join it, and the group is
 //!    turned by its typical skew, so a slightly skewed scan reads straight.
-//!    Runs drawn exactly straight on such a page are not turned.
+//!    Runs drawn exactly straight on such a page turn with it, each straight
+//!    line kept on one baseline.
 //! 2. Runs on the same baseline form a line. Superscripts and subscripts are
 //!    moved onto the baseline of the text they touch. A line is split into
 //!    segments at gaps wider than about one em (column gutters, table cells).
@@ -55,28 +56,21 @@ pub fn layout(page: &PageRuns) -> String {
         }
     }
     // a scanned page is rarely straight: turn the group by its typical skew.
-    // Runs drawn exactly straight (a footer added later) are not turned with
-    // it; they form a part of their own, the higher part first.
-    let mut parts: Vec<(i32, f32, f32, Vec<usize>)> = Vec::new(); // (group, turn, top, runs)
+    // Runs drawn exactly straight on such a page (short lines of an OCR text
+    // layer, a footer added later) turn with it, and each straight line is
+    // kept on one baseline.
+    let mut parts: Vec<(i32, f32, Vec<usize>, Vec<bool>)> = Vec::new(); // (group, turn, runs, drawn straight)
     for (key, members) in groups {
         let skew = if members.iter().any(|m| m.1 != 0.0) { median(members.iter().map(|m| m.1).collect()) } else { 0.0 };
-        let (straight, leaning): (Vec<_>, Vec<_>) = members.into_iter().partition(|m| skew != 0.0 && m.1 == 0.0);
-        for (turn, part) in [(key as f32, straight), (key as f32 + skew, leaning)] {
-            if !part.is_empty() {
-                let top = part.iter().fold(f32::MIN, |t, m| t.max(runs[m.0].y0));
-                parts.push((key, turn, top, part.into_iter().map(|m| m.0).collect()));
-            }
-        }
+        let straight = members.iter().map(|m| skew != 0.0 && m.1 == 0.0).collect();
+        parts.push((key, key as f32 + skew, members.into_iter().map(|m| m.0).collect(), straight));
     }
-    parts.sort_by(|p, q| {
-        let rank = |k: i32| if k == 0 { -1 } else { k };
-        rank(p.0).cmp(&rank(q.0)).then(if p.0 == 0 { q.2.total_cmp(&p.2) } else { std::cmp::Ordering::Equal })
-    });
+    parts.sort_by_key(|p| p.0);
     let groups: Vec<Vec<Item>> = parts
         .into_iter()
-        .map(|(_, turn, _, members)| {
+        .map(|(_, turn, members, straight)| {
             let turn = turn as f64;
-            members
+            let mut items: Vec<Item> = members
                 .iter()
                 .map(|&i| {
                     let r = &runs[i];
@@ -92,7 +86,9 @@ pub fn layout(page: &PageRuns) -> String {
                     let (bx, _) = rot(r.x1, r.y1);
                     Item { run: i, x0: ax.min(bx), x1: ax.max(bx), y: ay, size: r.size }
                 })
-                .collect()
+                .collect();
+            level_straight_lines(runs, &members, &straight, &mut items);
+            items
         })
         .collect();
     let mut out = String::with_capacity(page.text.len() + page.text.len() / 8);
@@ -106,6 +102,31 @@ pub fn layout(page: &PageRuns) -> String {
         out.pop();
     }
     out
+}
+
+/// Turning a line drawn exactly straight with a leaning page would tilt it,
+/// and a long one would fall apart into several lines. Give the runs of each
+/// straight line (raw baselines within 0.1 em) the turned baseline of its
+/// leftmost run, so it stays one line where it sits on the page.
+fn level_straight_lines(runs: &[Run], members: &[usize], straight: &[bool], items: &mut [Item]) {
+    let raw = |k: usize| &runs[members[k]];
+    let mut flat: Vec<usize> = (0..items.len()).filter(|&k| straight[k]).collect();
+    flat.sort_by(|&a, &b| raw(b).y0.total_cmp(&raw(a).y0).then(raw(a).x0.total_cmp(&raw(b).x0)));
+    let mut k = 0;
+    while k < flat.len() {
+        let first = raw(flat[k]);
+        let mut e = k + 1;
+        while e < flat.len() && (first.y0 - raw(flat[e]).y0).abs() <= 0.1 * first.size.min(raw(flat[e]).size) {
+            e += 1;
+        }
+        let line = &flat[k..e];
+        let anchor = line.iter().copied().min_by(|&a, &b| raw(a).x0.total_cmp(&raw(b).x0)).unwrap_or(flat[k]);
+        let y = items[anchor].y;
+        for &m in line {
+            items[m].y = y;
+        }
+        k = e;
+    }
 }
 
 /// Largest skew that still counts as one of the four writing directions.
@@ -1500,6 +1521,36 @@ mod tests {
         }
         let body = (1..=6).map(|l| (1..=8).map(|w| format!("o{l}w{w}")).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n");
         assert_eq!(layout(&p), format!("{body}\n{}", footer.join(" ")));
+    }
+
+    /// The text layer of a skewed scan where the short lines are drawn exactly
+    /// straight and the long ones lean (as OCR output often is) reads in
+    /// page order, the short lines in their place.
+    #[test]
+    fn straight_short_lines_on_a_skewed_scan_keep_their_place() {
+        let mut p = PageRuns::default();
+        let (s, c) = 0.4f32.to_radians().sin_cos();
+        let mut want = Vec::new();
+        for line in 0..16 {
+            let y = 700.0 - 14.0 * line as f32;
+            if line % 4 == 3 {
+                // one straight line at the height of its middle on the page
+                let py = (72.0 + 55.0) * s + y * c;
+                for w in 0..3 {
+                    let t = format!("s{}w{}", line + 1, w + 1);
+                    let px = (72.0 + 55.0 * w as f32) * c - y * s;
+                    push(&mut p, &t, px, py, px + t.len() as f32 * 5.0, py, 10.0);
+                }
+                want.push((1..=3).map(|w| format!("s{}w{w}", line + 1)).collect::<Vec<_>>().join(" "));
+            } else {
+                for w in 0..8 {
+                    let x = 72.0 + 55.0 * w as f32;
+                    turned(&mut p, &format!("o{}w{}", line + 1, w + 1), x * c - y * s, x * s + y * c, 10.0, 0.4);
+                }
+                want.push((1..=8).map(|w| format!("o{}w{w}", line + 1)).collect::<Vec<_>>().join(" "));
+            }
+        }
+        assert_eq!(layout(&p), want.join("\n"));
     }
 
     /// Horizontal lines are not turned when most runs on the page lean (tick
