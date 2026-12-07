@@ -475,9 +475,9 @@ fn valid_columns(segs: &[Seg], idx: &[usize], cut: f32, med: f32, min_lines: usi
 }
 
 /// The lines a side has text on: (line, top to bottom position, left edge,
-/// right edge, number of segments).
+/// right edge, number of segments, largest size).
 fn side_lines(segs: &[Seg], side: &[usize]) -> Vec<SideLine> {
-    let mut v: Vec<SideLine> = side.iter().map(|&i| (segs[i].line, segs[i].y, segs[i].x0, segs[i].x1, 1)).collect();
+    let mut v: Vec<SideLine> = side.iter().map(|&i| (segs[i].line, segs[i].y, segs[i].x0, segs[i].x1, 1, segs[i].size)).collect();
     v.sort_by_key(|l| l.0);
     v.dedup_by(|b, a| {
         if a.0 != b.0 {
@@ -486,12 +486,13 @@ fn side_lines(segs: &[Seg], side: &[usize]) -> Vec<SideLine> {
         a.2 = a.2.min(b.2);
         a.3 = a.3.max(b.3);
         a.4 += b.4;
+        a.5 = a.5.max(b.5);
         true
     });
     v
 }
 
-type SideLine = (usize, f32, f32, f32, usize);
+type SideLine = (usize, f32, f32, f32, usize, f32);
 
 /// A line that sits alone in the gutter above or below everything else (a
 /// centred page number, a running header) belongs to neither column, so the
@@ -541,7 +542,9 @@ fn row_anchored(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], 
             std::cmp::Ordering::Greater => b += 1,
             std::cmp::Ordering::Equal => {
                 shared.push(ll[a].1);
-                if (ll[a].1 - rl[b].1).abs() <= 0.15 * med {
+                // measured in the larger text of the row: a date centred on
+                // a larger name sits a little above the name's baseline
+                if (ll[a].1 - rl[b].1).abs() <= 0.15 * ll[a].5.max(rl[b].5) {
                     tight += 1;
                 }
                 a += 1;
@@ -1177,6 +1180,25 @@ mod tests {
         let note = "1 Corresponding author, see the appendix";
         let p = columns_with_a_lone_line(&right, (note, 700.0 - 12.0 * 29.0, 8.0));
         assert_eq!(layout(&p), format!("{}\n{}\n{note}", word_lines("L", 1..=30), word_lines("R", 1..=24)));
+    }
+
+    /// Dates set a little above the baseline of a larger entry name (centred
+    /// on it) stay on their rows.
+    #[test]
+    fn date_centred_on_a_larger_name_stays_on_its_row() {
+        let names = ["Northfield Institute", "Eastbrook Academy", "Four Partner Schools"];
+        let dates = ["Feb 2021 - Present", "Sep 2015 - Jun 2019", "Apr 2018 - Oct 2018"];
+        for (off, name_size) in [(0.0, 16.0), (1.0, 16.0), (2.0, 16.0), (2.8, 20.0)] {
+            let mut items: Vec<(&str, f32, f32, f32)> = vec![("Experience", 51.0, 740.0, 12.0)];
+            let mut want = vec!["Experience".to_string()];
+            for i in 0..3 {
+                let y = 712.0 - 60.0 * i as f32;
+                items.extend([(names[i], 51.0, y, name_size), (dates[i], 440.0, y + off, 10.0)]);
+                items.extend([("- built the thing and shipped it to users", 51.0, y - 16.0, 10.0), ("- measured the thing afterwards", 51.0, y - 29.0, 10.0)]);
+                want.extend([format!("{} {}", names[i], dates[i]), "- built the thing and shipped it to users".into(), "- measured the thing afterwards".into()]);
+            }
+            assert_eq!(layout(&sized(&items)), want.join("\n"), "dates {off}pt above {name_size}pt names");
+        }
     }
 
     /// Two columns of two-line cards (a name over a contact line) on one
