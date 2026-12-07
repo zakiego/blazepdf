@@ -16,15 +16,33 @@ fn gen_ocr(rng: &mut Rng) -> GenPage {
     let lines = 10 + rng.below(30);
     let full = if two { 5 } else { 10 };
     let flat_rule = rng.below(4) != 0; // most OCR engines; else every line leans
-    g.cluster = format!("cols={} skew={} flat_short_lines={flat_rule}", if two { 2 } else { 1 }, if deg.abs() < 0.6 { "<0.6" } else if deg.abs() < 1.5 { "0.6-1.5" } else { "1.5-3" });
+    g.cluster = format!(
+        "cols={} skew={} flat_short_lines={flat_rule}",
+        if two { 2 } else { 1 },
+        if deg.abs() < 0.6 {
+            "<0.6"
+        } else if deg.abs() < 1.5 {
+            "0.6-1.5"
+        } else {
+            "1.5-3"
+        }
+    );
     g.desc = format!("two {two} deg {deg:.2} size {size} pitch {pitch} lines {lines}");
     let (s, c) = crate::trig::sin_cos(deg.to_radians());
     let cols: Vec<f32> = if two { vec![60.0, 330.0] } else { vec![60.0] };
     for (ci, &cx) in cols.iter().enumerate() {
-        let n = if ci == 1 { lines - rng.below(lines / 3) } else { lines };
+        let n = if ci == 1 {
+            lines - rng.below(lines / 3)
+        } else {
+            lines
+        };
         for line in 0..n {
             let y = 700.0 - pitch * line as f32;
-            let nw = if rng.below(5) == 0 { 1 + rng.below(3) } else { full };
+            let nw = if rng.below(5) == 0 {
+                1 + rng.below(3)
+            } else {
+                full
+            };
             // words set one after another with a normal word space
             let mut words: Vec<(String, f32, f32)> = Vec::new();
             let mut lx = cx;

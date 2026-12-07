@@ -20,9 +20,27 @@ fn gen_form(rng: &mut Rng) -> Page {
     let mode = rng.below(4);
     let instr = rng.below(3);
     let sections = 1 + rng.below(4);
-    let names = ["one-pair-per-row", "two-pairs-per-row", "label-over-value", "right-aligned-labels"];
-    g.cluster = format!("{} pitch={}", names[mode], if pitch / size < 1.4 { "tight" } else if pitch / size < 2.0 { "medium" } else { "wide" });
-    g.desc = format!("size {size} pitch {pitch} mode {} instr {instr} sections {sections}", names[mode]);
+    let names = [
+        "one-pair-per-row",
+        "two-pairs-per-row",
+        "label-over-value",
+        "right-aligned-labels",
+    ];
+    g.cluster = format!(
+        "{} pitch={}",
+        names[mode],
+        if pitch / size < 1.4 {
+            "tight"
+        } else if pitch / size < 2.0 {
+            "medium"
+        } else {
+            "wide"
+        }
+    );
+    g.desc = format!(
+        "size {size} pitch {pitch} mode {} instr {instr} sections {sections}",
+        names[mode]
+    );
     let mut y = 760.0f32;
     g.l(0, "TT", 30 + rng.below(20), 50.0, y, 14.0, false);
     y -= pitch.max(20.0) + 6.0;
@@ -50,7 +68,15 @@ fn gen_form(rng: &mut Rng) -> Page {
             break;
         }
         let hc = g.chain();
-        g.l(hc, &format!("SH{s}"), 14 + rng.below(16), 50.0, y, size + 1.0, false);
+        g.l(
+            hc,
+            &format!("SH{s}"),
+            14 + rng.below(16),
+            50.0,
+            y,
+            size + 1.0,
+            false,
+        );
         g.order(&prev, &format!("SH{s}"));
         for x in &prev_line {
             g.apart(x, &format!("SH{s}"));
@@ -79,7 +105,15 @@ fn gen_form(rng: &mut Rng) -> Page {
                     if rng.below(6) == 0 {
                         for w in 0..1 + rng.below(2) {
                             y -= size * 1.2;
-                            g.l(hc, &format!("V{n}w{w}"), 10 + rng.below(30), tab, y, size, false);
+                            g.l(
+                                hc,
+                                &format!("V{n}w{w}"),
+                                10 + rng.below(30),
+                                tab,
+                                y,
+                                size,
+                                false,
+                            );
                         }
                     }
                     y -= pitch;
@@ -98,7 +132,15 @@ fn gen_form(rng: &mut Rng) -> Page {
                         }
                         n += 1;
                         // the first pair on a new line, the second right after it
-                        g.l(hc, &format!("L{n}"), 6 + rng.below(12), *lx, y, size, if k == 0 { NL } else { Join::Any });
+                        g.l(
+                            hc,
+                            &format!("L{n}"),
+                            6 + rng.below(12),
+                            *lx,
+                            y,
+                            size,
+                            if k == 0 { NL } else { Join::Any },
+                        );
                         g.l(hc, &format!("V{n}"), 5 + rng.below(22), *vx, y, size, true);
                     }
                     y -= pitch;
@@ -108,7 +150,11 @@ fn gen_form(rng: &mut Rng) -> Page {
             }
             _ => {
                 let ncol = 2 + rng.below(2);
-                let xs: Vec<f32> = if ncol == 2 { vec![50.0, 320.0] } else { vec![50.0, 230.0, 410.0] };
+                let xs: Vec<f32> = if ncol == 2 {
+                    vec![50.0, 320.0]
+                } else {
+                    vec![50.0, 230.0, 410.0]
+                };
                 for _ in 0..rows.div_ceil(2) {
                     if y - size * 1.25 < floor {
                         break;
@@ -117,8 +163,24 @@ fn gen_form(rng: &mut Rng) -> Page {
                     for &x in &xs {
                         n += 1;
                         let pc = g.chain();
-                        g.l(pc, &format!("L{n}"), 8 + rng.below(14), x, y, size - 2.0, false);
-                        g.l(pc, &format!("V{n}"), 6 + rng.below(if ncol == 2 { 36 } else { 22 }), x, y - size * 1.25, size, NL);
+                        g.l(
+                            pc,
+                            &format!("L{n}"),
+                            8 + rng.below(14),
+                            x,
+                            y,
+                            size - 2.0,
+                            false,
+                        );
+                        g.l(
+                            pc,
+                            &format!("V{n}"),
+                            6 + rng.below(if ncol == 2 { 36 } else { 22 }),
+                            x,
+                            y - size * 1.25,
+                            size,
+                            NL,
+                        );
                         pair_chains.push(pc);
                         row.push((format!("L{n}_"), format!("V{n}_")));
                     }
@@ -127,13 +189,23 @@ fn gen_form(rng: &mut Rng) -> Page {
                     for x in &prev_line {
                         g.apart(x, &head);
                     }
-                    prev_line = row.iter().flat_map(|(lk, vk)| [lk, vk]).map(|k| k.trim_end_matches('_').to_string()).collect();
+                    prev_line = row
+                        .iter()
+                        .flat_map(|(lk, vk)| [lk, vk])
+                        .map(|k| k.trim_end_matches('_').to_string())
+                        .collect();
                     prev = head;
                     // the boxes of a row come out together, in either reading, labels
                     // left to right and values left to right
-                    g.groups.push(row.iter().flat_map(|(lk, vk)| [lk.clone(), vk.clone()]).collect());
-                    g.ordered.push(row.iter().map(|(lk, _)| lk.clone()).collect());
-                    g.ordered.push(row.iter().map(|(_, vk)| vk.clone()).collect());
+                    g.groups.push(
+                        row.iter()
+                            .flat_map(|(lk, vk)| [lk.clone(), vk.clone()])
+                            .collect(),
+                    );
+                    g.ordered
+                        .push(row.iter().map(|(lk, _)| lk.clone()).collect());
+                    g.ordered
+                        .push(row.iter().map(|(_, vk)| vk.clone()).collect());
                     box_rows.push(row);
                     y -= size * 1.25 + pitch;
                 }
@@ -176,14 +248,31 @@ fn gen_form(rng: &mut Rng) -> Page {
         }
     }
     let alt = (!box_rows.is_empty()).then(|| {
-        let mut chains: Vec<Vec<(String, Join)>> = g.chains.iter().enumerate().filter(|(i, _)| !pair_chains.contains(i)).map(|(_, c)| c.clone()).collect();
+        let mut chains: Vec<Vec<(String, Join)>> = g
+            .chains
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !pair_chains.contains(i))
+            .map(|(_, c)| c.clone())
+            .collect();
         // the labels of a row on one line, then its values on the next
         for row in &box_rows {
-            let labels = row.iter().enumerate().map(|(i, (lk, _))| (lk.clone(), (i > 0).into()));
-            let values = row.iter().enumerate().map(|(i, (_, vk))| (vk.clone(), if i == 0 { NL } else { Join::SameLine }));
+            let labels = row
+                .iter()
+                .enumerate()
+                .map(|(i, (lk, _))| (lk.clone(), (i > 0).into()));
+            let values = row
+                .iter()
+                .enumerate()
+                .map(|(i, (_, vk))| (vk.clone(), if i == 0 { NL } else { Join::SameLine }));
             chains.push(labels.chain(values).collect());
         }
-        Truth { chains, groups: g.groups.clone(), ordered: g.ordered.clone(), apart: g.apart.clone() }
+        Truth {
+            chains,
+            groups: g.groups.clone(),
+            ordered: g.ordered.clone(),
+            apart: g.apart.clone(),
+        }
     });
     let mut page: Page = g.into();
     page.truths.extend(alt);

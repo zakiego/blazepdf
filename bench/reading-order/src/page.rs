@@ -61,7 +61,9 @@ pub struct Truth {
 impl std::fmt::Debug for Truth {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut d = f.debug_struct("Truth");
-        d.field("chains", &self.chains).field("groups", &self.groups).field("ordered", &self.ordered);
+        d.field("chains", &self.chains)
+            .field("groups", &self.groups)
+            .field("ordered", &self.ordered);
         if !self.apart.is_empty() {
             d.field("apart", &self.apart);
         }
@@ -84,7 +86,16 @@ pub struct Page {
 pub fn push(p: &mut PageRuns, t: &str, x0: f32, y0: f32, x1: f32, y1: f32, size: f32) {
     let start = p.text.len() as u32;
     p.text.push_str(t);
-    p.runs.push(Run { start, end: p.text.len() as u32, x0, y0, x1, y1, size, space: size * 0.25 });
+    p.runs.push(Run {
+        start,
+        end: p.text.len() as u32,
+        x0,
+        y0,
+        x1,
+        y1,
+        size,
+        space: size * 0.25,
+    });
 }
 
 /// left-aligned run, width = half the size per char
@@ -106,7 +117,8 @@ pub fn turned(p: &mut PageRuns, t: &str, x: f32, y: f32, size: f32, deg: f32) {
     push(p, t, x, y, x + w * c, y + w * s, size);
 }
 
-pub const W: &str = "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp";
+pub const W: &str =
+    "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp";
 
 pub fn words(tag: &str, i: usize, chars: usize) -> String {
     let mut s = format!("{tag}{} ", i + 1);
@@ -131,7 +143,15 @@ pub struct GenPage {
 
 impl GenPage {
     pub fn new() -> Self {
-        GenPage { p: PageRuns::default(), chains: vec![Vec::new()], groups: Vec::new(), ordered: Vec::new(), apart: Vec::new(), cluster: String::new(), desc: String::new() }
+        GenPage {
+            p: PageRuns::default(),
+            chains: vec![Vec::new()],
+            groups: Vec::new(),
+            ordered: Vec::new(),
+            apart: Vec::new(),
+            cluster: String::new(),
+            desc: String::new(),
+        }
     }
     /// Keys `a` and `b` must come out on different lines. Bare keys, without the underscore.
     pub fn apart(&mut self, a: &str, b: &str) {
@@ -143,7 +163,10 @@ impl GenPage {
     }
     /// The last key of a chain, without the underscore.
     pub fn last(&self, chain: usize) -> String {
-        self.chains[chain].last().map(|(k, _)| k.trim_end_matches('_').to_string()).unwrap_or_default()
+        self.chains[chain]
+            .last()
+            .map(|(k, _)| k.trim_end_matches('_').to_string())
+            .unwrap_or_default()
     }
     pub fn chain(&mut self) -> usize {
         self.chains.push(Vec::new());
@@ -156,13 +179,31 @@ impl GenPage {
         s.trim_end().to_string()
     }
     /// left-aligned scored run
-    pub fn l(&mut self, chain: usize, key: &str, chars: usize, x: f32, y: f32, size: f32, join: impl Into<Join>) {
+    pub fn l(
+        &mut self,
+        chain: usize,
+        key: &str,
+        chars: usize,
+        x: f32,
+        y: f32,
+        size: f32,
+        join: impl Into<Join>,
+    ) {
         let t = Self::text(key, chars);
         l(&mut self.p, &t, x, y, size);
         self.chains[chain].push((format!("{key}_"), join.into()));
     }
     /// right-aligned scored run
-    pub fn r(&mut self, chain: usize, key: &str, chars: usize, xr: f32, y: f32, size: f32, join: impl Into<Join>) {
+    pub fn r(
+        &mut self,
+        chain: usize,
+        key: &str,
+        chars: usize,
+        xr: f32,
+        y: f32,
+        size: f32,
+        join: impl Into<Join>,
+    ) {
         let t = Self::text(key, chars);
         r(&mut self.p, &t, xr, y, size);
         self.chains[chain].push((format!("{key}_"), join.into()));
@@ -171,19 +212,62 @@ impl GenPage {
     /// number, an axis label, a quantity), drawn left-aligned in the box of
     /// that text: the layout reads geometry, so the run must not be as wide
     /// as its key.
-    pub fn l_box(&mut self, chain: usize, key: &str, chars: usize, x: f32, y: f32, size: f32, join: impl Into<Join>) {
+    pub fn l_box(
+        &mut self,
+        chain: usize,
+        key: &str,
+        chars: usize,
+        x: f32,
+        y: f32,
+        size: f32,
+        join: impl Into<Join>,
+    ) {
         let k = format!("{key}_");
-        push(&mut self.p, &k, x, y, x + chars as f32 * size * 0.5, y, size);
+        push(
+            &mut self.p,
+            &k,
+            x,
+            y,
+            x + chars as f32 * size * 0.5,
+            y,
+            size,
+        );
         self.chains[chain].push((k, join.into()));
     }
     /// The same, right-aligned at `xr`.
-    pub fn r_box(&mut self, chain: usize, key: &str, chars: usize, xr: f32, y: f32, size: f32, join: impl Into<Join>) {
+    pub fn r_box(
+        &mut self,
+        chain: usize,
+        key: &str,
+        chars: usize,
+        xr: f32,
+        y: f32,
+        size: f32,
+        join: impl Into<Join>,
+    ) {
         let k = format!("{key}_");
-        push(&mut self.p, &k, xr - chars as f32 * size * 0.5, y, xr, y, size);
+        push(
+            &mut self.p,
+            &k,
+            xr - chars as f32 * size * 0.5,
+            y,
+            xr,
+            y,
+            size,
+        );
         self.chains[chain].push((k, join.into()));
     }
     /// centred scored run
-    pub fn c(&mut self, chain: usize, key: &str, chars: usize, cx: f32, y: f32, size: f32, join: impl Into<Join>) {
+    pub fn c(
+        &mut self,
+        chain: usize,
+        key: &str,
+        chars: usize,
+        cx: f32,
+        y: f32,
+        size: f32,
+        join: impl Into<Join>,
+    ) {
         let t = Self::text(key, chars);
         let w = t.chars().count() as f32 * size * 0.5;
         l(&mut self.p, &t, cx - w / 2.0, y, size);
@@ -200,10 +284,24 @@ pub struct Gen5 {
 
 impl Gen5 {
     pub fn new() -> Self {
-        Gen5 { g: GenPage::new(), groups: Vec::new(), ordered: Vec::new() }
+        Gen5 {
+            g: GenPage::new(),
+            groups: Vec::new(),
+            ordered: Vec::new(),
+        }
     }
     /// justified scored run from x0 to x1
-    pub fn j(&mut self, chain: usize, key: &str, chars: usize, x0: f32, x1: f32, y: f32, size: f32, join: impl Into<Join>) {
+    pub fn j(
+        &mut self,
+        chain: usize,
+        key: &str,
+        chars: usize,
+        x0: f32,
+        x1: f32,
+        y: f32,
+        size: f32,
+        join: impl Into<Join>,
+    ) {
         let t = GenPage::text(key, chars);
         push(&mut self.g.p, &t, x0, y, x1, y, size);
         self.g.chains[chain].push((format!("{key}_"), join.into()));
@@ -222,7 +320,11 @@ impl Page {
         s.clear();
         let _ = write!(s, "{}\n{}\n{}\n", self.cluster, self.desc, self.runs.text);
         for r in &self.runs.runs {
-            let _ = writeln!(s, "{} {} {:?} {:?} {:?} {:?} {:?} {:?}", r.start, r.end, r.x0, r.y0, r.x1, r.y1, r.size, r.space);
+            let _ = writeln!(
+                s,
+                "{} {} {:?} {:?} {:?} {:?} {:?} {:?}",
+                r.start, r.end, r.x0, r.y0, r.x1, r.y1, r.size, r.space
+            );
         }
         let _ = write!(s, "{:?}", self.truths);
     }
@@ -251,7 +353,10 @@ impl Fnv {
 impl Page {
     /// Every scored key of the page, from the first truth.
     pub fn keys(&self) -> Vec<&str> {
-        self.truths.first().map(|t| t.chains.iter().flatten().map(|(k, _)| k.as_str()).collect()).unwrap_or_default()
+        self.truths
+            .first()
+            .map(|t| t.chains.iter().flatten().map(|(k, _)| k.as_str()).collect())
+            .unwrap_or_default()
     }
 
     /// The runs in the order the generator pushed them, one per line, a run
@@ -259,11 +364,25 @@ impl Page {
     /// before it. Generators push runs in a valid reading order, so this
     /// must score zero.
     pub fn reference(&self) -> String {
-        let flags: Vec<(&str, bool)> = self.truths.first().map(|t| t.chains.iter().flatten().map(|(k, j)| (k.as_str(), *j == Join::SameLine)).collect()).unwrap_or_default();
+        let flags: Vec<(&str, bool)> = self
+            .truths
+            .first()
+            .map(|t| {
+                t.chains
+                    .iter()
+                    .flatten()
+                    .map(|(k, j)| (k.as_str(), *j == Join::SameLine))
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut out = String::new();
         for r in &self.runs.runs {
             let text = &self.runs.text[r.start as usize..r.end as usize];
-            let joined = flags.iter().filter(|(k, _)| text.starts_with(k)).max_by_key(|(k, _)| k.len()).is_some_and(|(_, s)| *s);
+            let joined = flags
+                .iter()
+                .filter(|(k, _)| text.starts_with(k))
+                .max_by_key(|(k, _)| k.len())
+                .is_some_and(|(_, s)| *s);
             if !out.is_empty() {
                 out.push(if joined { ' ' } else { '\n' });
             }
@@ -275,7 +394,17 @@ impl Page {
 
 impl From<GenPage> for Page {
     fn from(g: GenPage) -> Self {
-        Page { runs: g.p, truths: vec![Truth { chains: g.chains, groups: g.groups, ordered: g.ordered, apart: g.apart }], cluster: g.cluster, desc: g.desc }
+        Page {
+            runs: g.p,
+            truths: vec![Truth {
+                chains: g.chains,
+                groups: g.groups,
+                ordered: g.ordered,
+                apart: g.apart,
+            }],
+            cluster: g.cluster,
+            desc: g.desc,
+        }
     }
 }
 

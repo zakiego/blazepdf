@@ -17,14 +17,29 @@ fn gen_cards(rng: &mut Rng) -> GenPage {
     let n0 = 3 + rng.below(7);
     let even = rng.below(2) == 0;
     let title = rng.below(2) == 0;
-    let (x0s, cmax): (Vec<f32>, usize) = if ncols == 2 { (vec![60.0, 320.0], 40) } else { (vec![40.0, 220.0, 400.0], 28) };
+    let (x0s, cmax): (Vec<f32>, usize) = if ncols == 2 {
+        (vec![60.0, 320.0], 40)
+    } else {
+        (vec![40.0, 220.0, 400.0], 28)
+    };
     let mut counts = vec![n0; ncols];
     if !even {
         counts[ncols - 1] = 1 + rng.below(n0);
     }
     let ratio = (10 * n0) / counts[ncols - 1];
-    g.cluster = format!("card_lines={k} last_col={}", if counts[ncols - 1] == n0 { "equal" } else if ratio >= 15 { "<=2/3" } else { ">2/3" });
-    g.desc = format!("cols {ncols} lines/card {k} pitch {pitch} gap {gap} counts {counts:?} title {title}");
+    g.cluster = format!(
+        "card_lines={k} last_col={}",
+        if counts[ncols - 1] == n0 {
+            "equal"
+        } else if ratio >= 15 {
+            "<=2/3"
+        } else {
+            ">2/3"
+        }
+    );
+    g.desc = format!(
+        "cols {ncols} lines/card {k} pitch {pitch} gap {gap} counts {counts:?} title {title}"
+    );
     if title {
         g.l(0, "T0", 80, x0s[0], 740.0, 12.0, false);
     }
@@ -36,7 +51,15 @@ fn gen_cards(rng: &mut Rng) -> GenPage {
             for ln in 0..k {
                 i += 1;
                 // every card starts a line
-                g.l(0, &format!("{}{}", tags[c], i), cmax * 2 / 3 + rng.below(cmax / 3), x0s[c], y - ln as f32 * pitch, size, if ln == 0 { NL } else { Join::Any });
+                g.l(
+                    0,
+                    &format!("{}{}", tags[c], i),
+                    cmax * 2 / 3 + rng.below(cmax / 3),
+                    x0s[c],
+                    y - ln as f32 * pitch,
+                    size,
+                    if ln == 0 { NL } else { Join::Any },
+                );
             }
         }
     }

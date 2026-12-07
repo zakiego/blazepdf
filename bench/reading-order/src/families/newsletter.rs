@@ -20,7 +20,11 @@ fn gen_news(rng: &mut Rng) -> GenPage {
     let dateline = rng.below(2) == 0;
     g.cluster = format!("cols={ncols} headline={headline} quote={quote} sidebar={sidebar}");
     g.desc = format!("cols {ncols} size {size} pitch {pitch} headline {headline} quote {quote} sidebar {sidebar} subheads {subheads} footer {footer} dateline {dateline}");
-    let (x0s, chars): (Vec<f32>, usize) = if ncols == 2 { (vec![50.0, 320.0], (242.0 / (size * 0.5)) as usize) } else { (vec![40.0, 220.0, 400.0], (165.0 / (size * 0.5)) as usize) };
+    let (x0s, chars): (Vec<f32>, usize) = if ncols == 2 {
+        (vec![50.0, 320.0], (242.0 / (size * 0.5)) as usize)
+    } else {
+        (vec![40.0, 220.0, 400.0], (165.0 / (size * 0.5)) as usize)
+    };
     let colw = chars as f32 * size * 0.5;
     g.c(0, "MT", 22 + rng.below(10), 306.0, 760.0, 24.0, false);
     if dateline {
@@ -33,11 +37,21 @@ fn gen_news(rng: &mut Rng) -> GenPage {
     let mut counter = [0usize; 3];
     let qc = rng.below(main_cols);
     // the first line under the masthead, a headline or a subhead starts a line
-    let mut story = |g: &mut GenPage, rng: &mut Rng, top: f32, lines: usize, with_quote: bool, part: &str| -> f32 {
+    let mut story = |g: &mut GenPage,
+                     rng: &mut Rng,
+                     top: f32,
+                     lines: usize,
+                     with_quote: bool,
+                     part: &str|
+     -> f32 {
         let mut low = top;
         let mut under_heading = true;
         for c in 0..main_cols {
-            let n = if c == main_cols - 1 && rng.below(2) == 0 { lines - rng.below(lines / 3 + 1) } else { lines };
+            let n = if c == main_cols - 1 && rng.below(2) == 0 {
+                lines - rng.below(lines / 3 + 1)
+            } else {
+                lines
+            };
             let mut k = 0.0f32;
             let mut i = 0;
             while i < n {
@@ -50,7 +64,15 @@ fn gen_news(rng: &mut Rng) -> GenPage {
                     for q in 0..ql {
                         let qs = size + 3.0;
                         let qchars = ((colw - 20.0) / (qs * 0.5)) as usize;
-                        g.c(0, &format!("{key}q{q}"), qchars - rng.below(4), x0s[c] + colw / 2.0, top - pitch * k, qs, false);
+                        g.c(
+                            0,
+                            &format!("{key}q{q}"),
+                            qchars - rng.below(4),
+                            x0s[c] + colw / 2.0,
+                            top - pitch * k,
+                            qs,
+                            false,
+                        );
                         k += (qs * 1.25 / pitch).max(1.0);
                     }
                     k = k.ceil() + 1.0;
@@ -59,11 +81,35 @@ fn gen_news(rng: &mut Rng) -> GenPage {
                 }
                 if subheads && i > 0 && rng.below(12) == 0 {
                     k += 1.0;
-                    g.l(0, &key, 10 + rng.below(12), x0s[c], top - pitch * k, size, NL);
+                    g.l(
+                        0,
+                        &key,
+                        10 + rng.below(12),
+                        x0s[c],
+                        top - pitch * k,
+                        size,
+                        NL,
+                    );
                     under_heading = true;
                 } else {
-                    let ch = if rng.below(8) == 0 { 8 + rng.below(chars - 10) } else { chars - rng.below(4) };
-                    g.l(0, &key, ch, x0s[c], top - pitch * k, size, if std::mem::take(&mut under_heading) { NL } else { Join::Any });
+                    let ch = if rng.below(8) == 0 {
+                        8 + rng.below(chars - 10)
+                    } else {
+                        chars - rng.below(4)
+                    };
+                    g.l(
+                        0,
+                        &key,
+                        ch,
+                        x0s[c],
+                        top - pitch * k,
+                        size,
+                        if std::mem::take(&mut under_heading) {
+                            NL
+                        } else {
+                            Join::Any
+                        },
+                    );
                 }
                 k += 1.0;
                 i += 1;
@@ -80,7 +126,14 @@ fn gen_news(rng: &mut Rng) -> GenPage {
         low = story(&mut g, rng, top, upper, false, "u");
         let hy = low - pitch * 1.5;
         g.l(0, "HL", 34 + rng.below(22), x0s[0], hy, 16.0, NL);
-        low = story(&mut g, rng, hy - pitch * 2.0, (total - upper).max(4), quote, "v");
+        low = story(
+            &mut g,
+            rng,
+            hy - pitch * 2.0,
+            (total - upper).max(4),
+            quote,
+            "v",
+        );
     } else {
         low = story(&mut g, rng, top, total, quote, "u");
     }
@@ -95,7 +148,15 @@ fn gen_news(rng: &mut Rng) -> GenPage {
         g.order("MT", "SB0");
         sy -= sp * 1.5;
         for i in 0..6 + rng.below(20) {
-            g.l(sc, &format!("SB{}", i + 1), schars - rng.below(6), x, sy, ss, if i == 0 { NL } else { Join::Any });
+            g.l(
+                sc,
+                &format!("SB{}", i + 1),
+                schars - rng.below(6),
+                x,
+                sy,
+                ss,
+                if i == 0 { NL } else { Join::Any },
+            );
             sy -= sp;
             if rng.below(7) == 0 {
                 sy -= sp;

@@ -21,18 +21,32 @@ pub fn generate(rng: &mut Rng) -> Page {
         }
         experience.extend(e.bullets.iter().map(|b| (b.clone(), NL)));
     }
-    let experience_end = experience.last().map(|(k, _)| k.clone()).unwrap_or_default();
+    let experience_end = experience
+        .last()
+        .map(|(k, _)| k.clone())
+        .unwrap_or_default();
     // the first key after the summary
     let mut after_summary = "Experience".to_string();
-    if let (Some(last_left), Some(first_right), Some(last_right)) = (cv.skills_left.last(), cv.skills_right.first(), cv.skills_right.last()) {
+    if let (Some(last_left), Some(first_right), Some(last_right)) = (
+        cv.skills_left.last(),
+        cv.skills_right.first(),
+        cv.skills_right.last(),
+    ) {
         // one skill per line
         let mut left = vec![("Skills".to_string(), Join::Any)];
         left.extend(cv.skills_left.iter().map(|k| (k.clone(), NL)));
         t.chains.push(left);
-        t.chains.push(cv.skills_right.iter().enumerate().map(|(i, k)| (k.clone(), if i == 0 { Join::Any } else { NL })).collect());
+        t.chains.push(
+            cv.skills_right
+                .iter()
+                .enumerate()
+                .map(|(i, k)| (k.clone(), if i == 0 { Join::Any } else { NL }))
+                .collect(),
+        );
         t.ordered.push(vec![last_left.clone(), first_right.clone()]);
         if cv.skills_first {
-            t.ordered.push(vec![last_right.clone(), "Experience".to_string()]);
+            t.ordered
+                .push(vec![last_right.clone(), "Experience".to_string()]);
             after_summary = "Skills".to_string();
         } else {
             t.ordered.push(vec![experience_end, "Skills".to_string()]);
@@ -40,10 +54,16 @@ pub fn generate(rng: &mut Rng) -> Page {
     }
     t.chains.push(experience);
     if let Some(last_summary) = cv.summary.last() {
-        t.chains.push(cv.summary.iter().map(|k| (k.clone(), Join::Any)).collect());
+        t.chains
+            .push(cv.summary.iter().map(|k| (k.clone(), Join::Any)).collect());
         t.ordered.push(vec![last_summary.clone(), after_summary]);
     }
-    Page { runs: cv.page, truths: vec![t], cluster: String::new(), desc: cv.desc }
+    Page {
+        runs: cv.page,
+        truths: vec![t],
+        cluster: String::new(),
+        desc: cv.desc,
+    }
 }
 
 struct Entry {
@@ -122,10 +142,42 @@ fn make_cv(rng: &mut Rng) -> Cv {
     }
     l(&mut p, "Experience", 51.0, y, heading_size);
     y -= pitch * 1.4;
-    let orgs = ["Northfield Institute", "Eastbrook Academy of Arts", "Four Partner Schools", "Lakeside Evening College", "Harbor Street Labs", "Quiet River Software Company", "Pine and Oak Consulting Group"];
-    let short = ["Feb 2021 - Present", "Sep 2015 - Jun 2019", "Apr 2018 - Oct 2018", "Jan 2012 - Dec 2014", "2010 - 2011", "Mar 2008 - Nov 2009", "Jul 2006 - Feb 2008"];
-    let long = ["February 2021 - Present", "September 2015 - June 2019", "April 2018 - October 2018", "January 2012 - December 2014", "2010 - 2011", "March 2008 - November 2009", "July 2006 - February 2008"];
-    let places = ["Springfield, Ohio", "Lakeside, Vermont", "Remote", "Portland, Oregon", "Austin, Texas", "Leeds, United Kingdom", "Denver, Colorado"];
+    let orgs = [
+        "Northfield Institute",
+        "Eastbrook Academy of Arts",
+        "Four Partner Schools",
+        "Lakeside Evening College",
+        "Harbor Street Labs",
+        "Quiet River Software Company",
+        "Pine and Oak Consulting Group",
+    ];
+    let short = [
+        "Feb 2021 - Present",
+        "Sep 2015 - Jun 2019",
+        "Apr 2018 - Oct 2018",
+        "Jan 2012 - Dec 2014",
+        "2010 - 2011",
+        "Mar 2008 - Nov 2009",
+        "Jul 2006 - Feb 2008",
+    ];
+    let long = [
+        "February 2021 - Present",
+        "September 2015 - June 2019",
+        "April 2018 - October 2018",
+        "January 2012 - December 2014",
+        "2010 - 2011",
+        "March 2008 - November 2009",
+        "July 2006 - February 2008",
+    ];
+    let places = [
+        "Springfield, Ohio",
+        "Lakeside, Vermont",
+        "Remote",
+        "Portland, Oregon",
+        "Austin, Texas",
+        "Leeds, United Kingdom",
+        "Denver, Colorado",
+    ];
     let mut entries = Vec::new();
     for i in 0..n_entries {
         let date = if months { long[i] } else { short[i] };
@@ -146,21 +198,42 @@ fn make_cv(rng: &mut Rng) -> Cv {
             pl = Some((role, places[i].to_string()));
             y -= pitch;
         }
-        let nb = if bullets_max == 0 { 0 } else { 1 + rng.below(bullets_max) };
+        let nb = if bullets_max == 0 {
+            0
+        } else {
+            1 + rng.below(bullets_max)
+        };
         let mut bullets = Vec::new();
         for b in 0..nb {
-            let chars = if long_bullets { 60 + rng.below(30) } else { 20 + rng.below(30) };
+            let chars = if long_bullets {
+                60 + rng.below(30)
+            } else {
+                20 + rng.below(30)
+            };
             let t = format!("- {}", words("b", i * 10 + b, chars));
             l(&mut p, &t, 51.0, y, size);
             bullets.push(t);
             y -= pitch;
         }
-        entries.push(Entry { name: orgs[i].to_string(), date: date.to_string(), place: pl, bullets });
+        entries.push(Entry {
+            name: orgs[i].to_string(),
+            date: date.to_string(),
+            place: pl,
+            bullets,
+        });
         y -= pitch * [0.0f32, 0.4, 1.0][rng.below(3)];
     }
     if !skills_first {
         y -= pitch * 0.5;
         skills(&mut p, &mut y);
     }
-    Cv { page: p, summary: summary_lines, entries, skills_left, skills_right, skills_first, desc }
+    Cv {
+        page: p,
+        summary: summary_lines,
+        entries,
+        skills_left,
+        skills_right,
+        skills_first,
+        desc,
+    }
 }

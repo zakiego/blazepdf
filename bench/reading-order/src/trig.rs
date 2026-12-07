@@ -24,7 +24,10 @@ pub fn tan(x: f32) -> f32 {
 }
 
 fn sin_cos64(x: f64) -> (f64, f64) {
-    assert!(x.abs() <= MAX, "trig: {x} radians is outside the series' range");
+    assert!(
+        x.abs() <= MAX,
+        "trig: {x} radians is outside the series' range"
+    );
     let x2 = x * x;
     // terms x^(2k+1)/(2k+1)! and x^(2k)/(2k)!, smallest last, summed from the end
     let (mut st, mut ct) = ([0.0f64; 12], [0.0f64; 12]);
@@ -60,14 +63,22 @@ mod tests {
     /// The bits are pinned: a change here changes scan-skew's pages.
     #[test]
     fn bits_are_pinned() {
-        let got: Vec<(u32, u32, u32)> = [0.15f32, -1.0, 2.0, 3.0].iter().map(|d| {
-            let x = d.to_radians();
-            let (s, c) = sin_cos(x);
-            (s.to_bits(), c.to_bits(), tan(x).to_bits())
-        }).collect();
+        let got: Vec<(u32, u32, u32)> = [0.15f32, -1.0, 2.0, 3.0]
+            .iter()
+            .map(|d| {
+                let x = d.to_radians();
+                let (s, c) = sin_cos(x);
+                (s.to_bits(), c.to_bits(), tan(x).to_bits())
+            })
+            .collect();
         assert_eq!(got, PINNED);
     }
 
     /// (sin, cos, tan) at 0.15, -1, 2 and 3 degrees.
-    const PINNED: [(u32, u32, u32); 4] = [(0x3b2b_9299, 0x3f7f_ffc7, 0x3b2b_92c0), (0xbc8e_f859, 0x3f7f_f605, 0xbc8e_fded), (0x3d0e_f2c6, 0x3f7f_d814, 0x3d0f_0915), (0x3d56_5e3b, 0x3f7f_a62f, 0x3d56_a98b)];
+    const PINNED: [(u32, u32, u32); 4] = [
+        (0x3b2b_9299, 0x3f7f_ffc7, 0x3b2b_92c0),
+        (0xbc8e_f859, 0x3f7f_f605, 0xbc8e_fded),
+        (0x3d0e_f2c6, 0x3f7f_d814, 0x3d0f_0915),
+        (0x3d56_5e3b, 0x3f7f_a62f, 0x3d56_a98b),
+    ];
 }

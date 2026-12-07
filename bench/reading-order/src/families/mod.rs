@@ -30,23 +30,108 @@ pub struct Family {
 }
 
 pub const FAMILIES: &[Family] = &[
-    Family { id: "prose-columns", probe_name: "g_prose", seed: 0x1234_5678_9ABC_DEF1, generate: prose_columns::generate },
-    Family { id: "cards", probe_name: "g_cards", seed: 0x0BAD_CAFE_1234_5679, generate: cards::generate },
-    Family { id: "scan-skew", probe_name: "g_ocr", seed: 0x0DDB_A11D_EADB_EEF1, generate: scan_skew::generate },
-    Family { id: "cv-sidebar", probe_name: "g_side", seed: 0x5EED_5EED_5EED_5EE1, generate: cv_sidebar::generate },
-    Family { id: "letter", probe_name: "g_inv", seed: 0x7777_1234_ABCD_0001, generate: letter::generate },
-    Family { id: "form", probe_name: "f_form", seed: 0xF0F0_1234_5678_0001, generate: form::generate },
-    Family { id: "newsletter", probe_name: "f_news", seed: 0xF0F0_1234_5678_0002, generate: newsletter::generate },
-    Family { id: "paper", probe_name: "f_paper", seed: 0xF0F0_1234_5678_0003, generate: paper::generate },
-    Family { id: "slides", probe_name: "f_slide", seed: 0xF0F0_1234_5678_0004, generate: slides::generate },
-    Family { id: "receipt", probe_name: "f_receipt", seed: 0xF0F0_1234_5678_0005, generate: receipt::generate },
-    Family { id: "invoice", probe_name: "f_inv2", seed: 0xF0F0_1234_5678_0006, generate: invoice::generate },
-    Family { id: "contract", probe_name: "n_legal", seed: 0xABCD_0005_0000_0001, generate: contract::generate },
-    Family { id: "bank-statement", probe_name: "n_bank", seed: 0xABCD_0005_0000_0002, generate: bank_statement::generate },
-    Family { id: "gov-form", probe_name: "n_gov", seed: 0xABCD_0005_0000_0003, generate: gov_form::generate },
-    Family { id: "poster", probe_name: "n_poster", seed: 0xABCD_0005_0000_0004, generate: poster::generate },
-    Family { id: "resume", probe_name: "n_resume", seed: 0xABCD_0005_0000_0005, generate: resume::generate },
-    Family { id: "cv", probe_name: "cv", seed: 0xC0FF_EE12_3456_789B, generate: cv::generate },
+    Family {
+        id: "prose-columns",
+        probe_name: "g_prose",
+        seed: 0x1234_5678_9ABC_DEF1,
+        generate: prose_columns::generate,
+    },
+    Family {
+        id: "cards",
+        probe_name: "g_cards",
+        seed: 0x0BAD_CAFE_1234_5679,
+        generate: cards::generate,
+    },
+    Family {
+        id: "scan-skew",
+        probe_name: "g_ocr",
+        seed: 0x0DDB_A11D_EADB_EEF1,
+        generate: scan_skew::generate,
+    },
+    Family {
+        id: "cv-sidebar",
+        probe_name: "g_side",
+        seed: 0x5EED_5EED_5EED_5EE1,
+        generate: cv_sidebar::generate,
+    },
+    Family {
+        id: "letter",
+        probe_name: "g_inv",
+        seed: 0x7777_1234_ABCD_0001,
+        generate: letter::generate,
+    },
+    Family {
+        id: "form",
+        probe_name: "f_form",
+        seed: 0xF0F0_1234_5678_0001,
+        generate: form::generate,
+    },
+    Family {
+        id: "newsletter",
+        probe_name: "f_news",
+        seed: 0xF0F0_1234_5678_0002,
+        generate: newsletter::generate,
+    },
+    Family {
+        id: "paper",
+        probe_name: "f_paper",
+        seed: 0xF0F0_1234_5678_0003,
+        generate: paper::generate,
+    },
+    Family {
+        id: "slides",
+        probe_name: "f_slide",
+        seed: 0xF0F0_1234_5678_0004,
+        generate: slides::generate,
+    },
+    Family {
+        id: "receipt",
+        probe_name: "f_receipt",
+        seed: 0xF0F0_1234_5678_0005,
+        generate: receipt::generate,
+    },
+    Family {
+        id: "invoice",
+        probe_name: "f_inv2",
+        seed: 0xF0F0_1234_5678_0006,
+        generate: invoice::generate,
+    },
+    Family {
+        id: "contract",
+        probe_name: "n_legal",
+        seed: 0xABCD_0005_0000_0001,
+        generate: contract::generate,
+    },
+    Family {
+        id: "bank-statement",
+        probe_name: "n_bank",
+        seed: 0xABCD_0005_0000_0002,
+        generate: bank_statement::generate,
+    },
+    Family {
+        id: "gov-form",
+        probe_name: "n_gov",
+        seed: 0xABCD_0005_0000_0003,
+        generate: gov_form::generate,
+    },
+    Family {
+        id: "poster",
+        probe_name: "n_poster",
+        seed: 0xABCD_0005_0000_0004,
+        generate: poster::generate,
+    },
+    Family {
+        id: "resume",
+        probe_name: "n_resume",
+        seed: 0xABCD_0005_0000_0005,
+        generate: resume::generate,
+    },
+    Family {
+        id: "cv",
+        probe_name: "cv",
+        seed: 0xC0FF_EE12_3456_789B,
+        generate: cv::generate,
+    },
 ];
 
 #[cfg(test)]
@@ -78,7 +163,10 @@ mod tests {
                 }
             }
             if let Some(first) = first {
-                failures.push(format!("{}: {bad} of {LABEL_PAGES} pages, first {first}", f.id));
+                failures.push(format!(
+                    "{}: {bad} of {LABEL_PAGES} pages, first {first}",
+                    f.id
+                ));
             }
         }
         assert!(failures.is_empty(), "\n{}", failures.join("\n"));
@@ -98,7 +186,13 @@ mod tests {
                         }
                     }
                 }
-                for k in t.groups.iter().chain(t.ordered.iter()).flatten().chain(t.apart.iter().flat_map(|(a, b)| [a, b])) {
+                for k in t
+                    .groups
+                    .iter()
+                    .chain(t.ordered.iter())
+                    .flatten()
+                    .chain(t.apart.iter().flat_map(|(a, b)| [a, b]))
+                {
                     if !keys.contains(&k.as_str()) {
                         return Err(format!("unknown key {k}"));
                     }
@@ -128,7 +222,10 @@ mod tests {
         every_family(|_, p| {
             let reference = p.reference();
             let keys = p.keys();
-            let lines_with_keys = reference.lines().filter(|l| keys.iter().any(|k| l.contains(k))).count();
+            let lines_with_keys = reference
+                .lines()
+                .filter(|l| keys.iter().any(|k| l.contains(k)))
+                .count();
             if lines_with_keys < 2 {
                 return Ok(());
             }
@@ -160,7 +257,9 @@ mod tests {
     #[test]
     fn page_on_one_line_scores_above_zero() {
         every_family(|f, p| {
-            if PROSE.contains(&f.id) || crate::score_page(p, &p.reference().replace('\n', " ")).total() > 0 {
+            if PROSE.contains(&f.id)
+                || crate::score_page(p, &p.reference().replace('\n', " ")).total() > 0
+            {
                 Ok(())
             } else {
                 Err("the page on one line scores zero".to_string())
@@ -178,8 +277,20 @@ mod tests {
             let lines: Vec<&str> = reference.lines().collect();
             for g in &p.truths[0].groups {
                 let Some(head) = g.first() else { continue };
-                let Some(at) = lines.iter().position(|l| l.starts_with(head.as_str())).filter(|&i| i > 0) else { continue };
-                let out = format!("{}\n{} {}\n{}", lines[..at - 1].join("\n"), lines[at - 1], lines[at], lines[at + 1..].join("\n"));
+                let Some(at) = lines
+                    .iter()
+                    .position(|l| l.starts_with(head.as_str()))
+                    .filter(|&i| i > 0)
+                else {
+                    continue;
+                };
+                let out = format!(
+                    "{}\n{} {}\n{}",
+                    lines[..at - 1].join("\n"),
+                    lines[at - 1],
+                    lines[at],
+                    lines[at + 1..].join("\n")
+                );
                 if crate::score_page(p, &out).total() == 0 {
                     return Err(format!("the row of {head} on the line above scores zero"));
                 }
@@ -208,7 +319,9 @@ mod tests {
         every_family(|_, p| {
             let (map, _) = key_runs(p);
             for (ti, t) in p.truths.iter().enumerate() {
-                let mut order: Vec<usize> = (0..t.chains.len()).filter(|&c| !t.chains[c].is_empty()).collect();
+                let mut order: Vec<usize> = (0..t.chains.len())
+                    .filter(|&c| !t.chains[c].is_empty())
+                    .collect();
                 order.sort_by_key(|&c| map[t.chains[c][0].0.as_str()]);
                 let s = crate::score_page(p, &render_truth(p, ti, &order));
                 if s.total() > 0 {
@@ -225,7 +338,11 @@ mod tests {
     const SINGLE_COLUMN: &[(&str, &[&str], &[&str])] = &[
         ("slides", &["bullets"], &[]),
         ("form", &[""], &[]),
-        ("contract", &["margin-numbers", "inline-numbers", "line-numbers"], &["sign=two-blocks"]),
+        (
+            "contract",
+            &["margin-numbers", "inline-numbers", "line-numbers"],
+            &["sign=two-blocks"],
+        ),
     ];
 
     /// On single-column pages the plain top-to-bottom reader scores zero, so
@@ -236,7 +353,9 @@ mod tests {
         for &(id, clusters, unless) in SINGLE_COLUMN {
             let (mut tried, mut bad, mut first) = (0, 0, None);
             for (i, p) in pages_of(id).enumerate() {
-                if !clusters.iter().any(|c| p.cluster.starts_with(c)) || unless.iter().any(|u| p.cluster.contains(u)) {
+                if !clusters.iter().any(|c| p.cluster.starts_with(c))
+                    || unless.iter().any(|u| p.cluster.contains(u))
+                {
                     continue;
                 }
                 tried += 1;
@@ -247,7 +366,10 @@ mod tests {
                 }
             }
             if tried == 0 || bad > 0 {
-                failures.push(format!("{id}: {bad} of {tried} pages, first {}", first.unwrap_or_default()));
+                failures.push(format!(
+                    "{id}: {bad} of {tried} pages, first {}",
+                    first.unwrap_or_default()
+                ));
             }
         }
         assert!(failures.is_empty(), "\n{}", failures.join("\n"));
@@ -265,8 +387,14 @@ mod tests {
             for i in 0..p.runs.runs.len() {
                 let r = &p.runs.runs[i];
                 let text = run_text(p, i);
-                if STAND_INS.contains(&block_name(text).as_str()) && r.x1 - r.x0 > 3.0 * r.size * 0.5 + 0.01 {
-                    return Err(format!("run {text:?} is {:.1} pt wide at size {}", r.x1 - r.x0, r.size));
+                if STAND_INS.contains(&block_name(text).as_str())
+                    && r.x1 - r.x0 > 3.0 * r.size * 0.5 + 0.01
+                {
+                    return Err(format!(
+                        "run {text:?} is {:.1} pt wide at size {}",
+                        r.x1 - r.x0,
+                        r.size
+                    ));
                 }
             }
             Ok(())
@@ -286,7 +414,11 @@ mod tests {
         let mut unkeyed = Vec::new();
         for i in 0..p.runs.runs.len() {
             let text = run_text(p, i);
-            match keys.iter().filter(|k| text.starts_with(**k)).max_by_key(|k| k.len()) {
+            match keys
+                .iter()
+                .filter(|k| text.starts_with(**k))
+                .max_by_key(|k| k.len())
+            {
                 Some(k) => {
                     map.insert(*k, i);
                 }
@@ -323,7 +455,10 @@ mod tests {
 
     /// The letters a key starts with: the block it belongs to.
     fn block_name(key: &str) -> String {
-        let name: String = key.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+        let name: String = key
+            .chars()
+            .take_while(|c| c.is_ascii_alphabetic())
+            .collect();
         if name.is_empty() {
             key.to_string()
         } else {
@@ -347,7 +482,14 @@ mod tests {
             "letter" => &[("L", "R", "*"), ("R", "^", "L")],
             // the name block and the right block either way round, Bill to and
             // Ship to either way round, column first (Bill to before the right block)
-            "invoice" => &[("R", "^", "NM"), ("NM", "R", "*"), ("BT", "NM", "R"), ("R", "BT", "SH"), ("BT", "SH", "*"), ("SH", "R", "BT")],
+            "invoice" => &[
+                ("R", "^", "NM"),
+                ("NM", "R", "*"),
+                ("BT", "NM", "R"),
+                ("R", "BT", "SH"),
+                ("BT", "SH", "*"),
+                ("SH", "R", "BT"),
+            ],
             // the same: bank and statement title either way round, customer and
             // summary either way round, column first; the title before the summary
             "bank-statement" => &[
@@ -398,9 +540,13 @@ mod tests {
         every_family(|f, p| {
             let t = &p.truths[0];
             let (map, _) = key_runs(p);
-            let mut base: Vec<usize> = (0..t.chains.len()).filter(|&c| !t.chains[c].is_empty()).collect();
+            let mut base: Vec<usize> = (0..t.chains.len())
+                .filter(|&c| !t.chains[c].is_empty())
+                .collect();
             base.sort_by_key(|&c| map[t.chains[c][0].0.as_str()]);
-            let (anywhere, base): (Vec<usize>, Vec<usize>) = base.into_iter().partition(|&c| ANYWHERE.contains(&block_name(&t.chains[c][0].0).as_str()));
+            let (anywhere, base): (Vec<usize>, Vec<usize>) = base
+                .into_iter()
+                .partition(|&c| ANYWHERE.contains(&block_name(&t.chains[c][0].0).as_str()));
             let render = |order: &[usize]| render(p, &[order, &anywhere].concat());
             if crate::score_page(p, &render(&base)).total() > 0 {
                 return Err("the chains in reading order don't score zero".to_string());
@@ -411,16 +557,29 @@ mod tests {
             for (i, &c) in base.iter().enumerate() {
                 let rest: Vec<usize> = base.iter().copied().filter(|&x| x != c).collect();
                 for j in (0..=rest.len()).filter(|&j| j != i) {
-                    let prev = if j == 0 { "^".to_string() } else { name(rest[j - 1]) };
-                    let next = if j == rest.len() { "$".to_string() } else { name(rest[j]) };
+                    let prev = if j == 0 {
+                        "^".to_string()
+                    } else {
+                        name(rest[j - 1])
+                    };
+                    let next = if j == rest.len() {
+                        "$".to_string()
+                    } else {
+                        name(rest[j])
+                    };
                     let who = name(c);
-                    if allowed.iter().any(|&(b, a, n)| b == who && fits(a, &prev) && fits(n, &next)) {
+                    if allowed
+                        .iter()
+                        .any(|&(b, a, n)| b == who && fits(a, &prev) && fits(n, &next))
+                    {
                         continue;
                     }
                     let mut order = rest.clone();
                     order.insert(j, c);
                     if crate::score_page(p, &render(&order)).total() == 0 {
-                        return Err(format!("block {who} moved between {prev} and {next} scores zero"));
+                        return Err(format!(
+                            "block {who} moved between {prev} and {next} scores zero"
+                        ));
                     }
                 }
             }
@@ -433,12 +592,19 @@ mod tests {
     /// the page has no such line or nothing to move.
     fn reference_moved(p: &Page, moved: &[&str], before: &str) -> Option<String> {
         let reference = p.reference();
-        let (take, keep): (Vec<&str>, Vec<&str>) = reference.lines().partition(|l| moved.contains(&block_name(l).as_str()));
+        let (take, keep): (Vec<&str>, Vec<&str>) = reference
+            .lines()
+            .partition(|l| moved.contains(&block_name(l).as_str()));
         let at = keep.iter().position(|l| l.starts_with(before))?;
         if take.is_empty() {
             return None;
         }
-        let out: Vec<&str> = keep[..at].iter().chain(take.iter()).chain(keep[at..].iter()).copied().collect();
+        let out: Vec<&str> = keep[..at]
+            .iter()
+            .chain(take.iter())
+            .chain(keep[at..].iter())
+            .copied()
+            .collect();
         Some(out.join("\n"))
     }
 
@@ -471,17 +637,24 @@ mod tests {
         for &(id, moved, before, unless) in cases {
             let (mut tried, mut bad) = (0, 0);
             for p in pages_of(id) {
-                if p.keys().iter().any(|k| unless.contains(&block_name(k).as_str())) {
+                if p.keys()
+                    .iter()
+                    .any(|k| unless.contains(&block_name(k).as_str()))
+                {
                     continue;
                 }
-                let Some(out) = reference_moved(&p, moved, before) else { continue };
+                let Some(out) = reference_moved(&p, moved, before) else {
+                    continue;
+                };
                 tried += 1;
                 if crate::score_page(&p, &out).total() > 0 {
                     bad += 1;
                 }
             }
             if tried == 0 || bad > 0 {
-                failures.push(format!("{id}: {moved:?} before {before}: {bad} of {tried} pages score above zero"));
+                failures.push(format!(
+                    "{id}: {moved:?} before {before}: {bad} of {tried} pages score above zero"
+                ));
             }
         }
         assert!(failures.is_empty(), "\n{}", failures.join("\n"));
@@ -493,7 +666,12 @@ mod tests {
             let (mut a, mut b) = (Rng(f.seed), Rng(f.seed));
             for i in 0..200 {
                 let (pa, pb) = ((f.generate)(&mut a), (f.generate)(&mut b));
-                assert_eq!(fingerprint(&pa), fingerprint(&pb), "{} page {i} differs between two runs", f.id);
+                assert_eq!(
+                    fingerprint(&pa),
+                    fingerprint(&pb),
+                    "{} page {i} differs between two runs",
+                    f.id
+                );
             }
         }
     }

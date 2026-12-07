@@ -11,10 +11,28 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
     let mut g = GenPage::new();
     let mode = rng.below(5);
     let footer = rng.below(3);
-    let names = ["bullets", "two-columns", "text-and-figure", "three-cards", "two-columns-with-headings"];
+    let names = [
+        "bullets",
+        "two-columns",
+        "text-and-figure",
+        "three-cards",
+        "two-columns-with-headings",
+    ];
     let title_chars = 10 + rng.below(30);
-    g.cluster = format!("{} title={} footer={}", names[mode], if title_chars as f32 * 14.0 > 330.0 { "long" } else { "short" }, ["none", "three-pieces", "number-only"][footer]);
-    g.desc = format!("mode {} title_chars {title_chars} footer {footer}", names[mode]);
+    g.cluster = format!(
+        "{} title={} footer={}",
+        names[mode],
+        if title_chars as f32 * 14.0 > 330.0 {
+            "long"
+        } else {
+            "short"
+        },
+        ["none", "three-pieces", "number-only"][footer]
+    );
+    g.desc = format!(
+        "mode {} title_chars {title_chars} footer {footer}",
+        names[mode]
+    );
     g.l(0, "TI", title_chars, 40.0, 350.0, 28.0, false);
     // the axis labels of a figure, free to go anywhere
     let mut ticks = Vec::new();
@@ -36,7 +54,15 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
                         if y < floor {
                             break;
                         }
-                        g.l(0, &format!("B{i}s{s}"), 16 + rng.below(40), 70.0, y, 16.0, NL);
+                        g.l(
+                            0,
+                            &format!("B{i}s{s}"),
+                            16 + rng.below(40),
+                            70.0,
+                            y,
+                            16.0,
+                            NL,
+                        );
                         y -= 24.0;
                     }
                 }
@@ -52,7 +78,15 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
                 let mut y = top;
                 let mut k = 0;
                 if mode == 4 {
-                    g.l(0, &format!("{tag}h"), 8 + rng.below(8), x, y, size + 4.0, false);
+                    g.l(
+                        0,
+                        &format!("{tag}h"),
+                        8 + rng.below(8),
+                        x,
+                        y,
+                        size + 4.0,
+                        false,
+                    );
                     y -= pitch * 1.3;
                 }
                 for _ in 0..2 + rng.below(4) {
@@ -61,11 +95,27 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
                     }
                     k += 1;
                     // an item on a new line, its wrapped line anywhere
-                    g.l(0, &format!("{tag}{k}"), maxc * 2 / 3 + rng.below(maxc / 3), x, y, size, NL);
+                    g.l(
+                        0,
+                        &format!("{tag}{k}"),
+                        maxc * 2 / 3 + rng.below(maxc / 3),
+                        x,
+                        y,
+                        size,
+                        NL,
+                    );
                     y -= pitch;
                     if wrap && rng.below(2) == 0 && y >= floor {
                         k += 1;
-                        g.l(0, &format!("{tag}{k}"), 6 + rng.below(maxc / 2), x + 14.0, y, size, false);
+                        g.l(
+                            0,
+                            &format!("{tag}{k}"),
+                            6 + rng.below(maxc / 2),
+                            x + 14.0,
+                            y,
+                            size,
+                            false,
+                        );
                         y -= pitch;
                     }
                     y -= pitch * pick(rng, &[0.0f32, 0.3]);
@@ -82,8 +132,24 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
             for i in 0..5 {
                 let (yt, xt) = (g.chain(), g.chain());
                 ticks.extend([yt, xt]);
-                g.l_box(yt, &format!("YT{i}"), (i * 25).to_string().len(), 400.0, 120.0 + 36.0 * i as f32, 9.0, false);
-                g.l_box(xt, &format!("XT{i}"), 2, 430.0 + 50.0 * i as f32, 104.0, 9.0, false);
+                g.l_box(
+                    yt,
+                    &format!("YT{i}"),
+                    (i * 25).to_string().len(),
+                    400.0,
+                    120.0 + 36.0 * i as f32,
+                    9.0,
+                    false,
+                );
+                g.l_box(
+                    xt,
+                    &format!("XT{i}"),
+                    2,
+                    430.0 + 50.0 * i as f32,
+                    104.0,
+                    9.0,
+                    false,
+                );
             }
             let cap = g.chain();
             g.l(cap, "CP", 30 + rng.below(16), 400.0, 84.0, 12.0, false);
@@ -100,10 +166,26 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
                     let prev = g.last(cc - 1);
                     g.order(&prev, &format!("{tag}h"));
                 }
-                g.l(cc, &format!("{tag}h"), 8 + rng.below(6), x, top, 18.0, false);
+                g.l(
+                    cc,
+                    &format!("{tag}h"),
+                    8 + rng.below(6),
+                    x,
+                    top,
+                    18.0,
+                    false,
+                );
                 let n = 2 + rng.below(3);
                 for i in 0..n {
-                    g.l(cc, &format!("{tag}{i}"), 14 + rng.below(12), x, top - 26.0 - 18.0 * i as f32, 14.0, NL);
+                    g.l(
+                        cc,
+                        &format!("{tag}{i}"),
+                        14 + rng.below(12),
+                        x,
+                        top - 26.0 - 18.0 * i as f32,
+                        14.0,
+                        NL,
+                    );
                 }
             }
         }

@@ -18,12 +18,36 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
     let page_no = rng.below(3) == 0;
     let same_grid = rng.below(3) != 0;
     let on_grid = rng.below(2) == 0;
-    let (x0s, chars): (Vec<f32>, usize) = if ncols == 2 { (vec![50.0, 320.0], 46) } else { (vec![40.0, 220.0, 400.0], 30) };
+    let (x0s, chars): (Vec<f32>, usize) = if ncols == 2 {
+        (vec![50.0, 320.0], 46)
+    } else {
+        (vec![40.0, 220.0, 400.0], 30)
+    };
     let colw = chars as f32 * size * 0.5;
     let feature = rng.below(11);
     let fc = rng.below(ncols);
-    let names = ["none", "caption-left", "caption-centred", "heading-centred", "equation", "list-indented", "two-line-items", "short-column", "para-blank-lines", "footnote", "right-aligned-line"];
-    g.cluster = format!("{} on_grid={}", names[feature], if feature == 0 || feature == 7 || feature == 8 || feature == 6 { "-".to_string() } else { on_grid.to_string() });
+    let names = [
+        "none",
+        "caption-left",
+        "caption-centred",
+        "heading-centred",
+        "equation",
+        "list-indented",
+        "two-line-items",
+        "short-column",
+        "para-blank-lines",
+        "footnote",
+        "right-aligned-line",
+    ];
+    g.cluster = format!(
+        "{} on_grid={}",
+        names[feature],
+        if feature == 0 || feature == 7 || feature == 8 || feature == 6 {
+            "-".to_string()
+        } else {
+            on_grid.to_string()
+        }
+    );
     g.desc = format!("cols {ncols} size {size} pitch {pitch} lines {lines} header {header} footer {footer} page_no {page_no} same_grid {same_grid} on_grid {on_grid} feature {} in col {fc}", names[feature]);
     let top = 700.0f32;
     if header {
@@ -34,7 +58,11 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
     // the first line under the running header or a heading starts a line
     let mut under_heading = header;
     for c in 0..ncols {
-        let shift = if same_grid || c == 0 { 0.0 } else { rng.range(0.5, pitch - 0.5) };
+        let shift = if same_grid || c == 0 {
+            0.0
+        } else {
+            rng.range(0.5, pitch - 0.5)
+        };
         let grid = |k: f32| top - shift - pitch * k;
         let mut k = 0.0f32; // position in pitches
         let mut n = lines;
@@ -58,7 +86,11 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
                         k += (4 + rng.below(8)) as f32 + off(rng);
                         let cc = 16 + rng.below(chars - 22);
                         let w = cc as f32 * size * 0.5;
-                        let x = if feature == 1 { x0s[c] } else { x0s[c] + (colw - w) / 2.0 };
+                        let x = if feature == 1 {
+                            x0s[c]
+                        } else {
+                            x0s[c] + (colw - w) / 2.0
+                        };
                         g.l(0, &key, cc, x, grid(k), size, false);
                         i += 1;
                         k += (3 + rng.below(3)) as f32;
@@ -100,7 +132,15 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
                             }
                             k += 1.0;
                             let key = format!("{}{}", tags[c], i + 1);
-                            g.l(0, &key, 14 + rng.below(chars - 20), x0s[c] + indent, grid(k), size, false);
+                            g.l(
+                                0,
+                                &key,
+                                14 + rng.below(chars - 20),
+                                x0s[c] + indent,
+                                grid(k),
+                                size,
+                                false,
+                            );
                             i += 1;
                             k += 1.0;
                         }
@@ -108,7 +148,19 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
                         continue;
                     }
                     6 => {
-                        g.l(0, &key, ch, x0s[c], grid(k), size, if std::mem::take(&mut under_heading) { NL } else { Join::Any });
+                        g.l(
+                            0,
+                            &key,
+                            ch,
+                            x0s[c],
+                            grid(k),
+                            size,
+                            if std::mem::take(&mut under_heading) {
+                                NL
+                            } else {
+                                Join::Any
+                            },
+                        );
                         i += 1;
                         k += 1.0;
                         if i < n {
@@ -137,7 +189,19 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
                     _ => {}
                 }
             }
-            g.l(0, &key, ch, x0s[c], grid(k), size, if std::mem::take(&mut under_heading) { NL } else { Join::Any });
+            g.l(
+                0,
+                &key,
+                ch,
+                x0s[c],
+                grid(k),
+                size,
+                if std::mem::take(&mut under_heading) {
+                    NL
+                } else {
+                    Join::Any
+                },
+            );
             i += 1;
             k += 1.0;
             if feature == 8 && rng.below(5) == 0 {

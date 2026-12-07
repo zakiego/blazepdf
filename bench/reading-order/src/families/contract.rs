@@ -16,14 +16,31 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
     let defs = mode < 2 && rng.below(3) == 0;
     let footer = rng.below(3);
     let para_gap = pick(rng, &[0.0f32, 0.5, 1.0]);
-    let names = ["margin-numbers", "inline-numbers", "two-columns", "line-numbers"];
-    g.g.cluster = format!("{} sign={} defs={defs}", names[mode], ["none", "two-blocks", "one-at-right"][sign]);
+    let names = [
+        "margin-numbers",
+        "inline-numbers",
+        "two-columns",
+        "line-numbers",
+    ];
+    g.g.cluster = format!(
+        "{} sign={} defs={defs}",
+        names[mode],
+        ["none", "two-blocks", "one-at-right"][sign]
+    );
     g.g.desc = format!("size {size} pitch {pitch} mode {} sign {sign} defs {defs} footer {footer} para_gap {para_gap}", names[mode]);
     let cw = size * 0.5;
     let mut y = 760.0f32;
     let title_lines = 1 + rng.below(2);
     for i in 0..title_lines {
-        g.g.c(0, &format!("TI{i}"), 20 + rng.below(24), 306.0, y, size + 4.0, false);
+        g.g.c(
+            0,
+            &format!("TI{i}"),
+            20 + rng.below(24),
+            306.0,
+            y,
+            size + 4.0,
+            false,
+        );
         y -= (size + 4.0) * 1.3;
     }
     y -= pitch;
@@ -35,7 +52,15 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
             if i + 1 < n {
                 g.j(0, &format!("PR{i}"), full, 50.0, 561.0, y, size, false);
             } else {
-                g.g.l(0, &format!("PR{i}"), 20 + rng.below(full - 30), 50.0, y, size, false);
+                g.g.l(
+                    0,
+                    &format!("PR{i}"),
+                    20 + rng.below(full - 30),
+                    50.0,
+                    y,
+                    size,
+                    false,
+                );
             }
             last_body = format!("PR{i}");
             y -= pitch;
@@ -45,7 +70,11 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
     let bottom = 150.0 + if sign > 0 { pitch * 7.0 } else { 0.0 };
     match mode {
         0 | 1 => {
-            let tx = if mode == 0 { 50.0 + size * pick(rng, &[3.6f32, 4.2, 5.0]) } else { 50.0 };
+            let tx = if mode == 0 {
+                50.0 + size * pick(rng, &[3.6f32, 4.2, 5.0])
+            } else {
+                50.0
+            };
             let tchars = ((561.0 - tx) / cw) as usize;
             let def_at = if defs { 1 + rng.below(3) } else { usize::MAX };
             let mut c = 0;
@@ -107,7 +136,15 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
                     if rng.below(4) == 0 {
                         for it in 0..2 + rng.below(3) {
                             let key = format!("I{c}s{s}i{it}");
-                            g.g.l(0, &key, 14 + rng.below(tchars - 24), tx + size * 2.4, y, size, NL);
+                            g.g.l(
+                                0,
+                                &key,
+                                14 + rng.below(tchars - 24),
+                                tx + size * 2.4,
+                                y,
+                                size,
+                                NL,
+                            );
                             last_body = key;
                             y -= pitch;
                         }
@@ -125,14 +162,34 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
             let mut c = 0;
             for (ci, &x) in [50.0f32, 320.0].iter().enumerate() {
                 let mut k = 0usize;
-                let n_rows = if ci == 1 && rng.below(3) == 0 { rows - rng.below(rows / 2) } else { rows };
+                let n_rows = if ci == 1 && rng.below(3) == 0 {
+                    rows - rng.below(rows / 2)
+                } else {
+                    rows
+                };
                 while k < n_rows {
                     c += 1;
                     let hkey = format!("H{c}");
                     if rng.below(3) == 0 {
-                        g.g.c(0, &hkey, 10 + rng.below(14), x + colw / 2.0, top - pitch * k as f32, size, NL);
+                        g.g.c(
+                            0,
+                            &hkey,
+                            10 + rng.below(14),
+                            x + colw / 2.0,
+                            top - pitch * k as f32,
+                            size,
+                            NL,
+                        );
                     } else {
-                        g.g.l(0, &hkey, 10 + rng.below(18), x, top - pitch * k as f32, size, NL);
+                        g.g.l(
+                            0,
+                            &hkey,
+                            10 + rng.below(18),
+                            x,
+                            top - pitch * k as f32,
+                            size,
+                            NL,
+                        );
                     }
                     last_body = hkey;
                     k += 1;
@@ -177,7 +234,15 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
                 } else if i == para_end - 1 && rng.below(3) == 0 {
                     // an empty numbered line or a centred heading
                     if rng.below(2) == 0 {
-                        g.g.c(0, &key, 12 + rng.below(16), (tx + 550.0) / 2.0, y, size, true);
+                        g.g.c(
+                            0,
+                            &key,
+                            12 + rng.below(16),
+                            (tx + 550.0) / 2.0,
+                            y,
+                            size,
+                            true,
+                        );
                         last_body = key;
                     }
                 } else {
@@ -198,7 +263,11 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
             last_body = "WT".to_string();
             y -= pitch * rng.range(1.5, 3.0);
         }
-        let blocks: &[(&str, f32)] = if sign == 1 { &[("SA", 50.0), ("SB", 320.0)] } else { &[("SB", 320.0)] };
+        let blocks: &[(&str, f32)] = if sign == 1 {
+            &[("SA", 50.0), ("SB", 320.0)]
+        } else {
+            &[("SB", 320.0)]
+        };
         let n = 3 + rng.below(3);
         let space = pitch * rng.range(1.0, 3.0);
         g.g.desc.push_str(&format!(" siglines {n}"));
@@ -207,7 +276,19 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
             for i in 0..n {
                 let yy = y - pitch * i as f32 - if i >= 2 { space } else { 0.0 };
                 lowest = lowest.min(yy);
-                g.g.l(ch, &format!("{tag}{i}"), if i == 0 { 20 + rng.below(12) } else { 8 + rng.below(22) }, x, yy, size, false);
+                g.g.l(
+                    ch,
+                    &format!("{tag}{i}"),
+                    if i == 0 {
+                        20 + rng.below(12)
+                    } else {
+                        8 + rng.below(22)
+                    },
+                    x,
+                    yy,
+                    size,
+                    false,
+                );
             }
             g.order(&last_body, &format!("{tag}0"));
             sig_ends.push(format!("{tag}{}", n - 1));

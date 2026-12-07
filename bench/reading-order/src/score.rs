@@ -49,7 +49,11 @@ pub fn order_score(out: &str, chains: &[Vec<(String, Join)>]) -> (usize, usize) 
     for c in chains {
         for w in c.windows(2) {
             let (a, b) = (w[0].0.as_str(), w[1].0.as_str());
-            let line_break = at.get(a).zip(at.get(b)).filter(|(&i, &j)| i < j).map(|(&i, &j)| out[i..j].contains('\n'));
+            let line_break = at
+                .get(a)
+                .zip(at.get(b))
+                .filter(|(&i, &j)| i < j)
+                .map(|(&i, &j)| out[i..j].contains('\n'));
             let line_ok = match w[1].1 {
                 Join::Any => true,
                 Join::SameLine => line_break == Some(false),
@@ -83,11 +87,16 @@ pub fn score(out: &str, t: &Truth) -> Score {
     let rank: HashMap<&str, usize> = pos.iter().enumerate().map(|(r, &(_, k))| (k, r)).collect();
     let mut extra = 0;
     for grp in &t.groups {
-        let rs: Vec<usize> = grp.iter().filter_map(|k| rank.get(k.as_str()).copied()).collect();
+        let rs: Vec<usize> = grp
+            .iter()
+            .filter_map(|k| rank.get(k.as_str()).copied())
+            .collect();
         if rs.len() < 2 {
             continue;
         }
-        let (lo, hi) = rs.iter().fold((usize::MAX, 0), |(lo, hi), &r| (lo.min(r), hi.max(r)));
+        let (lo, hi) = rs
+            .iter()
+            .fold((usize::MAX, 0), |(lo, hi), &r| (lo.min(r), hi.max(r)));
         if hi - lo + 1 != rs.len() {
             extra += 1;
         }
@@ -108,12 +117,21 @@ pub fn score(out: &str, t: &Truth) -> Score {
             }
         }
     }
-    Score { breaks, extra, missing, repeated }
+    Score {
+        breaks,
+        extra,
+        missing,
+        repeated,
+    }
 }
 
 /// The best score over every accepted truth.
 pub fn best(out: &str, truths: &[Truth]) -> Score {
-    truths.iter().map(|t| score(out, t)).min_by_key(|s| s.total()).unwrap_or_default()
+    truths
+        .iter()
+        .map(|t| score(out, t))
+        .min_by_key(|s| s.total())
+        .unwrap_or_default()
 }
 
 /// Runs whose text, with whitespace removed, is not in the output with whitespace removed.
@@ -122,7 +140,10 @@ pub fn lost_runs(p: &PageRuns, out: &str) -> usize {
     p.runs
         .iter()
         .filter(|r| {
-            let t: String = p.text[r.start as usize..r.end as usize].chars().filter(|c| !c.is_whitespace()).collect();
+            let t: String = p.text[r.start as usize..r.end as usize]
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
             !squashed.contains(&t)
         })
         .count()

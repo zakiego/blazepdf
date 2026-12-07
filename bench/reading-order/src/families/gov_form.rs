@@ -31,7 +31,11 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
     let mut prev_line: Vec<String> = Vec::new();
     let mut kinds = [false; 3];
     let mut n = 0;
-    let link = |g: &mut Gen5, key: &str, prev_row: &mut Option<String>, first: &mut Option<String>, prev_line: &[String]| {
+    let link = |g: &mut Gen5,
+                key: &str,
+                prev_row: &mut Option<String>,
+                first: &mut Option<String>,
+                prev_line: &[String]| {
         if let Some(p) = prev_row.as_ref() {
             g.order(p, key);
         }
@@ -45,8 +49,22 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
     };
     for s in 0..sections {
         let pc = g.g.chain();
-        g.g.l(pc, &format!("P{s}"), 26 + rng.below(30), 40.0, y, 10.0, false);
-        link(&mut g, &format!("P{s}"), &mut prev_row, &mut first, &prev_line);
+        g.g.l(
+            pc,
+            &format!("P{s}"),
+            26 + rng.below(30),
+            40.0,
+            y,
+            10.0,
+            false,
+        );
+        link(
+            &mut g,
+            &format!("P{s}"),
+            &mut prev_row,
+            &mut first,
+            &prev_line,
+        );
         prev_line = vec![format!("P{s}")];
         y -= 18.0;
         let kind = rng.below(3);
@@ -69,14 +87,32 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
                 line.push(format!("k{n}o{o}"));
                 x += chars as f32 * 4.5 + rng.range(18.0, 34.0);
             }
-            link(&mut g, &format!("K{n}"), &mut prev_row, &mut first, &prev_line);
+            link(
+                &mut g,
+                &format!("K{n}"),
+                &mut prev_row,
+                &mut first,
+                &prev_line,
+            );
             prev_line = line;
             y -= 20.0;
         }
         if kind != 1 {
             // rows of boxes: a small label over a value
             for _ in 0..2 + rng.below(4) {
-                let pat: &[f32] = pick(rng, &[&[1.0f32][..], &[0.6, 0.4], &[0.5, 0.5], &[0.4, 0.3, 0.3], &[0.5, 0.25, 0.25], &[0.25, 0.25, 0.25, 0.25], &[0.4, 0.2, 0.2, 0.2], &[0.7, 0.3]]);
+                let pat: &[f32] = pick(
+                    rng,
+                    &[
+                        &[1.0f32][..],
+                        &[0.6, 0.4],
+                        &[0.5, 0.5],
+                        &[0.4, 0.3, 0.3],
+                        &[0.5, 0.25, 0.25],
+                        &[0.25, 0.25, 0.25, 0.25],
+                        &[0.4, 0.2, 0.2, 0.2],
+                        &[0.7, 0.3],
+                    ],
+                );
                 let mut x = 40.0f32;
                 let mut group = Vec::new();
                 let (mut labels, mut values) = (Vec::new(), Vec::new());
@@ -108,7 +144,11 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
                 }
                 g.groups.push(group);
                 link(&mut g, &head, &mut prev_row, &mut first, &prev_line);
-                prev_line = labels.iter().chain(values.iter()).map(|k| k.trim_end_matches('_').to_string()).collect();
+                prev_line = labels
+                    .iter()
+                    .chain(values.iter())
+                    .map(|k| k.trim_end_matches('_').to_string())
+                    .collect();
                 // labels left to right and values left to right, in either reading
                 g.ordered.push(labels);
                 g.ordered.push(values);
@@ -128,7 +168,13 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
                     line.push(format!("a{n}"));
                 }
                 if row == 0 {
-                    link(&mut g, &format!("u{n}"), &mut prev_row, &mut first, &prev_line);
+                    link(
+                        &mut g,
+                        &format!("u{n}"),
+                        &mut prev_row,
+                        &mut first,
+                        &prev_line,
+                    );
                 }
                 prev_line = line;
                 y -= item_pitch;
@@ -137,7 +183,13 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
         }
         y -= 6.0;
     }
-    g.g.cluster = format!("boxes={} lines={} checks={} bottom={}", kinds[0] || kinds[2], kinds[1], kinds[2], ["none", "two-col-instructions", "wide-instructions"][bottom_mode]);
+    g.g.cluster = format!(
+        "boxes={} lines={} checks={} bottom={}",
+        kinds[0] || kinds[2],
+        kinds[1],
+        kinds[2],
+        ["none", "two-col-instructions", "wide-instructions"][bottom_mode]
+    );
     for k in ["FN", "TI", "YR"] {
         let f = first.clone().unwrap();
         g.order(k, &f);
@@ -159,15 +211,41 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
                 for i in 0..rows {
                     let last = i + 1 == rows;
                     if last {
-                        g.g.l(ic, &format!("{tag}{i}"), 20 + rng.below(40), x, y - 9.5 * i as f32, 8.0, false);
+                        g.g.l(
+                            ic,
+                            &format!("{tag}{i}"),
+                            20 + rng.below(40),
+                            x,
+                            y - 9.5 * i as f32,
+                            8.0,
+                            false,
+                        );
                     } else {
-                        g.j(ic, &format!("{tag}{i}"), 64, x, x + 260.0, y - 9.5 * i as f32, 8.0, false);
+                        g.j(
+                            ic,
+                            &format!("{tag}{i}"),
+                            64,
+                            x,
+                            x + 260.0,
+                            y - 9.5 * i as f32,
+                            8.0,
+                            false,
+                        );
                     }
                 }
             }
         } else {
             for i in 0..rows.min(8) {
-                g.j(ic, &format!("IL{i}"), 100, 40.0, 572.0, y - 9.5 * i as f32, 8.0, false);
+                g.j(
+                    ic,
+                    &format!("IL{i}"),
+                    100,
+                    40.0,
+                    572.0,
+                    y - 9.5 * i as f32,
+                    8.0,
+                    false,
+                );
             }
         }
         instructions_end = Some(g.g.last(ic));

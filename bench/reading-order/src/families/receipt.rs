@@ -16,7 +16,9 @@ fn gen_receipt(rng: &mut Rng) -> GenPage {
     let detail = rng.below(3) == 0;
     let right_labels = rng.below(2) == 0;
     g.cluster = format!("qty_col={qty_col} rules={rules} detail_lines={detail}");
-    g.desc = format!("size {size} qty_col {qty_col} rules {rules} detail {detail} right_labels {right_labels}");
+    g.desc = format!(
+        "size {size} qty_col {qty_col} rules {rules} detail {detail} right_labels {right_labels}"
+    );
     let (x0, x1, cx) = (10.0f32, 216.0f32, 113.0f32);
     let mut y = 780.0f32;
     g.c(0, "ST", 12 + rng.below(8), cx, y, 11.0, false);
@@ -37,7 +39,13 @@ fn gen_receipt(rng: &mut Rng) -> GenPage {
             let key = format!("RL{n_rule}_");
             n_rule += 1;
             let dashes = ((x1 - x0) / (size * 0.5)) as usize - key.len();
-            l(&mut g.p, &format!("{key}{}", "-".repeat(dashes)), x0, *y, size);
+            l(
+                &mut g.p,
+                &format!("{key}{}", "-".repeat(dashes)),
+                x0,
+                *y,
+                size,
+            );
             g.chains[0].push((key, NL));
             *y -= pitch;
         }
@@ -49,11 +57,27 @@ fn gen_receipt(rng: &mut Rng) -> GenPage {
             let _ = rng.below(9);
             g.l_box(0, &format!("Q{i}"), 1, x0, y, size, NL);
         }
-        g.l(0, &format!("I{i}"), 6 + rng.below(if qty_col { 18 } else { 24 }), if qty_col { x0 + 20.0 } else { x0 }, y, size, if qty_col { Join::SameLine } else { NL });
+        g.l(
+            0,
+            &format!("I{i}"),
+            6 + rng.below(if qty_col { 18 } else { 24 }),
+            if qty_col { x0 + 20.0 } else { x0 },
+            y,
+            size,
+            if qty_col { Join::SameLine } else { NL },
+        );
         g.r(0, &format!("P{i}"), 6 + rng.below(2), x1, y, size, true);
         y -= pitch;
         if detail && rng.below(3) == 0 {
-            g.l(0, &format!("I{i}d"), 10 + rng.below(8), x0 + 10.0, y, size, false);
+            g.l(
+                0,
+                &format!("I{i}d"),
+                10 + rng.below(8),
+                x0 + 10.0,
+                y,
+                size,
+                false,
+            );
             y -= pitch;
         }
     }

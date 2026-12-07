@@ -16,7 +16,10 @@ pub fn generate(rng: &mut Rng) -> Page {
 /// read after the body, the way `prose-columns` reads a smaller line at the
 /// foot of a column. None on a page without both.
 fn footnote_in_place(t: &Truth) -> Option<Truth> {
-    let fc = t.chains.iter().position(|c| c.first().is_some_and(|(k, _)| k == "FN0_"))?;
+    let fc = t
+        .chains
+        .iter()
+        .position(|c| c.first().is_some_and(|(k, _)| k == "FN0_"))?;
     let at = t.chains[0].iter().position(|(k, _)| k == "R1_")?;
     let mut t = t.clone();
     let footnote = t.chains.remove(fc);
@@ -34,23 +37,50 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
     let footnote = rng.below(2) == 0;
     let page_no = rng.below(2) == 0;
     let title_lines = 1 + rng.below(2);
-    g.cluster = format!("authors={} body={} abstract={}", if authors == 1 { "1".to_string() } else if authors <= 3 { "2-3".to_string() } else { "4-5".to_string() }, if two_col { "two-col" } else { "one-col" }, if abstract_wide { "wide" } else { "in-column" });
+    g.cluster = format!(
+        "authors={} body={} abstract={}",
+        if authors == 1 {
+            "1".to_string()
+        } else if authors <= 3 {
+            "2-3".to_string()
+        } else {
+            "4-5".to_string()
+        },
+        if two_col { "two-col" } else { "one-col" },
+        if abstract_wide { "wide" } else { "in-column" }
+    );
     g.desc = format!("authors {authors} cell_lines {cell_lines} two_col {two_col} abstract_wide {abstract_wide} footnote {footnote} page_no {page_no} title_lines {title_lines}");
     let mut y = 740.0f32;
     let tc = g.chain();
     for i in 0..title_lines {
-        g.c(tc, &format!("TI{i}"), 34 + rng.below(18), 306.0, y, 17.0, false);
+        g.c(
+            tc,
+            &format!("TI{i}"),
+            34 + rng.below(18),
+            306.0,
+            y,
+            17.0,
+            false,
+        );
         y -= 21.0;
     }
     let (gap_title, gap_authors) = (rng.range(4.0, 34.0), rng.range(4.0, 34.0));
-    g.desc.push_str(&format!(" gap_title {gap_title:.0} gap_authors {gap_authors:.0}"));
+    g.desc.push_str(&format!(
+        " gap_title {gap_title:.0} gap_authors {gap_authors:.0}"
+    ));
     y -= gap_title;
     // author grid: up to three per row, each cell centred
     let mut author_chains = Vec::new();
     let mut a = 0;
     while a < authors {
         let in_row = (authors - a).min(3);
-        let centres: Vec<f32> = (0..in_row).map(|i| 306.0 + (i as f32 - (in_row as f32 - 1.0) / 2.0) * if in_row == 2 { 220.0 } else { 175.0 }).collect();
+        let centres: Vec<f32> = (0..in_row)
+            .map(|i| {
+                306.0
+                    + (i as f32 - (in_row as f32 - 1.0) / 2.0)
+                        * if in_row == 2 { 220.0 } else { 175.0 }
+            })
+            .collect();
         for &cx in &centres {
             let ac = g.chain();
             author_chains.push(ac);
@@ -60,7 +90,15 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
                     _ if ln == cell_lines - 1 => (9.0, 16 + rng.below(10)),
                     _ => (10.0, 14 + rng.below(14)),
                 };
-                g.c(ac, &format!("AU{a}x{ln}"), ch, cx, y - 13.0 * ln as f32, sz, false);
+                g.c(
+                    ac,
+                    &format!("AU{a}x{ln}"),
+                    ch,
+                    cx,
+                    y - 13.0 * ln as f32,
+                    sz,
+                    false,
+                );
             }
             a += 1;
         }
@@ -72,10 +110,22 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
     if abstract_wide {
         g.c(0, "AH", 8, 306.0, y, 12.0, false);
         y -= 18.0;
-        let (ax, ach) = if two_col { (50.0f32, 100usize) } else { (110.0, 78) };
+        let (ax, ach) = if two_col {
+            (50.0f32, 100usize)
+        } else {
+            (110.0, 78)
+        };
         for i in 0..4 + rng.below(8) {
             // the first line under the heading on a new line
-            g.l(0, &format!("AB{i}"), ach - rng.below(3), ax, y, size, if i == 0 { NL } else { Join::Any });
+            g.l(
+                0,
+                &format!("AB{i}"),
+                ach - rng.below(3),
+                ax,
+                y,
+                size,
+                if i == 0 { NL } else { Join::Any },
+            );
             y -= pitch;
         }
         y -= 16.0;
@@ -93,7 +143,11 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
             let mut i = 0;
             let tag = ["L", "R"][c];
             let fn_rows = if footnote && c == 0 { 4 } else { 0 };
-            let n_rows = if c == 1 && rng.below(3) == 0 { rows - rng.below(rows / 2) } else { rows - fn_rows };
+            let n_rows = if c == 1 && rng.below(3) == 0 {
+                rows - rng.below(rows / 2)
+            } else {
+                rows - fn_rows
+            };
             // a heading and the first line under it each start a line
             let mut under_heading = false;
             if c == 0 && !abstract_wide {
@@ -107,13 +161,37 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
                 if rng.below(14) == 0 && k + 3 < n_rows && k > 0 {
                     // section heading
                     k += 1;
-                    g.l(0, &key, 12 + rng.below(12), xs[c], top - pitch * k as f32 + 2.0, 12.0, NL);
+                    g.l(
+                        0,
+                        &key,
+                        12 + rng.below(12),
+                        xs[c],
+                        top - pitch * k as f32 + 2.0,
+                        12.0,
+                        NL,
+                    );
                     under_heading = true;
                     k += 1;
                     continue;
                 }
-                let ch = if rng.below(9) == 0 { 10 + rng.below(30) } else { 48 - rng.below(3) };
-                g.l(0, &key, ch, xs[c], top - pitch * k as f32, size, if std::mem::take(&mut under_heading) { NL } else { Join::Any });
+                let ch = if rng.below(9) == 0 {
+                    10 + rng.below(30)
+                } else {
+                    48 - rng.below(3)
+                };
+                g.l(
+                    0,
+                    &key,
+                    ch,
+                    xs[c],
+                    top - pitch * k as f32,
+                    size,
+                    if std::mem::take(&mut under_heading) {
+                        NL
+                    } else {
+                        Join::Any
+                    },
+                );
                 k += 1;
             }
             if fn_rows > 0 {
@@ -134,12 +212,36 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
             let key = format!("L{i}");
             if rng.below(12) == 0 && k > 0 {
                 k += 1;
-                g.l(0, &key, 12 + rng.below(12), 110.0, top - pitch * k as f32 + 2.0, 12.0, NL);
+                g.l(
+                    0,
+                    &key,
+                    12 + rng.below(12),
+                    110.0,
+                    top - pitch * k as f32 + 2.0,
+                    12.0,
+                    NL,
+                );
                 under_heading = true;
                 k += 1;
                 continue;
             }
-            g.l(0, &key, if rng.below(9) == 0 { 10 + rng.below(50) } else { 78 - rng.below(3) }, 110.0, top - pitch * k as f32, size, if std::mem::take(&mut under_heading) { NL } else { Join::Any });
+            g.l(
+                0,
+                &key,
+                if rng.below(9) == 0 {
+                    10 + rng.below(50)
+                } else {
+                    78 - rng.below(3)
+                },
+                110.0,
+                top - pitch * k as f32,
+                size,
+                if std::mem::take(&mut under_heading) {
+                    NL
+                } else {
+                    Join::Any
+                },
+            );
             k += 1;
         }
         if footnote {
