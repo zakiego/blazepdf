@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import reading_order as ro  # noqa: E402
+import tagged_truth as ro_truth  # noqa: E402
 
 
 def result(platform: str = "linux-x86_64") -> dict:
@@ -456,6 +457,34 @@ class DrawnTruth(unittest.TestCase):
     def test_tagged_rows_name_their_truth(self):
         self.assertEqual(ro.TAGGED["p17.pdf"][1], "tags")
         self.assertEqual(ro.TAGGED["NIST.SP.800-63-3.pdf"][1], "drawn")
+
+
+class FormsInTags(unittest.TestCase):
+    """A form painted inside an MCID belongs to it, its own MCIDs aside (review-2-1 finding 9)."""
+
+    def device(self):
+        from pdfminer.pdfinterp import PDFResourceManager
+        from pdfminer.psparser import LIT
+
+        d = ro_truth.McidText(PDFResourceManager())
+        return d, LIT
+
+    def test_mcid_inside_an_owned_form_is_ignored(self):
+        d, lit = self.device()
+        d.begin_tag(lit("P"), {"MCID": 0})
+        d.begin_figure("Fm1", (0, 0, 1, 1), (1, 0, 0, 1, 0, 0))
+        d.begin_tag(lit("Span"), {"MCID": 1})
+        self.assertEqual(d._current(), 0)
+        d.begin_tag(lit("Artifact"))
+        self.assertEqual(d._current(), "artifact")
+        d.end_tag()
+        d.end_tag()
+        d.end_figure("Fm1")
+        d.end_tag()
+        # a form painted outside any MCID keeps its own
+        d.begin_figure("Fm2", (0, 0, 1, 1), (1, 0, 0, 1, 0, 0))
+        d.begin_tag(lit("Span"), {"MCID": 3})
+        self.assertEqual(d._current(), 3)
 
 
 class LineShape(unittest.TestCase):

@@ -113,6 +113,9 @@ struct Interp<'d> {
     cur: u32,
     /// The scope of MCIDs met now (see `Mark::scope`).
     scope: u32,
+    /// Inside a form painted under an MCID or an artifact: the form's
+    /// content belongs to that tag, and its own MCIDs don't change it.
+    owned: bool,
     /// (mcid, scope) of the last mark.
     last: (u32, u32),
 }
@@ -137,6 +140,7 @@ pub fn page_runs(doc: &Document, page: &PageInfo) -> PageRuns {
         mc: Vec::new(),
         cur: NO_TAG,
         scope: 0,
+        owned: false,
         last: (NO_TAG, 0),
     };
     let empty = Dict::new();
@@ -291,7 +295,7 @@ impl<'d> Interp<'d> {
                     if let Some(Operand::Name(a, b)) = ops.first() {
                         if lx.bytes(*a, *b) == b"Artifact" {
                             tag = ARTIFACT;
-                        } else if op == b"BDC" {
+                        } else if op == b"BDC" && !self.owned {
                             match ops.get(1) {
                                 // a named property list in the resources
                                 Some(Operand::Name(a, b)) => {
@@ -512,11 +516,13 @@ impl<'d> Interp<'d> {
         // A form painted inside an MCID or an artifact belongs to it. One
         // painted outside has marked content of its own, which the structure
         // tree reaches through /Stm with the form's object number.
-        let saved_scope = self.scope;
+        let (saved_scope, saved_owned) = (self.scope, self.owned);
         if self.cur == NO_TAG {
             if let Some(r) = r {
                 self.scope = r.num;
             }
+        } else {
+            self.owned = true;
         }
         self.gs.ctm = mul(&matrix, &self.gs.ctm);
         if let Some(r) = r {
@@ -530,6 +536,7 @@ impl<'d> Interp<'d> {
             self.forms.pop();
         }
         self.scope = saved_scope;
+        self.owned = saved_owned;
         self.gs = saved;
         self.tm = saved_tm.0;
         self.tlm = saved_tm.1;

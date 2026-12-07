@@ -604,7 +604,8 @@ mod tests {
         let c = format!("/P <</MCID 7>> BDC /Fm1 Do {} EMC {}", line(680, "page"), line(660, "after"));
         let f = form_xobject(&format!("EMC /P <</MCID 1>> BDC {}", line(700, "form")), "/StructParents 3");
         let p = runs_of(&c, "/XObject << /Fm1 6 0 R >>", &[f]);
-        assert_eq!(marked(&p), vec![("form".into(), 1, 0), ("page".into(), 7, 0), ("after".into(), NO_TAG, 0)]);
+        // painted inside MCID 7, the form's text is 7's, its own MCID 1 aside
+        assert_eq!(marked(&p), vec![("formpage".into(), 7, 0), ("after".into(), NO_TAG, 0)]);
     }
 
     #[test]
@@ -613,6 +614,20 @@ mod tests {
         let f = form_xobject(&line(700, "form text"), "");
         let p = runs_of(c, "/XObject << /Fm1 6 0 R >>", &[f]);
         assert_eq!(marked(&p), vec![("form text".into(), 2, 0)]);
+    }
+
+    #[test]
+    fn marks_form_inside_an_mcid_keeps_it_over_its_own_mcids() {
+        // review-2-1 finding 9: the form's MCID 1 is not the page's MCID 1
+        let c = format!("/P <</MCID 0>> BDC {} /Fm1 Do EMC", line(700, "page"));
+        let f = form_xobject(&format!("/Span <</MCID 1>> BDC {} EMC /Artifact BMC {} EMC", line(680, "form"), line(660, "decor")), "");
+        let p = runs_of(&c, "/XObject << /Fm1 6 0 R >>", &[f]);
+        assert_eq!(marked(&p), vec![("pageform".into(), 0, 0), ("decor".into(), ARTIFACT, 0)]);
+        // inside an artifact, the form's MCIDs stay artifacts
+        let c = "/Artifact BMC /Fm1 Do EMC";
+        let f = form_xobject(&format!("/Span <</MCID 1>> BDC {} EMC", line(680, "form")), "");
+        let p = runs_of(c, "/XObject << /Fm1 6 0 R >>", &[f]);
+        assert_eq!(marked(&p), vec![("form".into(), ARTIFACT, 0)]);
     }
 
     #[test]
@@ -810,6 +825,23 @@ mod tests {
         let c = body(72.0, 700.0, "B", 4);
         let (auto, geometry, tags) = orders("", &c, "", &[]);
         assert_eq!((auto.as_str(), tags.as_str()), (geometry.as_str(), geometry.as_str()));
+    }
+
+    #[test]
+    fn tags_form_painted_inside_an_mcid_stays_with_it() {
+        // review-2-1 finding 9 (form_in_mcid.pdf): tree order 0, 2, 1
+        let f = form_xobject(&format!("/Span <</MCID 1>> BDC {} EMC", line(680, "text of the form in the first block")), "");
+        let c = format!(
+            "{}/P <</MCID 0>> BDC /Fm1 Do EMC {}{}",
+            tl(0, 72.0, 700.0, "First block starts here"),
+            tl(2, 72.0, 660.0, "Second block of the page"),
+            tl(1, 72.0, 640.0, "Third block of the page")
+        );
+        let t = tree(&[("P", vec![0]), ("P", vec![2]), ("P", vec![1])]);
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "/XObject << /Fm1 7 0 R >>", &[t, f]);
+        let want = "First block starts here\ntext of the form in the first block\nSecond block of the page\nThird block of the page";
+        assert_eq!(geometry, want);
+        assert_eq!((auto.as_str(), tags.as_str()), (want, want));
     }
 
     /// Lines of one or two characters: what a word cut into pieces looks like.

@@ -64,6 +64,8 @@ class McidText(PDFTextDevice):
 
     def begin_page(self, page, ctm):
         self.stack: list[tuple[str, int | None]] = []
+        # per open form: whether it was painted inside an MCID or an artifact
+        self.forms: list[bool] = []
         self.by_mcid: dict[int, list[str]] = defaultdict(list)
         self.untagged = 0
         self.artifact = 0
@@ -73,9 +75,20 @@ class McidText(PDFTextDevice):
         name = tag.name if isinstance(tag, PSLiteral) else str(tag)
         mcid = None
         props = resolve1(props) if props is not None else None
-        if isinstance(props, dict) and "MCID" in props:
+        # a form painted inside an MCID or an artifact belongs to it: its own
+        # MCIDs don't take its text (prasasti's text.rs does the same)
+        owned = bool(self.forms) and self.forms[-1]
+        if isinstance(props, dict) and "MCID" in props and not owned:
             mcid = int(resolve1(props["MCID"]))
         self.stack.append((name, mcid))
+
+    def begin_figure(self, name, bbox, matrix):
+        # pdfminer calls this around the content of a form XObject
+        self.forms.append((bool(self.forms) and self.forms[-1]) or self._current() is not None)
+
+    def end_figure(self, name):
+        if self.forms:
+            self.forms.pop()
 
     def end_tag(self):
         if self.stack:
