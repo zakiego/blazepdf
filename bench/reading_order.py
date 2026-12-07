@@ -25,14 +25,22 @@ files:<name> or tagged-geometry:<file>). --from takes the numbers from a
 results file instead of running, for copying the Linux numbers from the CI
 artifact. --init writes the baseline when there is none.
 
-The baseline also keeps what each family row was measured on: a fingerprint
-of its generated pages and their truths, and the plain top-to-bottom reader's
-bad pages and breaks (they move when the scorer or a label moves, never when
-the layout does). A difference there is `LABELS <family>`: the benchmark
-changed, not the library. --check fails on it, and --update takes it only when
---relabel names the family, which also lets that row's numbers move either
-way. So every change to bench/ that moves a number is named in the command,
-the commit and the PR.
+The baseline also keeps what each row was measured on, none of it from the
+library. A family row: a fingerprint of its generated pages and their truths,
+and the plain top-to-bottom reader's bad pages and breaks. A tagged row: the
+numbers of the truth's own blocks read backwards (the truth itself is pinned
+by digest). At the top, a hash of each scorer ("scorers": score.rs for the
+families, block_score.py for the tagged files) and of the library's crates
+("library"). A difference is `LABELS <row>`: the benchmark changed, not the
+library. That is a moved fingerprint or probe number, or a changed scorer
+under a row whose numbers moved. --check fails on it, and --update takes it
+only when --relabel names the row. --relabel is refused when the library
+differs from the baseline's, so a relabel is measured on the library the
+baseline was: a step records its layout change with a plain --update and its
+benchmark change in a second one. A relabeled row that gets worse still needs
+--accept-worse, and a run that lost what a row is measured on (an older
+results file) is refused whatever the flags. So every change to bench/ that
+moves a number is named in the command, the commit and the PR.
 
 The baseline names the platform its numbers come from (CI's). scan-skew's
 counts are the one place that can differ between platforms (the layout's
@@ -72,12 +80,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import unicodedata
 from pathlib import Path
 
 from rapidfuzz.distance import Levenshtein
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from block_score import file_score  # noqa: E402
 from compare import ACCURACY, DOCS, content_f1, order_score, tokens  # noqa: E402
 from tagged_truth import NotTagged, digest, read, truth  # noqa: E402
 
@@ -99,10 +107,20 @@ HIGHER_IS_BETTER = {"order", "content"}
 # What a tagged row is measured on. It depends on the truth alone, so it moves
 # only when the truth or the scorer changes, and a move counts as worse.
 EXACT = {"pages", "blocks"}
-# What a family row is measured on: the hash of its pages and truths, and the
-# top-to-bottom reader's numbers (generator and scorer, no layout). A move is a
-# relabel and needs --relabel <family>.
-LABEL_METRICS = ("fingerprint", "raster_bad_pages", "raster_breaks")
+# What a row is measured on, none of it from the library. A family row: the
+# hash of its pages and truths, and the top-to-bottom reader's numbers. A
+# tagged row: the numbers of the truth's own blocks read backwards per page
+# (truth and scorer, no prasasti). A move is a relabel and needs --relabel <row>.
+LABEL_METRICS = ("fingerprint", "raster_bad_pages", "raster_breaks", "reversed_bad_pages", "reversed_order_breaks")
+# The scorers, hashed whole: a key of "scorers" in a run and the baseline, and
+# the section of rows each one scores. A row whose numbers move under a changed
+# scorer is a relabel too.
+SCORERS = {"families": "families", "tagged": "tagged-geometry"}
+BLOCK_SCORE = BENCH / "block_score.py"
+# The crates the measured binaries are built from. --relabel is refused when
+# they differ from the baseline's: a relabel is measured on the library the
+# baseline was, so a move under it is the benchmark's, not the layout's.
+LIBRARY = ("crates/prasasti", "crates/prasasti-pdf", "crates/prasasti-txt", "crates/prasasti-cli")
 TOLERANCE = 1e-9
 SECTIONS = ("families", "files", "tagged")
 # Tagged files and the SHA-256 of their truth (tagged_truth.digest). A different
@@ -118,7 +136,6 @@ TAGGED = {
     # 0.55 (2 of 364 blocks)
     "NIST.CSWP.29.pdf": "355598d6c6db6a8b27df1f88a6078ea881cd5e6a5301ddd0843daaee35a7001f",
 }
-MIN_LETTERS = 12
 ADMIT_MAX = 1.0
 # Files compared with pdftotext, not scored.
 INFORMATIONAL = {"1706.03762v7": DL / "1706.03762v7", "1512.03385v1": DL / "1512.03385v1", "p17.pdf": DL / "p17.pdf"}
@@ -205,72 +222,40 @@ def run_informational() -> dict:
     return out
 
 
-def squash(text: str) -> str:
-    """Letters and digits only, NFKC, lower case: hides spacing, hyphens and ligatures."""
-    text = unicodedata.normalize("NFKC", text)
-    return "".join(c for c in text if c.isalnum()).lower()
+def tree_hash(paths: list[Path]) -> str:
+    """SHA-256 (16 hex digits) of the files under `paths`: relative path and
+    bytes, carriage returns left out, hidden files skipped. The same on every
+    platform for the same checkout."""
+    import hashlib
 
-
-def scored_blocks(blocks: list[str], artifact: str = "") -> list[tuple[int, str]]:
-    """(index, squashed text) of the blocks of a page that are scored.
-
-    Decided from the truth alone, never from the output, so every reader is
-    scored on the same blocks: 12 letters or more, the text is found once in
-    the page's blocks read in the truth's order (not inside another block, not
-    across two neighbours) and not in its running headers and footers
-    (artifacts). Such a text is in a correct output once.
-    """
-    sq = [squash(b) for b in blocks]
-    page = "".join(sq)
-    art = squash(artifact)
-    out = []
-    for i, s in enumerate(sq):
-        if len(s) < MIN_LETTERS or s in art:
+    h = hashlib.sha256()
+    files = []
+    for top in paths:
+        if top.is_file():
+            files.append(top)
             continue
-        first = page.find(s)
-        if page.find(s, first + 1) >= 0:
-            continue
-        out.append((i, s))
-    return out
+        for dirpath, dirnames, filenames in os.walk(top):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            files += [Path(dirpath) / f for f in filenames if not f.startswith(".")]
+    # relative to the checkout (BENCH's parent, not ROOT, which tests point elsewhere)
+    checkout = BENCH.parent
+    for f in sorted(files, key=lambda f: f.relative_to(checkout).as_posix()):
+        h.update(f.relative_to(checkout).as_posix().encode() + b"\0")
+        h.update(f.read_bytes().replace(b"\r", b"") + b"\0")
+    return h.hexdigest()[:16]
 
 
-def page_score(blocks: list[str], out_text: str, artifact: str = "") -> tuple[int, int, int, int]:
-    """(scored blocks, broken, order breaks, repeated) for one page.
-
-    Broken: a block's letters are not one run in the output. Order break:
-    among the blocks found, the next one in the output is not the next one in
-    the truth. Repeated: a block that is in the output more than once.
-    """
-    out = squash(out_text)
-    scored: list[tuple[int, int | None]] = []
-    repeated = 0
-    for i, s in scored_blocks(blocks, artifact):
-        pos = out.find(s)
-        if pos >= 0 and out.find(s, pos + 1) >= 0:
-            repeated += 1
-        scored.append((i, pos if pos >= 0 else None))
-    broken = sum(1 for _, p in scored if p is None)
-    found = sorted((p, i) for i, p in scored if p is not None)
-    nxt = {found[k][1]: found[k + 1][1] for k in range(len(found) - 1)}
-    placed = [i for i, p in scored if p is not None]
-    breaks = sum(1 for a, b in zip(placed, placed[1:]) if nxt.get(a) != b)
-    return len(scored), broken, breaks, repeated
+def library_hash() -> str:
+    return tree_hash([BENCH.parent / p for p in LIBRARY])
 
 
-def file_score(pages: list[dict], texts: list[str], artifacts: list[str] | None = None) -> dict:
-    tot = {"pages": 0, "bad_pages": 0, "blocks": 0, "broken": 0, "order_breaks": 0, "repeated": 0}
-    for i, t in enumerate(pages):
-        artifact = artifacts[i] if artifacts and i < len(artifacts) else ""
-        n, broken, breaks, repeated = page_score(t["blocks"], texts[i] if i < len(texts) else "", artifact)
-        if n == 0:
-            continue
-        tot["pages"] += 1
-        tot["bad_pages"] += broken + breaks + repeated > 0
-        tot["blocks"] += n
-        tot["broken"] += broken
-        tot["order_breaks"] += breaks
-        tot["repeated"] += repeated
-    return tot
+def tagged_scorer_hash() -> str:
+    return tree_hash([BLOCK_SCORE])
+
+
+def reversed_texts(pages: list[dict]) -> list[str]:
+    """The truth's own blocks, last first, per page: a reader with no prasasti in it."""
+    return ["\n".join(reversed(p["blocks"])) for p in pages]
 
 
 def run_tagged() -> dict:
@@ -288,7 +273,11 @@ def run_tagged() -> dict:
         got = digest(t["pages"])
         if got != want:
             raise Stop(f"truth changed for {name}: digest {got}, pinned {want}")
-        rows[name] = file_score(t["pages"], prasasti_text(pdf, order="geometry"), t["artifacts"])
+        row = file_score(t["pages"], prasasti_text(pdf, order="geometry"), t["artifacts"])
+        back = file_score(t["pages"], reversed_texts(t["pages"]), t["artifacts"])
+        row["reversed_bad_pages"] = back["bad_pages"]
+        row["reversed_order_breaks"] = back["order_breaks"]
+        rows[name] = row
     return rows
 
 
@@ -396,14 +385,24 @@ def family_row(name: str, f: dict, result: dict) -> dict:
 
 def baseline_of(result: dict) -> dict:
     """The numbers of a run that the baseline keeps."""
-    return {
+    b = {
         "schema": 1,
         "pages": result["pages"],
         "platform": result["platform"],
-        "families": {k: family_row(k, f, result) for k, f in result.get("families", {}).items()},
-        "files": {k: {m: f[m] for m in ("order", "content")} for k, f in result.get("files", {}).items()},
-        "tagged-geometry": {k: {m: f[m] for m in ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated")} for k, f in result.get("tagged-geometry", {}).items()},
     }
+    if "library" in result:
+        b["library"] = result["library"]
+    if "scorers" in result:
+        b["scorers"] = dict(result["scorers"])
+    tagged_metrics = ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated", "reversed_bad_pages", "reversed_order_breaks")
+    b.update(
+        {
+            "families": {k: family_row(k, f, result) for k, f in result.get("families", {}).items()},
+            "files": {k: {m: f[m] for m in ("order", "content")} for k, f in result.get("files", {}).items()},
+            "tagged-geometry": {k: {m: f[m] for m in tagged_metrics if m in f} for k, f in result.get("tagged-geometry", {}).items()},
+        }
+    )
+    return b
 
 
 def rows(b: dict) -> dict[str, dict]:
@@ -414,33 +413,75 @@ def rows(b: dict) -> dict[str, dict]:
     return out
 
 
-def compare(base: dict, cur: dict) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
-    """(worse, better, missing or extra rows, warnings, relabels), one line each. `cur` is a baseline_of a run."""
-    worse, better, shape, warn, labels = [], [], [], [], []
+def section_rows(b: dict, section: str) -> dict[str, dict]:
+    """The rows of one section, by their names in rows()."""
+    prefix = "" if section == "families" else f"{section}:"
+    return {f"{prefix}{k}": v for k, v in b.get(section, {}).items()}
+
+
+def moved(b: dict, c: dict) -> bool:
+    """Whether any number of a row other than what it is measured on differs."""
+    for m in (b.keys() | c.keys()) - set(LABEL_METRICS):
+        old, new = b.get(m), c.get(m)
+        if old is None or new is None:
+            if old != new:
+                return True
+        elif abs(new - old) > TOLERANCE:
+            return True
+    return False
+
+
+class Diff:
+    """What compare() found, one line each.
+
+    worse, better: a number moved. shape: a row or a number missing or extra.
+    warn: not enforced here. labels: what a row is measured on changed (needs
+    --relabel). lost: a run without what a row is measured on (refused by
+    --update, whatever the flags). notes: a scorer changed and no row moved.
+    """
+
+    def __init__(self) -> None:
+        self.worse: list[str] = []
+        self.better: list[str] = []
+        self.shape: list[str] = []
+        self.warn: list[str] = []
+        self.labels: list[str] = []
+        self.lost: list[str] = []
+        self.notes: list[str] = []
+
+    def failing(self) -> list[str]:
+        return self.labels + self.lost + self.worse + self.better + self.shape + self.notes
+
+
+def compare(base: dict, cur: dict) -> Diff:
+    """Every difference between the baseline and `cur`, a baseline_of a run."""
+    d = Diff()
     off_platform = base["platform"] != cur["platform"]
     b_rows, c_rows = rows(base), rows(cur)
     for name in b_rows.keys() - c_rows.keys():
-        shape.append(f"MISSING {name}: in the baseline, not in this run")
+        d.shape.append(f"MISSING {name}: in the baseline, not in this run")
     for name in c_rows.keys() - b_rows.keys():
-        shape.append(f"EXTRA {name}: in this run, not in the baseline (run --update and commit)")
+        d.shape.append(f"EXTRA {name}: in this run, not in the baseline (run --update and commit)")
     for name in sorted(b_rows.keys() & c_rows.keys(), key=list(b_rows).index):
         b, c = b_rows[name], c_rows[name]
         for metric in sorted(b.keys() | c.keys()):
+            if metric in LABEL_METRICS:
+                old, new = b.get(metric), c.get(metric)
+                if new is None and old is not None:
+                    d.lost.append(f"LOST {name} {metric}: in the baseline, not in this run; a run that doesn't say what the row is measured on can't update it")
+                elif new != old:
+                    d.labels.append(f"LABELS {name} {metric} {old} -> {new}: the benchmark changed, not the layout (--update --relabel {name}, and say why)")
+                continue
             if metric not in c:
-                shape.append(f"MISSING {name} {metric}: in the baseline, not in this run")
+                d.shape.append(f"MISSING {name} {metric}: in the baseline, not in this run")
                 continue
             if metric not in b:
-                shape.append(f"EXTRA {name} {metric}: in this run, not in the baseline (run --update and commit)")
+                d.shape.append(f"EXTRA {name} {metric}: in this run, not in the baseline (run --update and commit)")
                 continue
             old, new = b[metric], c[metric]
-            if metric in LABEL_METRICS:
-                if new == old:
-                    continue
-                labels.append(f"LABELS {name} {metric} {old} -> {new}: the benchmark changed, not the layout (--update --relabel {name}, and say why)")
-                continue
             if metric in EXACT:
                 if new != old:
-                    worse.append(f"WORSE {name} {metric} {old} -> {new} (the scored set changed)")
+                    d.worse.append(f"WORSE {name} {metric} {old} -> {new} (the scored set changed)")
                 continue
             if metric in HIGHER_IS_BETTER:
                 diff = new - old
@@ -453,12 +494,28 @@ def compare(base: dict, cur: dict) -> tuple[list[str], list[str], list[str], lis
                 got_worse = new > old
             line = f"{name} {metric} {old} -> {new}"
             if name == PLATFORM_ROW and off_platform:
-                warn.append(f"warning: {line} (baseline is {base['platform']}, this run is {cur['platform']}; not enforced here)")
+                d.warn.append(f"warning: {line} (baseline is {base['platform']}, this run is {cur['platform']}; not enforced here)")
             elif got_worse:
-                worse.append(f"WORSE {line}")
+                d.worse.append(f"WORSE {line}")
             else:
-                better.append(f"BETTER {line}: run --update and commit")
-    return worse, better, shape, warn, labels
+                d.better.append(f"BETTER {line}: run --update and commit")
+    # a changed scorer: every row of its section whose numbers moved is a relabel
+    for key, section in SCORERS.items():
+        old, new = base.get("scorers", {}).get(key), cur.get("scorers", {}).get(key)
+        if old == new:
+            continue
+        if new is None:
+            d.lost.append(f"LOST scorer {key}: in the baseline, not in this run")
+            continue
+        b_sec, c_sec = section_rows(base, section), section_rows(cur, section)
+        hit = [n for n in b_sec if n in c_sec and moved(b_sec[n], c_sec[n])]
+        if off_platform:
+            hit = [n for n in hit if n != PLATFORM_ROW]
+        for name in hit:
+            d.labels.append(f"LABELS {name} scorer {old} -> {new}: the {key} scorer changed and this row moved (--update --relabel {name}, and say why)")
+        if not hit:
+            d.notes.append(f"SCORER {key} {old} -> {new}: no row moved (run --update and commit)")
+    return d
 
 
 def in_ci() -> bool:
@@ -480,14 +537,13 @@ def check(base: dict, result: dict) -> int:
     if base["pages"] != result["pages"]:
         print(f"error: the baseline has {base['pages']} pages per family, this run {result['pages']}", file=sys.stderr)
         return 2
-    cur = baseline_of(result)
-    worse, better, shape, warn, labels = compare(base, cur)
+    d = compare(base, baseline_of(result))
     panics = {k: f["panics"] for k, f in result.get("families", {}).items() if f.get("panics", 0) > 0}
-    for line in warn + labels + worse + better + shape:
+    for line in d.warn + d.failing():
         print(line)
     for k, n in panics.items():
         print(f"PANIC {k}: layout panicked on {n} pages")
-    if worse or better or shape or labels or panics:
+    if d.failing() or panics:
         print(f"check failed against {BASELINE.relative_to(ROOT)}")
         return 1
     print(f"check passed: every number matches {BASELINE.relative_to(ROOT)}")
@@ -497,6 +553,9 @@ def check(base: dict, result: dict) -> int:
 def dump_baseline(b: dict) -> str:
     """One row per line, so a diff of the baseline shows which rows moved."""
     head = f'{{"schema": {b["schema"]}, "pages": {b["pages"]}, "platform": {json.dumps(b["platform"])}'
+    for key in ("library", "scorers"):
+        if key in b:
+            head += f", {json.dumps(key)}: {json.dumps(b[key])}"
     parts = [head]
     for section in ("families", "files", "tagged-geometry"):
         body = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in b[section].items())
@@ -505,7 +564,7 @@ def dump_baseline(b: dict) -> str:
 
 
 def row_of(line: str) -> str:
-    """The row a WORSE, BETTER, LABELS, MISSING or EXTRA line is about."""
+    """The row a WORSE, BETTER, LABELS, LOST, MISSING or EXTRA line is about."""
     return line.split()[1].rstrip(":")
 
 
@@ -520,26 +579,40 @@ def update(base: dict | None, result: dict, accept: set[str], relabel: set[str] 
     if missing_sections:
         print(f"refusing to update: the run has no {','.join(sorted(missing_sections))} section; run all of them", file=sys.stderr)
         return 1
+    said = {"library": cur.get("library"), **{f"scorers.{k}": cur.get("scorers", {}).get(k) for k in SCORERS}}
+    unknown = [k for k, v in said.items() if v is None]
+    if unknown:
+        print(f"refusing to update: the run doesn't say {', '.join(unknown)} (a results file from an older reading_order.py; run it again)", file=sys.stderr)
+        return 1
     if base is not None:
         if base["pages"] != cur["pages"]:
             print(f"error: the baseline has {base['pages']} pages per family, this run {cur['pages']}", file=sys.stderr)
             return 2
         # strict here: compared as if on one platform, so a worse row still needs --accept-worse
-        worse, better, shape, _, labels = compare({**base, "platform": cur["platform"]}, cur)
-        for line in labels + worse + better + shape:
+        d = compare({**base, "platform": cur["platform"]}, cur)
+        for line in d.failing():
             print(line)
-        relabeled = {row_of(x) for x in labels}
+        if d.lost:
+            print("refusing to update: the run lost what the rows above are measured on; no flag takes that", file=sys.stderr)
+            return 1
+        relabeled = {row_of(x) for x in d.labels}
         unused = relabel - relabeled
         if unused:
             print(f"refusing to update: --relabel {','.join(sorted(unused))}, but nothing those rows are measured on changed", file=sys.stderr)
             return 1
-        # a relabeled row is measured on something else: its numbers may move either way
-        refused = [w for w in worse if row_of(w) not in accept | relabel]
-        refused += [m for m in shape if m.startswith("MISSING") and row_of(m) not in accept]
+        if relabel:
+            if "library" not in base:
+                print("warning: the baseline names no library yet; this update writes it, and the next --relabel is measured against it")
+            elif base["library"] != cur["library"]:
+                print(f"refusing to update: --relabel needs the library the baseline was measured on ({base['library']}), this run is {cur['library']}; update the layout change first (no --relabel), then relabel on top of it", file=sys.stderr)
+                return 1
+        # a relabeled row is measured on something else, and it still may not get worse unnamed
+        refused = [w for w in d.worse if row_of(w) not in accept]
+        refused += [m for m in d.shape if m.startswith("MISSING") and row_of(m) not in accept]
         if refused:
             print("refusing to update: the rows above got worse or are gone; name them in --accept-worse and say why in the PR", file=sys.stderr)
             return 1
-        refused = [x for x in labels if row_of(x) not in relabel]
+        refused = [x for x in d.labels if row_of(x) not in relabel]
         if refused:
             print("refusing to update: the benchmark changed under the rows above; name them in --relabel and say why in the PR", file=sys.stderr)
             return 1
@@ -551,9 +624,6 @@ def update(base: dict | None, result: dict, accept: set[str], relabel: set[str] 
             if any(b_row[m] != c_row.get(m) for m in b_row if m not in LABEL_METRICS):
                 print(f"refusing to update: {PLATFORM_ROW} differs and this run is {cur['platform']}, the baseline {base['platform']}; take that row from a {base['platform']} run (--from its results file)", file=sys.stderr)
                 return 1
-            added = sorted(c_row.keys() - b_row.keys())
-            if added:
-                print(f"warning: {PLATFORM_ROW} {','.join(added)} taken from {cur['platform']}; the {base['platform']} check in CI confirms them")
             # every other row is the same on both platforms: keep the baseline's
             cur["platform"] = base["platform"]
     BASELINE.write_text(dump_baseline(cur))
@@ -566,10 +636,11 @@ def run(args, only: list[str]) -> dict:
         need = (["reading-order-bench"] if "families" in only else []) + (["prasasti-cli"] if {"files", "tagged"} & set(only) else [])
         if need:
             build(need)
-    result: dict = {"schema": 1, "pages": args.pages, "platform": local_platform(), "sections": only}
+    result: dict = {"schema": 1, "pages": args.pages, "platform": local_platform(), "sections": only, "library": library_hash(), "scorers": {"tagged": tagged_scorer_hash()}}
     if "families" in only:
         fam = run_families(args.pages)
         result["platform"] = fam["platform"]
+        result["scorers"]["families"] = fam["scorer"]
         result["families"] = fam["families"]
     if "files" in only:
         result["files"] = run_files()
@@ -594,7 +665,7 @@ def main() -> int:
     mode.add_argument("--init", action="store_true", help="write the baseline from nothing")
     mode.add_argument("--admit", metavar="PDF", help="score one tagged file with prasasti and pdftotext, then exit")
     ap.add_argument("--accept-worse", default="", metavar="ROWS", help="with --update: rows allowed to get worse")
-    ap.add_argument("--relabel", default="", metavar="FAMILIES", help="with --update: families whose pages, labels or scorer changed")
+    ap.add_argument("--relabel", default="", metavar="ROWS", help="with --update: rows whose pages, labels, probe numbers or scorer changed")
     ap.add_argument("--from", dest="source", metavar="JSON", help="with --update or --init: take the numbers from a results file")
     args = ap.parse_args()
     if args.admit:

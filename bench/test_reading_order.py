@@ -30,9 +30,11 @@ def result(platform: str = "linux-x86_64") -> dict:
         "pages": 100,
         "platform": platform,
         "sections": list(ro.SECTIONS),
+        "library": "1111111111111111",
+        "scorers": {"families": "000000000000f001", "tagged": "000000000000f002"},
         "families": fam,
         "files": {"prose": {"order": 1.0, "content": 1.0}},
-        "tagged-geometry": {"p17.pdf": {"pages": 3, "blocks": 30, "bad_pages": 1, "broken": 2, "order_breaks": 1, "repeated": 0}},
+        "tagged-geometry": {"p17.pdf": {"pages": 3, "blocks": 30, "bad_pages": 1, "broken": 2, "order_breaks": 1, "repeated": 0, "reversed_bad_pages": 3, "reversed_order_breaks": 27}},
         "informational": {"top-to-bottom": {"invoice": {"pages": 100, "bad_pages": 70, "breaks": 200, "missing": 0}, "scan-skew": {"pages": 100, "bad_pages": 100, "breaks": 900, "missing": 0}}},
     }
 
@@ -86,11 +88,11 @@ class Ratchet(unittest.TestCase):
 
     def test_update_takes_a_named_relabel(self):
         r = result()
-        r["families"]["invoice"].update(fingerprint="00000000000000cc", bad_pages=80)
+        r["families"]["invoice"].update(fingerprint="00000000000000cc", bad_pages=40)
         code, out = self.run_quiet(ro.update, self.base(), r, set(), {"invoice"})
         self.assertEqual(code, 0, out)
         self.assertEqual(self.base()["families"]["invoice"]["fingerprint"], "00000000000000cc")
-        self.assertEqual(self.base()["families"]["invoice"]["bad_pages"], 80)
+        self.assertEqual(self.base()["families"]["invoice"]["bad_pages"], 40)
 
     def test_scorer_change_shows_in_the_top_to_bottom_numbers(self):
         r = result()
@@ -138,17 +140,113 @@ class Ratchet(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("warning: scan-skew breaks", out)
 
-    def test_off_platform_adds_a_missing_fingerprint_with_a_warning(self):
+    def test_off_platform_adding_a_fingerprint_is_a_relabel(self):
         base = self.base()
         for row in base["families"].values():
             for m in ro.LABEL_METRICS:
-                row.pop(m)
+                row.pop(m, None)
         ro.BASELINE.write_text(ro.dump_baseline(base))
-        code, out = self.run_quiet(ro.update, copy.deepcopy(base), result("macos-aarch64"), set(), set())
+        r = result("macos-aarch64")
+        self.assertEqual(self.run_quiet(ro.update, copy.deepcopy(base), r, set(), set())[0], 1)
+        code, out = self.run_quiet(ro.update, copy.deepcopy(base), r, set(), {"invoice", "scan-skew"})
         self.assertEqual(code, 0, out)
-        self.assertIn("warning", out)
         self.assertEqual(self.base()["platform"], "linux-x86_64")
         self.assertEqual(self.base()["families"]["scan-skew"]["fingerprint"], "00000000000000bb")
+
+    # review-1-3 finding 1: a scorer change that moves a row whose probe numbers don't move
+
+    def test_family_scorer_change_that_moves_a_row_is_a_relabel(self):
+        r = result()
+        r["scorers"]["families"] = "000000000000f00a"
+        r["families"]["invoice"]["bad_pages"] = 50
+        code, out = self.run_quiet(ro.check, self.base(), r)
+        self.assertEqual(code, 1)
+        self.assertIn("LABELS invoice scorer", out)
+        self.assertNotIn("LABELS scan-skew", out)
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), set())[0], 1)
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), {"invoice"})[0], 0)
+        self.assertEqual(self.base()["scorers"]["families"], "000000000000f00a")
+
+    def test_family_scorer_change_with_no_row_moved_needs_only_an_update(self):
+        r = result()
+        r["scorers"]["families"] = "000000000000f00a"
+        code, out = self.run_quiet(ro.check, self.base(), r)
+        self.assertEqual(code, 1)
+        self.assertIn("SCORER families", out)
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), set())[0], 0)
+        self.assertEqual(self.run_quiet(ro.check, self.base(), r)[0], 0)
+
+    # finding 2: the tagged rows
+
+    def test_tagged_scorer_change_that_moves_a_row_is_a_relabel(self):
+        r = result()
+        r["scorers"]["tagged"] = "000000000000f00b"
+        r["tagged-geometry"]["p17.pdf"]["order_breaks"] = 0
+        code, out = self.run_quiet(ro.check, self.base(), r)
+        self.assertEqual(code, 1)
+        self.assertIn("LABELS tagged-geometry:p17.pdf scorer", out)
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), set())[0], 1)
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), {"tagged-geometry:p17.pdf"})[0], 0)
+
+    def test_tagged_probe_numbers_are_labels(self):
+        r = result()
+        r["tagged-geometry"]["p17.pdf"].update(reversed_order_breaks=20, order_breaks=0)
+        code, out = self.run_quiet(ro.check, self.base(), r)
+        self.assertEqual(code, 1)
+        self.assertIn("LABELS tagged-geometry:p17.pdf reversed_order_breaks", out)
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), set())[0], 1)
+
+    def test_tagged_scorer_hash_covers_block_score(self):
+        self.assertEqual(ro.tagged_scorer_hash(), ro.tree_hash([ro.BLOCK_SCORE]))
+        self.assertEqual(len(ro.tagged_scorer_hash()), 16)
+
+    def test_reversed_reader_breaks_every_pair(self):
+        pages = [{"blocks": ["alpha block one here", "beta block two here", "gamma block three here"]}]
+        got = ro.file_score(pages, ro.reversed_texts(pages))
+        self.assertEqual((got["bad_pages"], got["broken"], got["order_breaks"]), (1, 0, 2))
+
+    # finding 3: a relabel never lets a row get worse unnamed, and needs the baseline's library
+
+    def test_relabel_does_not_excuse_a_worse_row(self):
+        r = result()
+        r["families"]["invoice"].update(fingerprint="00000000000000cc", bad_pages=90)
+        before = ro.BASELINE.read_text()
+        code, out = self.run_quiet(ro.update, self.base(), r, set(), {"invoice"})
+        self.assertEqual(code, 1, out)
+        self.assertIn("WORSE invoice bad_pages", out)
+        self.assertEqual(ro.BASELINE.read_text(), before)
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, {"invoice"}, {"invoice"})[0], 0)
+
+    def test_relabel_needs_the_baselines_library(self):
+        r = result()
+        r["library"] = "2222222222222222"
+        r["families"]["invoice"].update(fingerprint="00000000000000cc", bad_pages=40)
+        code, out = self.run_quiet(ro.update, self.base(), r, set(), {"invoice"})
+        self.assertEqual(code, 1, out)
+        self.assertIn("library", out)
+
+    def test_layout_change_updates_the_library(self):
+        r = result()
+        r["library"] = "2222222222222222"
+        r["families"]["invoice"]["bad_pages"] = 40
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), set())[0], 0)
+        self.assertEqual(self.base()["library"], "2222222222222222")
+
+    def test_run_losing_a_label_metric_is_refused_whatever_the_flags(self):
+        r = result()
+        del r["families"]["invoice"]["fingerprint"]
+        for accept, rel in ((set(), set()), ({"invoice"}, set()), ({"invoice"}, {"invoice"})):
+            code, out = self.run_quiet(ro.update, self.base(), r, accept, rel)
+            self.assertEqual(code, 1, out)
+        self.assertIn("LOST invoice fingerprint", out)
+
+    def test_run_without_library_or_scorers_is_refused(self):
+        for key in ("library", "scorers"):
+            r = result()
+            del r[key]
+            code, out = self.run_quiet(ro.update, self.base(), r, set(), set())
+            self.assertEqual(code, 1, out)
+            self.assertIn("doesn't say", out)
 
 
 if __name__ == "__main__":
