@@ -53,15 +53,31 @@ pub fn layout(page: &PageRuns) -> String {
             None => groups.push((key, vec![(i, skew)])),
         }
     }
-    let groups: Vec<(i32, Vec<Item>)> = groups
+    // a scanned page is rarely straight: turn the group by its typical skew.
+    // Runs drawn exactly straight (a footer added later) are not turned with
+    // it; they form a part of their own, the higher part first.
+    let mut parts: Vec<(i32, f32, f32, Vec<usize>)> = Vec::new(); // (group, turn, top, runs)
+    for (key, members) in groups {
+        let skew = if members.iter().any(|m| m.1 != 0.0) { median(members.iter().map(|m| m.1).collect()) } else { 0.0 };
+        let (straight, leaning): (Vec<(usize, f32)>, Vec<(usize, f32)>) = members.into_iter().partition(|m| skew != 0.0 && m.1 == 0.0);
+        for (turn, part) in [(key as f32, straight), (key as f32 + skew, leaning)] {
+            if !part.is_empty() {
+                let top = part.iter().fold(f32::MIN, |t, m| t.max(runs[m.0].y0));
+                parts.push((key, turn, top, part.into_iter().map(|m| m.0).collect()));
+            }
+        }
+    }
+    parts.sort_by(|p, q| {
+        let rank = |k: i32| if k == 0 { -1 } else { k };
+        rank(p.0).cmp(&rank(q.0)).then(if p.0 == 0 { q.2.total_cmp(&p.2) } else { std::cmp::Ordering::Equal })
+    });
+    let groups: Vec<Vec<Item>> = parts
         .into_iter()
-        .map(|(key, members)| {
-            // a scanned page is rarely straight: turn the group by its typical skew
-            let skew = if members.iter().any(|m| m.1 != 0.0) { median(members.iter().map(|m| m.1).collect()) } else { 0.0 };
-            let turn = key as f64 + skew as f64;
-            let items = members
+        .map(|(_, turn, _, members)| {
+            let turn = turn as f64;
+            members
                 .iter()
-                .map(|&(i, _)| {
+                .map(|&i| {
                     let r = &runs[i];
                     if turn == 0.0 {
                         return Item { run: i, x0: r.x0, x1: r.x1.max(r.x0), y: r.y0, size: r.size };
@@ -75,14 +91,11 @@ pub fn layout(page: &PageRuns) -> String {
                     let (bx, _) = rot(r.x1, r.y1);
                     Item { run: i, x0: ax.min(bx), x1: ax.max(bx), y: ay, size: r.size }
                 })
-                .collect();
-            (key, items)
+                .collect()
         })
         .collect();
-    let mut groups = groups;
-    groups.sort_by_key(|(a, _)| if *a == 0 { -1 } else { *a });
     let mut out = String::with_capacity(page.text.len() + page.text.len() / 8);
-    for (_, items) in groups {
+    for items in groups {
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }
@@ -1297,6 +1310,49 @@ mod tests {
         }
         let want = (1..=4).map(|l| (1..=8).map(|w| format!("w{l}x{w}")).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n");
         assert_eq!(layout(&p), want);
+    }
+
+    /// A horizontal footer under a skewed scan is not turned with the scan: it
+    /// stays one line, after the body.
+    #[test]
+    fn horizontal_footer_under_a_skewed_scan() {
+        let mut p = PageRuns::default();
+        let (s, c) = (-1.5f32).to_radians().sin_cos();
+        for line in 0..6 {
+            for w in 0..8 {
+                let (x, y) = (72.0 + 55.0 * w as f32, 700.0 - 12.0 * line as f32);
+                turned(&mut p, &format!("o{}w{}", line + 1, w + 1), x * c - y * s, x * s + y * c, 10.0, -1.5);
+            }
+        }
+        let footer = ["Downloaded", "from", "the", "archive", "on", "12", "March", "2024"];
+        for (w, t) in footer.iter().enumerate() {
+            push(&mut p, t, 72.0 + 58.0 * w as f32, 40.0, 72.0 + 58.0 * w as f32 + t.len() as f32 * 4.5, 40.0, 9.0);
+        }
+        let body = (1..=6).map(|l| (1..=8).map(|w| format!("o{l}w{w}")).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n");
+        assert_eq!(layout(&p), format!("{body}\n{}", footer.join(" ")));
+    }
+
+    /// Horizontal lines are not turned when most runs on the page lean (tick
+    /// labels at 8 degrees).
+    #[test]
+    fn horizontal_lines_beside_many_leaning_labels() {
+        let mut p = PageRuns::default();
+        for line in 0..4 {
+            for w in 0..8 {
+                let t = format!("h{}w{}", line + 1, w + 1);
+                let x = 72.0 + 55.0 * w as f32;
+                push(&mut p, &t, x, 700.0 - 12.0 * line as f32, x + t.len() as f32 * 5.0, 700.0 - 12.0 * line as f32, 10.0);
+            }
+        }
+        for i in 0..48 {
+            turned(&mut p, &format!("tick{}", i + 1), 72.0 + 9.0 * i as f32, 300.0, 6.0, 8.0);
+        }
+        let text = layout(&p);
+        let lines: Vec<&str> = text.lines().collect();
+        for l in 0..4 {
+            assert_eq!(lines[l], (1..=8).map(|w| format!("h{}w{w}", l + 1)).collect::<Vec<_>>().join(" "));
+        }
+        assert_eq!(lines[4..].join(" ").matches("tick").count(), 48);
     }
 
     /// Guard: a label turned 90 degrees comes after the upright text.
