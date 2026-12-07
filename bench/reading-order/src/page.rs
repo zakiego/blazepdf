@@ -60,12 +60,20 @@ pub struct Truth {
 /// that doesn't use it stays the same.
 impl std::fmt::Debug for Truth {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // no `..`: a new field doesn't compile until it is printed (and so
+        // fingerprinted) here
+        let Truth {
+            chains,
+            groups,
+            ordered,
+            apart,
+        } = self;
         let mut d = f.debug_struct("Truth");
-        d.field("chains", &self.chains)
-            .field("groups", &self.groups)
-            .field("ordered", &self.ordered);
-        if !self.apart.is_empty() {
-            d.field("apart", &self.apart);
+        d.field("chains", chains)
+            .field("groups", groups)
+            .field("ordered", ordered);
+        if !apart.is_empty() {
+            d.field("apart", apart);
         }
         d.finish()
     }
@@ -315,18 +323,38 @@ impl Page {
     /// Everything the page holds, as text: the runs, the truths, the cluster
     /// and the description. Two pages with the same fingerprint are scored the
     /// same by any reader.
+    ///
+    /// Every struct is taken apart field by field with no `..`: a new field
+    /// (drawn rules on a page, a new kind of label) doesn't compile until it
+    /// is written here too.
     pub fn fingerprint(&self, s: &mut String) {
         use std::fmt::Write as _;
+        let Page {
+            runs,
+            truths,
+            cluster,
+            desc,
+        } = self;
+        let PageRuns { text, runs } = runs;
         s.clear();
-        let _ = write!(s, "{}\n{}\n{}\n", self.cluster, self.desc, self.runs.text);
-        for r in &self.runs.runs {
+        let _ = write!(s, "{cluster}\n{desc}\n{text}\n");
+        for r in runs {
+            let Run {
+                start,
+                end,
+                x0,
+                y0,
+                x1,
+                y1,
+                size,
+                space,
+            } = r;
             let _ = writeln!(
                 s,
-                "{} {} {:?} {:?} {:?} {:?} {:?} {:?}",
-                r.start, r.end, r.x0, r.y0, r.x1, r.y1, r.size, r.space
+                "{start} {end} {x0:?} {y0:?} {x1:?} {y1:?} {size:?} {space:?}"
             );
         }
-        let _ = write!(s, "{:?}", self.truths);
+        let _ = write!(s, "{truths:?}");
     }
 }
 
