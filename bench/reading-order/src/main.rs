@@ -2,7 +2,7 @@
 //! with prasasti's layout and counts the pages that come out in a wrong order.
 //!
 //! ```text
-//! cargo run --release -p reading-order-bench -- [--pages N] [--family id,id] [--json PATH] [--show N] [--cluster PREFIX]
+//! cargo run --release -p reading-order-bench -- [--pages N] [--family id,id] [--json PATH] [--show N] [--cluster PREFIX] [--reader layout|raster]
 //! ```
 
 mod families;
@@ -18,6 +18,7 @@ use std::process::ExitCode;
 use families::{Family, FAMILIES};
 use page::Page;
 use prasasti_pdf::layout::layout;
+use prasasti_pdf::text::PageRuns;
 use rng::Rng;
 use score::Score;
 
@@ -27,12 +28,21 @@ struct Args {
     json: Option<String>,
     show: usize,
     cluster: String,
+    reader: Reader,
 }
 
-const USAGE: &str = "usage: reading-order-bench [--pages N] [--family id,id] [--json PATH] [--show N] [--cluster PREFIX]";
+#[derive(Clone, Copy, PartialEq)]
+enum Reader {
+    /// prasasti's layout.
+    Layout,
+    /// Top to bottom, then left to right: the floor any layout should beat.
+    Raster,
+}
+
+const USAGE: &str = "usage: reading-order-bench [--pages N] [--family id,id] [--json PATH] [--show N] [--cluster PREFIX] [--reader layout|raster]";
 
 fn parse_args() -> Result<Args, String> {
-    let mut a = Args { pages: 20_000, families: None, json: None, show: 0, cluster: String::new() };
+    let mut a = Args { pages: 20_000, families: None, json: None, show: 0, cluster: String::new(), reader: Reader::Layout };
     let mut it = std::env::args().skip(1);
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -42,6 +52,13 @@ fn parse_args() -> Result<Args, String> {
             "--json" => a.json = Some(value()?),
             "--show" => a.show = value()?.parse().map_err(|e| format!("--show: {e}"))?,
             "--cluster" => a.cluster = value()?,
+            "--reader" => {
+                a.reader = match value()?.as_str() {
+                    "layout" => Reader::Layout,
+                    "raster" => Reader::Raster,
+                    other => return Err(format!("unknown reader {other}; known: layout,raster")),
+                }
+            }
             "-h" | "--help" => return Err(USAGE.to_string()),
             _ => return Err(format!("unknown argument {flag}\n{USAGE}")),
         }
@@ -92,15 +109,37 @@ fn all_missing(p: &Page) -> Score {
     Score { breaks: 0, extra: 0, missing: keys.max(1) }
 }
 
-fn read(p: &Page) -> Option<String> {
-    catch_unwind(AssertUnwindSafe(|| layout(&p.runs))).ok()
+fn read(p: &Page, reader: Reader) -> Option<String> {
+    match reader {
+        Reader::Layout => catch_unwind(AssertUnwindSafe(|| layout(&p.runs))).ok(),
+        Reader::Raster => Some(raster(&p.runs)),
+    }
 }
 
-fn score_page(p: &Page, out: &str) -> Score {
-    match &p.legacy {
-        Some(f) => f(out),
-        None => score::best(out, &p.truths),
+/// Runs sorted top to bottom, then left to right; runs within half a point of
+/// one baseline share a line.
+fn raster(p: &PageRuns) -> String {
+    let mut idx: Vec<usize> = (0..p.runs.len()).collect();
+    idx.sort_by(|&a, &b| p.runs[b].y0.total_cmp(&p.runs[a].y0).then(p.runs[a].x0.total_cmp(&p.runs[b].x0)));
+    let mut out = String::new();
+    let mut last_y = f32::NAN;
+    for i in idx {
+        let r = &p.runs[i];
+        if !out.is_empty() {
+            out.push(if (r.y0 - last_y).abs() < 0.5 { ' ' } else { '\n' });
+        }
+        out.push_str(&p.text[r.start as usize..r.end as usize]);
+        last_y = r.y0;
     }
+    out
+}
+
+/// The best score over the page's truths, with every run whose text (without
+/// whitespace) is not in the output (without whitespace) counted as missing.
+fn score_page(p: &Page, out: &str) -> Score {
+    let mut s = score::best(out, &p.truths);
+    s.missing += score::lost_runs(&p.runs, out);
+    s
 }
 
 fn run_family(f: &Family, a: &Args) -> FamilyResult {
@@ -109,7 +148,7 @@ fn run_family(f: &Family, a: &Args) -> FamilyResult {
     let mut shown_per_cluster: BTreeMap<String, usize> = BTreeMap::new();
     for _ in 0..a.pages {
         let p = (f.generate)(&mut rng);
-        let out = read(&p);
+        let out = read(&p, a.reader);
         let (s, panicked) = match &out {
             Some(o) => (score_page(&p, o), false),
             None => (all_missing(&p), true),

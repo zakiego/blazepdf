@@ -64,6 +64,86 @@ mod tests {
         s
     }
 
+    const LABEL_PAGES: usize = 300;
+
+    /// Runs `check` on 300 pages of every family and fails with the count of
+    /// bad pages per family, so one run shows every family that breaks.
+    fn every_family(check: impl Fn(&Page) -> Result<(), String>) {
+        let mut failures = Vec::new();
+        for f in FAMILIES {
+            let mut rng = Rng(f.seed);
+            let (mut bad, mut first) = (0, None);
+            for i in 0..LABEL_PAGES {
+                let p = (f.generate)(&mut rng);
+                if let Err(e) = check(&p) {
+                    bad += 1;
+                    first.get_or_insert(format!("page {i} [{}]: {e}", p.cluster));
+                }
+            }
+            if let Some(first) = first {
+                failures.push(format!("{}: {bad} of {LABEL_PAGES} pages, first {first}", f.id));
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+
+    /// Keys are unique, no key is inside another, and groups and ordered
+    /// lists only name keys the page has.
+    #[test]
+    fn keys_are_unique_and_known() {
+        every_family(|p| {
+            for t in &p.truths {
+                let keys: Vec<&str> = t.chains.iter().flatten().map(|(k, _)| k.as_str()).collect();
+                for (i, a) in keys.iter().enumerate() {
+                    for (j, b) in keys.iter().enumerate() {
+                        if i != j && a.contains(b) {
+                            return Err(format!("key {b} is inside key {a}"));
+                        }
+                    }
+                }
+                for k in t.groups.iter().chain(t.ordered.iter()).flatten() {
+                    if !keys.contains(&k.as_str()) {
+                        return Err(format!("unknown key {k}"));
+                    }
+                }
+            }
+            Ok(())
+        });
+    }
+
+    /// The runs in the order the generator pushed them read correctly.
+    #[test]
+    fn reference_order_scores_zero() {
+        every_family(|p| {
+            let s = crate::score_page(p, &p.reference());
+            if s.total() == 0 {
+                Ok(())
+            } else {
+                Err(format!("{s:?}"))
+            }
+        });
+    }
+
+    /// The reference read bottom to top is wrong, on every page whose scored
+    /// keys sit on two or more lines.
+    #[test]
+    fn reversed_reference_scores_above_zero() {
+        every_family(|p| {
+            let reference = p.reference();
+            let keys = p.keys();
+            let lines_with_keys = reference.lines().filter(|l| keys.iter().any(|k| l.contains(k))).count();
+            if lines_with_keys < 2 {
+                return Ok(());
+            }
+            let reversed: Vec<&str> = reference.lines().rev().collect();
+            if crate::score_page(p, &reversed.join("\n")).total() > 0 {
+                Ok(())
+            } else {
+                Err("lines read bottom to top score zero".to_string())
+            }
+        });
+    }
+
     #[test]
     fn generators_are_deterministic() {
         for f in FAMILIES {

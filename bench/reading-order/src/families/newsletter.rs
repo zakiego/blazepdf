@@ -100,7 +100,15 @@ fn gen_news(rng: &mut Rng) -> GenPage {
         low = low.min(sy);
     }
     if footer {
-        g.l(0, "FT", 100, x0s[0], low - pitch * 2.5, 8.0, false);
+        // its own chain: it follows the last line of the story and the sidebar, not one of them directly
+        let story_end = g.last(0);
+        let fc = g.chain();
+        g.l(fc, "FT", 100, x0s[0], low - pitch * 2.5, 8.0, false);
+        g.order(&story_end, "FT");
+        if sidebar {
+            let side_end = g.last(1);
+            g.order(&side_end, "FT");
+        }
         l(&mut g.p, "4", 303.0, low - pitch * 2.5 - 20.0, size);
     }
     g

@@ -2,18 +2,41 @@
 
 use crate::page::*;
 use crate::rng::Rng;
-use crate::score::Score;
 
-/// Scored with `score_cv` for now: dates and places off their rows count as breaks.
+/// Keys are the literal strings. One chain per entry (name, then its date on
+/// the same line), one per place row (role, then place on the same line), the
+/// entries in order, and the skills block read column by column: reading its
+/// rows across is a mistake (reading-order docs, Limits).
 pub fn generate(rng: &mut Rng) -> Page {
     let cv = make_cv(rng);
-    let Cv { page, entries, skills_left, skills_right, desc } = cv;
-    let labels = Cv { page: PageRuns::default(), entries, skills_left, skills_right, desc: String::new() };
-    let legacy: LegacyScore = Box::new(move |out: &str| {
-        let (dates, places, _across) = score_cv(&labels, out);
-        Score { breaks: dates + places, extra: 0, missing: 0 }
-    });
-    Page { runs: page, truths: vec![], cluster: String::new(), desc, legacy: Some(legacy) }
+    let mut t = Truth::default();
+    let mut entry_order = Vec::new();
+    for (i, (name, date, place)) in cv.entries.iter().enumerate() {
+        t.chains.push(vec![(name.clone(), false), (date.clone(), true)]);
+        entry_order.push(name.clone());
+        if let Some(pl) = place {
+            let role = format!("Role title number {}", i + 1);
+            t.chains.push(vec![(role.clone(), false), (pl.clone(), true)]);
+            entry_order.push(role);
+        }
+    }
+    let experience_end = entry_order.last().cloned();
+    let experience_start = entry_order.first().cloned();
+    if entry_order.len() > 1 {
+        t.ordered.push(entry_order);
+    }
+    if let (Some(first_left), Some(last_left)) = (cv.skills_left.first(), cv.skills_left.last()) {
+        t.chains.push(cv.skills_left.iter().map(|k| (k.clone(), false)).collect());
+        t.chains.push(cv.skills_right.iter().map(|k| (k.clone(), false)).collect());
+        let (first_right, last_right) = (&cv.skills_right[0], &cv.skills_right[cv.skills_right.len() - 1]);
+        t.ordered.push(vec![last_left.clone(), first_right.clone()]);
+        match (cv.skills_first, experience_start, experience_end) {
+            (true, Some(start), _) => t.ordered.push(vec![last_right.clone(), start]),
+            (false, _, Some(end)) => t.ordered.push(vec![end, first_left.clone()]),
+            _ => {}
+        }
+    }
+    Page { runs: cv.page, truths: vec![t], cluster: String::new(), desc: cv.desc }
 }
 
 struct Cv {
@@ -22,6 +45,7 @@ struct Cv {
     entries: Vec<(String, String, Option<String>)>,
     skills_left: Vec<String>,
     skills_right: Vec<String>,
+    skills_first: bool,
     desc: String,
 }
 
@@ -59,14 +83,19 @@ fn make_cv(rng: &mut Rng) -> Cv {
         }
         l(p, "Skills", 51.0, *y, heading_size);
         *y -= pitch * 1.4;
+        // pushed column by column, the order a reader expects; the positions are row by row
+        let mut yr = *y;
         for i in 0..skills_rows {
             let a = format!("- left skill number {} with detail", i + 1);
-            let b = format!("- right skill number {} with detail", i + 1);
             l(p, &a, 51.0, *y, size);
-            l(p, &b, 310.0, *y, size);
             skills_left.push(a);
-            skills_right.push(b);
             *y -= pitch;
+        }
+        for i in 0..skills_rows {
+            let b = format!("- right skill number {} with detail", i + 1);
+            l(p, &b, 310.0, yr, size);
+            skills_right.push(b);
+            yr -= pitch;
         }
         *y -= pitch;
     };
@@ -78,7 +107,7 @@ fn make_cv(rng: &mut Rng) -> Cv {
     let orgs = ["Northfield Institute", "Eastbrook Academy of Arts", "Four Partner Schools", "Lakeside Evening College", "Harbor Street Labs", "Quiet River Software Company", "Pine and Oak Consulting Group"];
     let short = ["Feb 2021 - Present", "Sep 2015 - Jun 2019", "Apr 2018 - Oct 2018", "Jan 2012 - Dec 2014", "2010 - 2011", "Mar 2008 - Nov 2009", "Jul 2006 - Feb 2008"];
     let long = ["February 2021 - Present", "September 2015 - June 2019", "April 2018 - October 2018", "January 2012 - December 2014", "2010 - 2011", "March 2008 - November 2009", "July 2006 - February 2008"];
-    let places = ["Springfield, Ohio", "Lakeside, Vermont", "Remote", "Portland, Oregon", "Austin, Texas", "Leeds, United Kingdom", "Remote"];
+    let places = ["Springfield, Ohio", "Lakeside, Vermont", "Remote", "Portland, Oregon", "Austin, Texas", "Leeds, United Kingdom", "Denver, Colorado"];
     let mut entries = Vec::new();
     for i in 0..n_entries {
         let date = if months { long[i] } else { short[i] };
@@ -111,24 +140,5 @@ fn make_cv(rng: &mut Rng) -> Cv {
         y -= pitch * 0.5;
         skills(&mut p, &mut y);
     }
-    Cv { page: p, entries, skills_left, skills_right, desc }
-}
-
-/// (dates off their row, places off their row, skills rows read across)
-fn score_cv(cv: &Cv, out: &str) -> (usize, usize, usize) {
-    let lines: Vec<&str> = out.lines().collect();
-    let mut bad_dates = 0;
-    let mut bad_places = 0;
-    for (name, date, place) in &cv.entries {
-        if !lines.iter().any(|l| l.starts_with(name.as_str()) && l.ends_with(date.as_str())) {
-            bad_dates += 1;
-        }
-        if let Some(pl) = place {
-            if !lines.iter().any(|l| l.starts_with("Role title") && l.ends_with(pl.as_str())) {
-                bad_places += 1;
-            }
-        }
-    }
-    let across = lines.iter().filter(|l| l.contains("left skill") && l.contains("right skill")).count();
-    (bad_dates, bad_places, across)
+    Cv { page: p, entries, skills_left, skills_right, skills_first, desc }
 }

@@ -88,5 +88,11 @@ fn gen_invoice2(rng: &mut Rng) -> GenPage {
     }
     y -= pitch * 2.0;
     g.l(rest, "F0", 60, 150.0, y.min(60.0), 8.0, false);
+    // every block above the body comes before it
+    let body_start = g.chains[rest][0].0.trim_end_matches('_').to_string();
+    for c in 0..rest {
+        let end = g.last(c);
+        g.order(&end, &body_start);
+    }
     g
 }

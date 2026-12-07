@@ -10,7 +10,6 @@
 pub use prasasti_pdf::text::{PageRuns, Run};
 
 use crate::rng::Rng;
-use crate::score::Score;
 
 /// What a correct reader must produce for a page, written down by the generator.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -24,9 +23,6 @@ pub struct Truth {
     pub ordered: Vec<Vec<String>>,
 }
 
-/// A labelled scorer for a family whose labels are not keys yet.
-pub type LegacyScore = Box<dyn Fn(&str) -> Score>;
-
 /// One generated page: the runs a PDF would give, and the accepted orders.
 pub struct Page {
     pub runs: PageRuns,
@@ -36,7 +32,6 @@ pub struct Page {
     pub cluster: String,
     /// Every parameter the generator drew, for `--show`.
     pub desc: String,
-    pub legacy: Option<LegacyScore>,
 }
 
 /// Append one run of text with a baseline from (x0, y0) to (x1, y1).
@@ -81,13 +76,23 @@ pub fn pick<T: Copy>(rng: &mut Rng, v: &[T]) -> T {
 pub struct GenPage {
     pub p: PageRuns,
     pub chains: Vec<Vec<(String, bool)>>,
+    pub groups: Vec<Vec<String>>,
+    pub ordered: Vec<Vec<String>>,
     pub cluster: String,
     pub desc: String,
 }
 
 impl GenPage {
     pub fn new() -> Self {
-        GenPage { p: PageRuns::default(), chains: vec![Vec::new()], cluster: String::new(), desc: String::new() }
+        GenPage { p: PageRuns::default(), chains: vec![Vec::new()], groups: Vec::new(), ordered: Vec::new(), cluster: String::new(), desc: String::new() }
+    }
+    /// Key `a` must come out before key `b`. Both are bare keys, without the underscore.
+    pub fn order(&mut self, a: &str, b: &str) {
+        self.ordered.push(vec![format!("{a}_"), format!("{b}_")]);
+    }
+    /// The last key of a chain, without the underscore.
+    pub fn last(&self, chain: usize) -> String {
+        self.chains[chain].last().map(|(k, _)| k.trim_end_matches('_').to_string()).unwrap_or_default()
     }
     pub fn chain(&mut self) -> usize {
         self.chains.push(Vec::new());
@@ -142,14 +147,43 @@ impl Gen5 {
     }
 }
 
+#[cfg(test)]
+impl Page {
+    /// Every scored key of the page, from the first truth.
+    pub fn keys(&self) -> Vec<&str> {
+        self.truths.first().map(|t| t.chains.iter().flatten().map(|(k, _)| k.as_str()).collect()).unwrap_or_default()
+    }
+
+    /// The runs in the order the generator pushed them, one per line, a run
+    /// whose key has the same-line flag (in the first truth) joined to the
+    /// run before it. Generators push runs in a valid reading order, so this
+    /// must score zero.
+    pub fn reference(&self) -> String {
+        let flags: Vec<(&str, bool)> = self.truths.first().map(|t| t.chains.iter().flatten().map(|(k, s)| (k.as_str(), *s)).collect()).unwrap_or_default();
+        let mut out = String::new();
+        for r in &self.runs.runs {
+            let text = &self.runs.text[r.start as usize..r.end as usize];
+            let joined = flags.iter().filter(|(k, _)| text.starts_with(k)).max_by_key(|(k, _)| k.len()).is_some_and(|(_, s)| *s);
+            if !out.is_empty() {
+                out.push(if joined { ' ' } else { '\n' });
+            }
+            out.push_str(text);
+        }
+        out
+    }
+}
+
 impl From<GenPage> for Page {
     fn from(g: GenPage) -> Self {
-        Page { runs: g.p, truths: vec![Truth { chains: g.chains, groups: vec![], ordered: vec![] }], cluster: g.cluster, desc: g.desc, legacy: None }
+        Page { runs: g.p, truths: vec![Truth { chains: g.chains, groups: g.groups, ordered: g.ordered }], cluster: g.cluster, desc: g.desc }
     }
 }
 
 impl From<Gen5> for Page {
-    fn from(g: Gen5) -> Self {
-        Page { runs: g.g.p, truths: vec![Truth { chains: g.g.chains, groups: g.groups, ordered: g.ordered }], cluster: g.g.cluster, desc: g.g.desc, legacy: None }
+    fn from(mut g: Gen5) -> Self {
+        g.g.groups.append(&mut g.groups);
+        g.g.ordered.append(&mut g.ordered);
+        let Gen5 { g, .. } = g;
+        g.into()
     }
 }

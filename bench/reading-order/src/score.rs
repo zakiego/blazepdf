@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::page::Truth;
+use crate::page::{PageRuns, Truth};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Score {
@@ -93,4 +93,16 @@ pub fn score(out: &str, t: &Truth) -> Score {
 /// The best score over every accepted truth.
 pub fn best(out: &str, truths: &[Truth]) -> Score {
     truths.iter().map(|t| score(out, t)).min_by_key(|s| s.total()).unwrap_or_default()
+}
+
+/// Runs whose text, with whitespace removed, is not in the output with whitespace removed.
+pub fn lost_runs(p: &PageRuns, out: &str) -> usize {
+    let squashed: String = out.chars().filter(|c| !c.is_whitespace()).collect();
+    p.runs
+        .iter()
+        .filter(|r| {
+            let t: String = p.text[r.start as usize..r.end as usize].chars().filter(|c| !c.is_whitespace()).collect();
+            !squashed.contains(&t)
+        })
+        .count()
 }
