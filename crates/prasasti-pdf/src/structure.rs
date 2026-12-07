@@ -443,6 +443,10 @@ impl Walk<'_> {
                 }
             }
             Val::Dict(start) if inline <= MAX_INLINE => {
+                // an object that is a stream is no element (the generic walk skips it)
+                if inline == 0 && next_is_stream(d, *pos) {
+                    return;
+                }
                 self.raw_dict(d, start, scratch, ctx, depth, out, inline)
             }
             _ => {}
@@ -465,6 +469,8 @@ impl Walk<'_> {
         let mut p = start;
         let (mut typ, mut s) = ((base, base), None);
         let (mut pg, mut mcid, mut stm, mut k) = (None, None, 0u32, None);
+        // keys read so far: a repeated key keeps its first value, as Dict::get does
+        let mut read = [false; KEYS.len()];
         loop {
             skip_ws(d, &mut p);
             if at_end(d, p) {
@@ -475,7 +481,10 @@ impl Walk<'_> {
                 Some(b'/') => {
                     let a = scratch.len();
                     lex_name(d, &mut p, scratch);
-                    let key = KEYS.iter().position(|k| *k == &scratch[a..]);
+                    let key = KEYS
+                        .iter()
+                        .position(|k| *k == &scratch[a..])
+                        .filter(|&i| !std::mem::replace(&mut read[i], true));
                     scratch.truncate(a);
                     let at = p;
                     match key {
@@ -485,11 +494,18 @@ impl Walk<'_> {
                             read_value(d, &mut p, scratch);
                             scratch.truncate(a);
                         }
-                        Some(1) => {
-                            if let Val::Name(x, y) = read_value(d, &mut p, scratch) {
-                                s = Some((x, y));
+                        Some(1) => match read_value(d, &mut p, scratch) {
+                            Val::Name(x, y) => s = Some((x, y)),
+                            // a role in an object of its own
+                            Val::Ref(n) => {
+                                if let Object::Name(name) = self.doc.resolve(&Object::Ref(ObjRef::new(n, 0))) {
+                                    let x = scratch.len();
+                                    scratch.extend_from_slice(&name);
+                                    s = Some((x, scratch.len()));
+                                }
                             }
-                        }
+                            _ => {}
+                        },
                         Some(2) => {
                             if let Val::Name(x, y) = read_value(d, &mut p, scratch) {
                                 typ = (x, y);
@@ -501,8 +517,12 @@ impl Walk<'_> {
                             }
                         }
                         Some(4) => {
-                            if let Val::Int(n) = read_value(d, &mut p, scratch) {
-                                mcid = Some(n);
+                            mcid = match read_value(d, &mut p, scratch) {
+                                Val::Int(n) => Some(n),
+                                // as Object::as_i64 reads it
+                                Val::Real(r) if r.is_finite() => Some(r as i64),
+                                Val::Ref(n) => self.doc.resolve(&Object::Ref(ObjRef::new(n, 0))).as_i64(),
+                                _ => None,
                             }
                         }
                         Some(5) => {
@@ -543,6 +563,7 @@ const KEYS: [&[u8]; 6] = [b"K", b"S", b"Type", b"Pg", b"MCID", b"Stm"];
 
 enum Val {
     Int(i64),
+    Real(f64),
     Ref(u32),
     /// A range of the scratch buffer.
     Name(usize, usize),
@@ -592,8 +613,9 @@ fn read_value(d: &[u8], pos: &mut usize, scratch: &mut Vec<u8>) -> Val {
             Val::Array(start)
         }
         b'0'..=b'9' | b'+' | b'-' | b'.' => {
-            let Number::Int(v) = lex_number(d, pos) else {
-                return Val::Other;
+            let v = match lex_number(d, pos) {
+                Number::Int(v) => v,
+                Number::Real(r) => return Val::Real(r),
             };
             // `num gen R`
             let mut p = *pos;
@@ -624,6 +646,12 @@ fn read_value(d: &[u8], pos: &mut usize, scratch: &mut Vec<u8>) -> Val {
             Val::Other
         }
     }
+}
+
+/// Whether the `stream` keyword follows `pos`, after white space.
+fn next_is_stream(d: &[u8], mut pos: usize) -> bool {
+    skip_ws(d, &mut pos);
+    lex_keyword(d, &mut pos) == b"stream"
 }
 
 /// Whether a keyword that ends an object starts at `pos` (`endobj`, `obj`,
@@ -1033,6 +1061,55 @@ mod tests {
         let d = Document::from_bytes(pdf).unwrap();
         assert!(matches!(d.raw(ObjRef::new(9, 0), &mut None), Raw::Stm(..)));
         assert_eq!(leaves(&both(&d), 0), vec![(0, 0, 2), (1, 0, 3), (2, 0, 3)]);
+    }
+
+    // review-2-1 finding 5: legal but rare syntax reads the same in both walks
+
+    /// (mcid, role, artifact) of page 0, read by both walks.
+    fn roles(extra: &[&str]) -> Vec<(u32, String, bool)> {
+        let t = both(&doc(TAGGED, 1, extra));
+        t.pages[0].iter().map(|l| (l.mcid, String::from_utf8_lossy(t.role(l)).into_owned(), l.artifact)).collect()
+    }
+
+    const ROOT7: &str = "<< /Type /StructTreeRoot /K 7 0 R >>";
+
+    #[test]
+    fn indirect_role() {
+        let got = roles(&[ROOT7, "<< /S 8 0 R /Pg 4 0 R /K [0 << /S 8 0 R /K 1 >>] >>", "/Span"]);
+        assert_eq!(got, vec![(0, "Span".into(), false), (1, "Span".into(), false)]);
+    }
+
+    #[test]
+    fn indirect_artifact_role() {
+        let got = roles(&[ROOT7, "<< /S /P /Pg 4 0 R /K [0 << /S 8 0 R /K 1 >>] >>", "/Artifact"]);
+        assert_eq!(got, vec![(0, "P".into(), false), (1, "Artifact".into(), true)]);
+    }
+
+    #[test]
+    fn indirect_mcid() {
+        let got = roles(&[ROOT7, "<< /S /P /Pg 4 0 R /K << /Type /MCR /MCID 8 0 R >> >>", "6"]);
+        assert_eq!(got, vec![(6, "P".into(), false)]);
+    }
+
+    #[test]
+    fn real_mcid() {
+        let got = roles(&[ROOT7, "<< /S /P /Pg 4 0 R /K [<< /Type /MCR /MCID 4.0 >>] >>"]);
+        assert_eq!(got, vec![(4, "P".into(), false)]);
+    }
+
+    #[test]
+    fn repeated_keys_take_the_first() {
+        assert_eq!(roles(&[ROOT7, "<< /S /P /Pg 4 0 R /K 0 /K 1 >>"]), vec![(0, "P".into(), false)]);
+        let two = doc(TAGGED2, 2, &[ROOT7.replace("7 0 R", "9 0 R").as_str(), "<< /S /P /Pg 6 0 R /Pg 4 0 R /K 0 >>"]);
+        let t = both(&two);
+        assert_eq!((t.pages[0].len(), t.pages[1].len()), (0, 1));
+        assert_eq!(roles(&[ROOT7, "<< /S /Span /S /P /Pg 4 0 R /K 0 >>"]), vec![(0, "Span".into(), false)]);
+    }
+
+    #[test]
+    fn a_kid_that_is_a_stream_is_skipped() {
+        let got = roles(&[ROOT7, "<< /S /P /Pg 4 0 R /K [8 0 R 1] >>", "<< /S /P /K 5 /Length 3 >>\nstream\nabc\nendstream"]);
+        assert_eq!(got, vec![(1, "P".into(), false)]);
     }
 
     #[test]
