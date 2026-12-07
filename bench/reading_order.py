@@ -38,6 +38,9 @@ change from another platform; take that row from CI with --from.
 Not a score: when pdftotext is on PATH, the mean per-page token similarity to
 its output on three real files is printed and written under "informational".
 It never enters the baseline (its default mode is wrong on the same layouts).
+With the families section, the same pages read by a plain top-to-bottom reader
+(reading-order-bench --reader raster) are written under
+"informational"/"top-to-bottom": the floor a layout should beat.
 
 The tagged section needs `uv run --project bench bench/fetch.py --set reading-order`.
 The files section needs the generated corpus. A missing PDF or truth stops the
@@ -135,12 +138,12 @@ def build(need: list[str]) -> None:
     subprocess.run(cmd, cwd=ROOT, check=True)
 
 
-def run_families(pages: int) -> dict:
+def run_families(pages: int, reader: str = "layout") -> dict:
     if not FAMILIES_BIN.exists():
         raise Stop(f"missing {FAMILIES_BIN.relative_to(ROOT)}: build it or drop --no-build")
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "families.json"
-        p = subprocess.run([str(FAMILIES_BIN), "--pages", str(pages), "--json", str(out)], capture_output=True, text=True)
+        p = subprocess.run([str(FAMILIES_BIN), "--pages", str(pages), "--reader", reader, "--json", str(out)], capture_output=True, text=True)
         if p.returncode != 0:
             raise Stop(f"reading-order-bench failed: {p.stderr.strip()[:300]}")
         data = json.loads(out.read_text())
@@ -347,6 +350,9 @@ def report(result: dict) -> str:
     info = informational_table(result.get("informational", {}))
     if info:
         parts += ["### Reading order: agreement with pdftotext", "", *info, ""]
+    floor = result.get("informational", {}).get("top-to-bottom")
+    if floor:
+        parts += ["### Reading order: a plain top-to-bottom reader (not a score)", "", *families_table({"families": floor}), ""]
     return "\n".join(parts)
 
 
@@ -511,7 +517,11 @@ def run(args, only: list[str]) -> dict:
     if "files" in only:
         result["files"] = run_files()
     result["tagged-geometry"] = run_tagged() if "tagged" in only else {}
-    result["informational"] = run_informational() if {"files", "tagged"} & set(only) else {}
+    info = run_informational() if {"files", "tagged"} & set(only) else {}
+    if "families" in only:
+        floor = run_families(args.pages, reader="raster")["families"]
+        info["top-to-bottom"] = {k: {m: f[m] for m in ("pages", "bad_pages", "breaks", "missing")} for k, f in floor.items()}
+    result["informational"] = info
     return result
 
 
