@@ -834,6 +834,9 @@ fn horizontal_cut(segs: &[Seg], page: &[usize], idx: &[usize], bans: &mut Vec<Ba
             if let Some(e) = blocks_over_band(segs, &sorted, &edges, from, to, bans) {
                 return Some((sorted[..e].to_vec(), sorted[e..].to_vec()));
             }
+            if let Some(e) = line_over_band(segs, &sorted, &edges, from, to, bans) {
+                return Some((sorted[..e].to_vec(), sorted[e..].to_vec()));
+            }
             let k = if from > 0 { from } else { to };
             return Some((sorted[..k].to_vec(), sorted[k..].to_vec()));
         }
@@ -882,6 +885,43 @@ fn heading_under_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usi
         e
     } else {
         to
+    }
+}
+
+/// Where a band of columns really starts, when its first piece (the lines
+/// above its first gap) is a line over the columns (a byline, an
+/// affiliation) and not the first line of one of them: one or two lines,
+/// each a single segment, centred on the band, set in from the column it
+/// sits over, 2 em or more above the columns, and below which the band
+/// still holds columns of three lines or more. With three columns or more
+/// such a line can be narrower than the middle column and cross no gutter.
+fn line_over_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usize, to: usize, bans: &mut Vec<Ban>) -> Option<usize> {
+    let cut = vertical_cut(segs, &sorted[from..to], bans, 2)?;
+    let &e = edges.iter().find(|&&e| e > from && e < to)?;
+    let (piece, rest) = (&sorted[from..e], &sorted[e..to]);
+    let med = median(sorted[from..to].iter().map(|&i| segs[i].size).collect()).max(1.0);
+    let mut lines: Vec<usize> = piece.iter().map(|&i| segs[i].line).collect();
+    lines.sort_unstable();
+    lines.dedup();
+    if lines.len() > 2 || lines.len() != piece.len() {
+        return None;
+    }
+    let (bx0, bx1) = sorted[from..to].iter().fold((f32::MAX, f32::MIN), |(a, b), &i| (a.min(segs[i].x0), b.max(segs[i].x1)));
+    let low = piece.iter().fold(f32::MAX, |m, &i| m.min(segs[i].y));
+    let high = rest.iter().fold(f32::MIN, |m, &i| m.max(segs[i].y));
+    let ok = piece.iter().all(|&i| {
+        let s = &segs[i];
+        let left = s.x1 <= cut;
+        if !left && s.x0 < cut {
+            return false;
+        }
+        let edge = rest.iter().filter(|&&j| if left { segs[j].x1 <= cut } else { segs[j].x0 >= cut }).fold(f32::MAX, |m, &j| m.min(segs[j].x0));
+        ((s.x0 + s.x1) / 2.0 - (bx0 + bx1) / 2.0).abs() <= 2.0 * s.size.max(med) && s.x0 - edge > med
+    });
+    if ok && low - high >= 2.0 * med && vertical_cut(segs, rest, bans, 3).is_some() {
+        Some(e)
+    } else {
+        None
     }
 }
 
@@ -1662,6 +1702,25 @@ mod tests {
             column("R", 320.0, 706.0, 10),
         ]));
         assert_eq!(out, format!("{title}\n{left}\n{}\n{right}\n{}", col_text("L", 10), col_text("R", 10)));
+    }
+
+    /// A short centred byline under a title and over three columns, narrower
+    /// than the middle column: it comes before the columns, not after the
+    /// first one.
+    #[test]
+    fn byline_over_three_columns_comes_first() {
+        let title = "T1 The quarterly review of everything that happened in the last three months";
+        let byline = "By Jane Alexandra Roe";
+        let centred = |t: &str, size: f32| 306.0 - t.chars().count() as f32 * size * 0.25;
+        let mut parts = vec![one(title, centred(title, 14.0), 765.0, 14.0), one(byline, centred(byline, 10.0), 742.0, 10.0)];
+        let mut cols = Vec::new();
+        for (tag, x) in [("L", 50.0), ("M", 227.0), ("N", 404.0)] {
+            let lines: Vec<String> = (1..=10).map(|i| format!("{tag}{i} aaaa bbbb cccc dddd eeee ffff")).collect();
+            parts.push(lines.iter().enumerate().map(|(i, t)| (t.clone(), x, 710.0 - 12.0 * i as f32, 10.0)).collect());
+            cols.push(lines.join("\n"));
+        }
+        let out = layout(&page_of(&parts));
+        assert_eq!(out, format!("{title}\n{byline}\n{}", cols.join("\n")));
     }
 
     /// A two-line block at the left that starts one line below the top of a
