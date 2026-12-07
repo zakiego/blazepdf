@@ -10,7 +10,7 @@ Usage:
   uv run bench/reading_order.py --update [--accept-worse row,row] [--relabel row,row [--library-changed]] [--from results.json]
   uv run bench/reading_order.py --init [--from results.json]
   uv run bench/reading_order.py --diff-baseline <git ref>
-  uv run bench/reading_order.py --admit <pdf>
+  uv run bench/reading_order.py --admit <pdf> [--inside tags|drawn]
 
 Sections:
   families  generated pages per layout family (bench/reading-order), errors per family
@@ -82,6 +82,21 @@ platform, scan-skew's included, and is enforced everywhere.
 --admit scores one tagged file with prasasti, pdftotext and pdftotext -raw
 (content order). A file is admitted when content order has at most 1 error per
 100 blocks: two independent records of the author's order agree. Run by hand.
+--inside picks the truth it scores against (tags by default).
+
+Two truths come from a tagged file (bench/tagged_truth.py). "tags": the blocks
+of the structure tree, each one's marked-content sequences joined in tree
+order. "drawn": the same blocks in the same order, each one's sequences joined
+in the order the page draws them. The drawn truth is for files whose tags are
+wrong inside a block, where a truth from the tags would score a tag reader as
+perfect: NIST SP 800-63-3 (Word) hoists each link in front of the text of its
+paragraph on 11 pages, and the printed page (p. 49, read off the render) has
+the address last. Inside a block the drawn truth is content order, so there it
+is not independent of the drawing order; it is trusted because the printed
+page agrees with it and the geometric reader, which ignores the drawing order,
+agrees on all 11 pages. A file is admitted on the drawn truth the same way
+(content order within 1 error per 100 blocks), and its rows are the ones a
+tag reader can lose on.
 
 Not a score: when pdftotext is on PATH, the mean per-page token similarity to
 its output on three real files is printed and written under "informational".
@@ -115,7 +130,7 @@ from rapidfuzz.distance import Levenshtein
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from block_score import file_score  # noqa: E402
 from compare import ACCURACY, DOCS, content_f1, order_score, tokens  # noqa: E402
-from tagged_truth import NotTagged, digest, read, truth  # noqa: E402
+from tagged_truth import INSIDE, NotTagged, digest, page_blocks, read, truth  # noqa: E402,F401
 
 ROOT = Path(__file__).resolve().parent.parent
 BENCH = ROOT / "bench"
@@ -164,15 +179,23 @@ SECTIONS = ("families", "files", "tagged")
 # the new truth's order, is `LABELS tagged-geometry:<file> truth` and needs
 # --relabel.
 # --admit, content order (pdftotext -raw), errors per 100 blocks on b208cb7:
+# Each file maps to (digest, truth): "tags" or "drawn" (see the usage text).
 TAGGED = {
     # 0.08 (5 of 6,093 blocks)
-    "p17.pdf": "2b229476e26a746e2377965f819b32e7256a68d07128763a0f1509939e4d647f",
+    "p17.pdf": ("2b229476e26a746e2377965f819b32e7256a68d07128763a0f1509939e4d647f", "tags"),
     # 0.00
-    "fw9--2024.pdf": "2266f435955fbb5702041035e273f0ed3d0bc38632b588afc39a28027466a433",
+    "fw9--2024.pdf": ("2266f435955fbb5702041035e273f0ed3d0bc38632b588afc39a28027466a433", "tags"),
     # 0.00
-    "f1040--2024.pdf": "436faa7fd6455827436f2e9afbb7829d1518a650382e53ba779bf4b81553377a",
+    "f1040--2024.pdf": ("436faa7fd6455827436f2e9afbb7829d1518a650382e53ba779bf4b81553377a", "tags"),
     # 0.55 (2 of 364 blocks)
-    "NIST.CSWP.29.pdf": "355598d6c6db6a8b27df1f88a6078ea881cd5e6a5301ddd0843daaee35a7001f",
+    "NIST.CSWP.29.pdf": ("355598d6c6db6a8b27df1f88a6078ea881cd5e6a5301ddd0843daaee35a7001f", "tags"),
+    # Tags wrong inside a block (links hoisted), scored on the drawn truth.
+    # --admit --inside drawn: 0.00 (on the tag truth 3.15, refused: 25 broken of 794)
+    "NIST.SP.800-63-3.pdf": ("d1127cfa44fdcff43ece9f92b071aa565806c4708210ff61fa76e5862133c6fe", "drawn"),
+    # 0.00
+    "NIST.SP.800-63b.pdf": ("60a6d4254006205c8cbc021442463251f28c3834cb49805ee85bcf905ae4f819", "drawn"),
+    # 0.96 (7 of 730 blocks; math: accents and scripts drawn apart from their letters)
+    "NIST.FIPS.203.pdf": ("219003d39e842d52f2d13fea83f646270b97ed43aedf832d93f65757b62b7230", "drawn"),
 }
 ADMIT_MAX = 1.0
 # Files compared with pdftotext, not scored.
@@ -300,17 +323,17 @@ def run_tagged() -> dict:
     if not CLI.exists():
         raise Stop(f"missing {CLI.relative_to(ROOT)}: build it or drop --no-build")
     rows = {}
-    for name, want in TAGGED.items():
+    for name, (want, inside) in TAGGED.items():
         pdf = DL / name
         if not pdf.exists():
             raise Stop(f"missing {pdf.relative_to(ROOT)} (uv run --project bench bench/fetch.py --set reading-order)")
         try:
-            t = truth(pdf)
+            t = truth(pdf, inside)
         except NotTagged as e:
             raise Stop(str(e)) from e
         got = digest(t["pages"])
         if got != want:
-            raise Stop(f"truth changed for {name}: digest {got}, pinned {want}")
+            raise Stop(f"truth changed for {name} ({inside}): digest {got}, pinned {want}")
         row = file_score(t["pages"], prasasti_text(pdf, order="geometry"), t["artifacts"])
         back = file_score(t["pages"], reversed_texts(t["pages"]), t["artifacts"])
         row["reversed_bad_pages"] = back["bad_pages"]
@@ -327,18 +350,18 @@ def pdftotext_pages(pdf: Path, *flags: str) -> list[str]:
     return p.stdout.split("\f")
 
 
-def admit(pdf: Path) -> int:
+def admit(pdf: Path, inside: str = "tags") -> int:
     if not shutil.which("pdftotext"):
         print("error: --admit needs pdftotext on PATH", file=sys.stderr)
         return 2
     try:
-        t = read(pdf)
+        t = read(pdf, inside)
     except NotTagged as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1
     s = t["stats"]
     print(f"{pdf.name}: {s['pages']} pages, tagged {s['tagged_chars']}, untagged {s['untagged_chars']}, orphan {s['orphan_chars']}, artifact {s['artifact_chars']}")
-    print(f"truth digest {digest(t['pages'])}")
+    print(f"truth: {inside}, digest {digest(t['pages'])}")
     readers = {"prasasti": lambda: prasasti_text(pdf), "pdftotext": lambda: pdftotext_pages(pdf), "pdftotext -raw": lambda: pdftotext_pages(pdf, "-raw")}
     raw = None
     for name, get in readers.items():
@@ -349,7 +372,7 @@ def admit(pdf: Path) -> int:
             raw = per100
     unreached = s["untagged_chars"] + s["orphan_chars"]
     ok = raw is not None and raw <= ADMIT_MAX and unreached <= 0.01 * s["tagged_chars"]
-    print(("admitted" if ok else "not admitted") + f": content order has {raw:.2f} errors per 100 blocks (limit {ADMIT_MAX:.2f})")
+    print(("admitted" if ok else "not admitted") + f" on the {inside} truth: content order has {raw:.2f} errors per 100 blocks (limit {ADMIT_MAX:.2f})")
     return 0 if ok else 1
 
 
@@ -813,6 +836,7 @@ def main() -> int:
     mode.add_argument("--init", action="store_true", help="write the baseline from nothing")
     mode.add_argument("--diff-baseline", metavar="REF", help="list every baseline row that differs from the baseline at git REF, then exit")
     mode.add_argument("--admit", metavar="PDF", help="score one tagged file with prasasti and pdftotext, then exit")
+    ap.add_argument("--inside", default="tags", choices=INSIDE, help="with --admit: the truth to score against (default tags)")
     ap.add_argument("--accept-worse", default="", metavar="ROWS", help="with --update: rows allowed to get worse")
     ap.add_argument("--relabel", default="", metavar="ROWS", help="with --update: rows whose pages, labels, probe numbers or scorer changed")
     ap.add_argument("--library-changed", action="store_true", help="with --update --relabel: the library change itself moved what the relabeled rows are measured on, and none of their counts moved")
@@ -822,7 +846,7 @@ def main() -> int:
         if not args.no_build:
             build(["prasasti-cli"])
         try:
-            return admit(Path(args.admit))
+            return admit(Path(args.admit), args.inside)
         except Stop as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
@@ -830,6 +854,9 @@ def main() -> int:
         return diff_against(args.diff_baseline)
     if args.library_changed and not args.update:
         print("error: --library-changed needs --update", file=sys.stderr)
+        return 2
+    if args.inside != "tags" and not args.admit:
+        print("error: --inside needs --admit", file=sys.stderr)
         return 2
     if args.source and not (args.update or args.init):
         print("error: --from needs --update or --init", file=sys.stderr)

@@ -392,5 +392,31 @@ class Ratchet(unittest.TestCase):
             self.assertIn("doesn't say", out)
 
 
+class DrawnTruth(unittest.TestCase):
+    """inside="drawn": the tag blocks, their sequences in the order the page draws them."""
+
+    # (mcid, block) in tree order; texts in the order the page draws them
+    LEAVES = [(0, 1), (3, 2), (1, 2), (2, 2), (4, 3), (5, 3)]
+    TEXTS = {0: "Title", 1: "Managing ", 2: "Resources, ", 3: "https://x.pdf", 4: "Second ", 5: "block"}
+
+    def test_tags_join_a_block_in_tree_order(self):
+        got = ro.page_blocks(self.LEAVES, self.TEXTS, "tags")
+        self.assertEqual(got, ["Title", "https://x.pdfManaging Resources, ", "Second block"])
+
+    def test_drawn_reorders_a_block_drawn_out_of_tag_order(self):
+        got = ro.page_blocks(self.LEAVES, self.TEXTS, "drawn")
+        self.assertEqual(got, ["Title", "Managing Resources, https://x.pdf", "Second block"])
+
+    def test_drawn_leaves_a_block_in_drawing_order_alone(self):
+        leaves = [(0, 1), (1, 2), (2, 2), (3, 2)]
+        texts = {0: "Title", 1: "one ", 2: "two ", 3: "three"}
+        self.assertEqual(ro.page_blocks(leaves, texts, "drawn"), ro.page_blocks(leaves, texts, "tags"))
+        self.assertEqual(ro.page_blocks(leaves, texts, "drawn"), ["Title", "one two three"])
+
+    def test_tagged_rows_name_their_truth(self):
+        self.assertEqual(ro.TAGGED["p17.pdf"][1], "tags")
+        self.assertEqual(ro.TAGGED["NIST.SP.800-63-3.pdf"][1], "drawn")
+
+
 if __name__ == "__main__":
     unittest.main()

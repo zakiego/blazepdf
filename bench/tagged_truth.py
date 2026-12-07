@@ -13,6 +13,15 @@ grouped by the page they sit on. Text under /Artifact (running headers and
 footers) is not part of any block; "artifacts" holds it per page, so a scorer
 can tell a block that is also printed in a running header.
 
+inside="drawn" (truth(pdf, inside="drawn")) keeps the same blocks in the same
+order, but joins the sequences of each block in the order the page draws them
+(the first text of each sequence) instead of tree order. It is for files whose
+tags are wrong inside a block: Word hoists a link in front of the text of its
+paragraph, so its tags read "[A-130] OMB Circular A-130, https://...pdfManaging
+Federal Information ..." where the page prints the address last. The drawn
+truth is not independent of the drawing order inside a block; see the usage
+text of reading_order.py for why it is trusted.
+
 A file whose text is not almost all reachable from the tree is refused:
 untagged plus orphan characters must stay within 1% of the tagged ones.
 """
@@ -160,7 +169,43 @@ class Walker:
             self.walk(node["K"], here, s, block, depth + 1)
 
 
-def read(pdf: Path) -> dict:
+INSIDE = ("tags", "drawn")
+
+
+def page_blocks(leaves: list[tuple[int, int]], texts: dict[int, str], inside: str = "tags") -> list[str]:
+    """The blocks of one page.
+
+    leaves: (mcid, block) in tree order. texts: mcid -> text, in the order the
+    page draws them (the first text of each sequence). A run of leaves of one
+    block is one block, its sequences joined in tree order ("tags") or in
+    drawing order ("drawn"). A sequence reached twice, or with no text, is
+    skipped; one with only white space doesn't break the run.
+    """
+    if inside not in INSIDE:
+        raise ValueError(f"inside must be one of {INSIDE}, not {inside!r}")
+    used: set[int] = set()
+    runs: list[tuple[int, list[int]]] = []
+    for mcid, block in leaves:
+        text = texts.get(mcid)
+        if text is None or mcid in used:
+            continue
+        used.add(mcid)
+        if not text.strip():
+            continue
+        if runs and runs[-1][0] == block:
+            runs[-1][1].append(mcid)
+        else:
+            runs.append((block, [mcid]))
+    drawn = {m: i for i, m in enumerate(texts)}
+    out = []
+    for _, mcids in runs:
+        if inside == "drawn":
+            mcids = sorted(mcids, key=drawn.__getitem__)
+        out.append("".join(texts[m] for m in mcids))
+    return out
+
+
+def read(pdf: Path, inside: str = "tags") -> dict:
     with open(pdf, "rb") as f:
         doc = PDFDocument(PDFParser(f))
         root = resolve1(doc.catalog.get("StructTreeRoot"))
@@ -180,21 +225,11 @@ def read(pdf: Path) -> dict:
             rolemap[k] = v.name if isinstance(v, PSLiteral) else str(v)
         w = Walker({p.pageid: i for i, p in enumerate(pages)}, rolemap)
         w.walk(root.get("K"), None, None, None)
-    used: list[set[int]] = [set() for _ in pages]
-    blocks: list[list[str]] = [[] for _ in pages]
-    last: list[int | None] = [None for _ in pages]
+    leaves: list[list[tuple[int, int]]] = [[] for _ in pages]
     for page, mcid, block in w.out:
-        text = per_page[page][0].get(mcid)
-        if text is None or mcid in used[page]:
-            continue
-        used[page].add(mcid)
-        if not text.strip():
-            continue
-        if last[page] == block and blocks[page]:
-            blocks[page][-1] += text
-        else:
-            blocks[page].append(text)
-            last[page] = block
+        leaves[page].append((mcid, block))
+    blocks = [page_blocks(leaves[i], per_page[i][0], inside) for i in range(len(pages))]
+    used = [{m for m, _ in leaves[i] if m in per_page[i][0]} for i in range(len(pages))]
     stats = {"pages": len(pages), "tagged_chars": 0, "untagged_chars": 0, "artifact_chars": 0, "orphan_chars": 0}
     for i, (by, untagged, artifact, _) in enumerate(per_page):
         stats["tagged_chars"] += sum(len(b.strip()) for b in blocks[i])
@@ -216,20 +251,21 @@ def made_by() -> dict:
     return {"pdfminer": version("pdfminer.six"), "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
 
 
-def truth(pdf: Path) -> dict:
-    """The truth of one file, cached in bench/corpus/truth/<name>.json.
+def truth(pdf: Path, inside: str = "tags") -> dict:
+    """The truth of one file, cached in bench/corpus/truth/<name>.json
+    (<name>.drawn.json for inside="drawn").
 
     The cache is used only when the PDF's hash, the pdfminer version and the
     hash of this file all match the ones it was made with, so a new pdfminer
     or a change here recomputes the truth and meets the digest check.
     """
     sha = hashlib.sha256(pdf.read_bytes()).hexdigest()
-    cache = TRUTH_DIR / f"{pdf.name}.json"
+    cache = TRUTH_DIR / (f"{pdf.name}.json" if inside == "tags" else f"{pdf.name}.{inside}.json")
     if cache.exists():
         data = json.loads(cache.read_text(encoding="utf-8"))
         if data.get("source_sha256") == sha and data.get("made_by") == made_by():
             return data
-    data = read(pdf)
+    data = read(pdf, inside)
     s = data["stats"]
     unreached = s["untagged_chars"] + s["orphan_chars"]
     if unreached > MAX_UNREACHED * s["tagged_chars"]:
