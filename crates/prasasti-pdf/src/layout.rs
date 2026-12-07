@@ -606,13 +606,25 @@ fn row_anchored(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], 
     // lines (a date, a date over a place) on a baseline of the other side,
     // set out to the right of where the side's blocks of lines start. A
     // caption or a footnote starts where its column starts, so it is not one.
+    // A date also sticks out past the blocks, while a centred caption or a
+    // right-aligned line sits inside its column: the values count only when
+    // every one reaches more than 1 em past the blocks, or when two or more
+    // on different lines line up at one edge.
     let blocks = blocks(segs, small);
     let value = |i: usize| segs[i].x1 - segs[i].x0 >= 3.0 * segs[i].size;
     if blocks.iter().any(|b| b.1 >= 3) {
         let on_baseline = |i: usize| other.binary_search_by_key(&segs[i].line, |l| l.0).is_ok_and(|k| (other[k].1 - segs[i].y).abs() <= 0.15 * med);
-        let block_left = blocks.iter().filter(|b| b.1 >= 3).flat_map(|b| b.0.iter()).fold(f32::MAX, |m, &i| m.min(segs[i].x0));
-        let mut lone = blocks.iter().filter(|b| b.1 <= 2).flat_map(|b| b.0.iter().copied()).filter(|&i| value(i) && on_baseline(i)).peekable();
-        if lone.peek().is_some() && lone.all(|i| segs[i].x0 - block_left > 2.0 * med) {
+        let (block_left, block_right) = blocks.iter().filter(|b| b.1 >= 3).flat_map(|b| b.0.iter()).fold((f32::MAX, f32::MIN), |(lo, hi), &i| (lo.min(segs[i].x0), hi.max(segs[i].x1)));
+        let lone: Vec<usize> = blocks.iter().filter(|b| b.1 <= 2).flat_map(|b| b.0.iter().copied()).filter(|&i| value(i) && on_baseline(i)).collect();
+        let sticks_out = lone.iter().all(|&i| segs[i].x1 - block_right > med || block_left - segs[i].x0 > med);
+        let set_out = lone.iter().all(|&i| segs[i].x0 - block_left > 2.0 * med);
+        let lined_up = |edge: &dyn Fn(usize) -> f32| {
+            let (lo, hi) = lone.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &i| (lo.min(edge(i)), hi.max(edge(i))));
+            hi - lo <= 0.3 * med
+        };
+        // lone values are sorted by position, so two lines differ only if two neighbours do
+        let several = lone.windows(2).any(|w| segs[w[0]].line != segs[w[1]].line) && set_out && (lined_up(&|i| segs[i].x0) || lined_up(&|i| segs[i].x1));
+        if !lone.is_empty() && (sticks_out || several) {
             return Verdict::Neither;
         }
     }
@@ -1205,6 +1217,36 @@ mod tests {
         let caption = "Figure 2: throughput by batch size";
         let p = columns_with_a_lone_line(&right, (caption, 700.0 - 12.0 * 19.0, 10.0));
         assert_eq!(layout(&p), format!("{}\n{}\n{caption}\n{}", word_lines("L", 1..=30), word_lines("R", 1..=10), word_lines("R", 24..=30)));
+    }
+
+    /// The same columns with one more line of the right column moved to
+    /// `x0..x1`.
+    fn columns_with_a_set_in_line(right: &[usize], t: &str, x0: f32, line: usize) -> PageRuns {
+        let mut p = columns_with_a_lone_line(right, ("", 320.0, 0.0));
+        p.runs.pop();
+        let y = 700.0 - 12.0 * (line - 1) as f32;
+        push(&mut p, t, x0, y, x0 + t.len() as f32 * 5.0, y, 10.0);
+        p
+    }
+
+    /// A one-line caption centred in the right column, on a baseline of the
+    /// left column, stays in its column and both columns stay whole.
+    #[test]
+    fn centred_caption_in_a_column_keeps_columns() {
+        let right: Vec<usize> = (1..=10).chain(24..=30).collect();
+        let caption = "Figure 2: throughput by batch";
+        let p = columns_with_a_set_in_line(&right, caption, 360.0, 20);
+        assert_eq!(layout(&p), format!("{}\n{}\n{caption}\n{}", word_lines("L", 1..=30), word_lines("R", 1..=10), word_lines("R", 24..=30)));
+    }
+
+    /// A short line set flush right in the right column (an author line under
+    /// a quote), on a baseline of the left column, stays in its column.
+    #[test]
+    fn right_aligned_line_in_a_column_keeps_columns() {
+        let right: Vec<usize> = (1..=14).chain(20..=30).collect();
+        let author = "Author Name, 2024";
+        let p = columns_with_a_set_in_line(&right, author, 550.0 - author.len() as f32 * 5.0, 17);
+        assert_eq!(layout(&p), format!("{}\n{}\n{author}\n{}", word_lines("L", 1..=30), word_lines("R", 1..=14), word_lines("R", 20..=30)));
     }
 
     /// A one-line footnote at the foot of the right column comes after that
