@@ -552,8 +552,11 @@ fn row_anchored(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], 
     }
     // a side whose lines do not stack, or that is a few separate blocks of one
     // or two lines (a date over a place), each on a baseline of the other
-    // side, is not a column (lines a little off the baselines are notes)
-    let few = blocks.len() >= 2 && blocks.iter().all(|b| b.1 <= 2);
+    // side, is not a column (lines a little off the baselines are notes).
+    // Blocks count as few only when the other side has clearly more lines
+    // (bullets under a date over a place): two columns of two-line cards
+    // have about as many lines on each side.
+    let few = blocks.len() >= 2 && blocks.iter().all(|b| b.1 <= 2) && 2 * nl.max(nr) >= 3 * nl.min(nr);
     if (few || stacked(segs, small) < 0.5) && tight as f32 >= 0.8 * nl.min(nr) as f32 {
         return Verdict::Rows;
     }
@@ -1143,6 +1146,24 @@ mod tests {
         let note = "1 Corresponding author, see the appendix";
         let p = columns_with_a_lone_line(&right, (note, 700.0 - 12.0 * 29.0, 8.0));
         assert_eq!(layout(&p), format!("{}\n{}\n{note}", word_lines("L", 1..=30), word_lines("R", 1..=24)));
+    }
+
+    /// Two columns of two-line cards (a name over a contact line) on one
+    /// baseline grid read column by column, not card beside card.
+    #[test]
+    fn two_columns_of_two_line_cards() {
+        let left = ["Alice Johnson, Sales Director", "Carol Nguyen, Finance Manager", "Erin Walsh, Support Team Lead", "Grace Okafor, Product Designer"];
+        let right = ["Bob Smith, Engineering Lead", "Dan Petrov, Operations Analyst", "Frank Miller, Legal Counsel", "Hiro Tanaka, Data Scientist"];
+        let mut items: Vec<(String, f32, f32, f32)> = Vec::new();
+        let (mut lw, mut rw) = (Vec::new(), Vec::new());
+        for i in 0..4 {
+            let y = 700.0 - 40.0 * i as f32;
+            let (lc, rc) = (format!("left{}@example.com, room {}", i + 1, 100 + i), format!("right{}@example.com, room {}", i + 1, 200 + i));
+            items.extend([(left[i].into(), 60.0, y, 10.0), (lc.clone(), 60.0, y - 12.0, 10.0), (right[i].into(), 320.0, y, 10.0), (rc.clone(), 320.0, y - 12.0, 10.0)]);
+            lw.extend([left[i].to_string(), lc]);
+            rw.extend([right[i].to_string(), rc]);
+        }
+        assert_eq!(layout(&page_of(&[items])), format!("{}\n{}", lw.join("\n"), rw.join("\n")));
     }
 
     /// Guard: a full left column beside a right column of only two lines (the
