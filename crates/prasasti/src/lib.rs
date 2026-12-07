@@ -30,6 +30,81 @@ pub use prasasti_txt as txt;
 /// Library version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+#[cfg(feature = "pdf")]
+pub use prasasti_pdf::{Order, TextOptions, UnknownOrder};
+
+#[cfg(not(feature = "pdf"))]
+pub use order::{Order, TextOptions, UnknownOrder};
+
+/// The same types as `prasasti_pdf`'s, for a build without PDF support.
+#[cfg(not(feature = "pdf"))]
+mod order {
+    /// How the text of a page is put in reading order (PDF only).
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+    pub enum Order {
+        #[default]
+        Auto,
+        Geometry,
+        Tags,
+    }
+
+    impl Order {
+        /// `"auto"`, `"geometry"` or `"tags"`.
+        pub fn name(self) -> &'static str {
+            match self {
+                Order::Auto => "auto",
+                Order::Geometry => "geometry",
+                Order::Tags => "tags",
+            }
+        }
+    }
+
+    impl std::fmt::Display for Order {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.name())
+        }
+    }
+
+    /// An order name that is not `auto`, `geometry` or `tags`.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct UnknownOrder(pub String);
+
+    impl std::fmt::Display for UnknownOrder {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "unknown order {:?} (expected auto, geometry or tags)", self.0)
+        }
+    }
+
+    impl std::error::Error for UnknownOrder {}
+
+    impl std::str::FromStr for Order {
+        type Err = UnknownOrder;
+
+        fn from_str(s: &str) -> Result<Order, UnknownOrder> {
+            match s {
+                "auto" => Ok(Order::Auto),
+                "geometry" => Ok(Order::Geometry),
+                "tags" => Ok(Order::Tags),
+                other => Err(UnknownOrder(other.to_string())),
+            }
+        }
+    }
+
+    /// Options for text extraction.
+    #[non_exhaustive]
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub struct TextOptions {
+        pub order: Order,
+    }
+
+    impl TextOptions {
+        /// The default options with `order`.
+        pub fn with_order(order: Order) -> TextOptions {
+            TextOptions { order }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum Error {
     Io(std::io::Error),
@@ -258,6 +333,30 @@ impl Document {
         }
     }
 
+    /// Text of every page, with options. Text files ignore them.
+    #[allow(unused_variables)]
+    pub fn extract_text_with(&self, opts: &TextOptions) -> Vec<String> {
+        match &self.inner {
+            #[cfg(feature = "pdf")]
+            Inner::Pdf(d) => d.extract_text_with(opts),
+            #[cfg(feature = "txt")]
+            Inner::Txt(_) => self.extract_text(),
+        }
+    }
+
+    /// Like [`Document::extract_text_with`], on several threads (`0` = every core).
+    #[allow(unused_variables)]
+    pub fn extract_text_parallel_with(&self, threads: usize, opts: &TextOptions) -> Vec<String> {
+        match &self.inner {
+            #[cfg(all(feature = "pdf", feature = "parallel"))]
+            Inner::Pdf(d) => d.extract_text_parallel_with(threads, opts),
+            #[cfg(all(feature = "pdf", not(feature = "parallel")))]
+            Inner::Pdf(d) => d.extract_text_with(opts),
+            #[cfg(feature = "txt")]
+            Inner::Txt(_) => self.extract_text(),
+        }
+    }
+
     /// Like [`Document::extract_text`], on several threads (`0` = every core).
     #[allow(unused_variables)]
     pub fn extract_text_parallel(&self, threads: usize) -> Vec<String> {
@@ -278,6 +377,17 @@ impl Document {
             Inner::Pdf(d) => Ok(d.page_text(index)?),
             #[cfg(feature = "txt")]
             Inner::Txt(d) => d.pages().get(index).map(|s| s.to_string()).ok_or(Error::PageOutOfRange(index)),
+        }
+    }
+
+    /// Text of one page (0-based), with options. Text files ignore them.
+    #[allow(unused_variables)]
+    pub fn page_text_with(&self, index: usize, opts: &TextOptions) -> Result<String> {
+        match &self.inner {
+            #[cfg(feature = "pdf")]
+            Inner::Pdf(d) => Ok(d.page_text_with(index, opts)?),
+            #[cfg(feature = "txt")]
+            Inner::Txt(_) => self.page_text(index),
         }
     }
 

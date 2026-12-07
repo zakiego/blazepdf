@@ -137,7 +137,7 @@ const MAX_SKEW: f64 = 10.0;
 /// Writing direction of a run: the group it belongs to (0, 90, 180 or 270 for
 /// text near one of the four directions, else its angle in whole degrees) and
 /// how far it is turned away from that direction.
-fn direction(r: &Run) -> (i32, f32) {
+pub(crate) fn direction(r: &Run) -> (i32, f32) {
     let dx = (r.x1 - r.x0) as f64;
     let dy = (r.y1 - r.y0) as f64;
     if dy == 0.0 && dx >= 0.0 {

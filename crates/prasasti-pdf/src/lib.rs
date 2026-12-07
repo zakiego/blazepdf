@@ -30,6 +30,7 @@ pub mod lex;
 pub mod object;
 pub mod parser;
 pub mod structure;
+pub mod tagged;
 pub mod text;
 #[allow(clippy::all)]
 mod tables;
@@ -41,34 +42,139 @@ pub use object::{Dict, ObjRef, Object, Stream};
 /// Library version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn extract_page(doc: &Document, page: &PageInfo) -> String {
+/// How the text of a page is put in reading order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Order {
+    /// The order of the structure tree on a page of a tagged file whose tags
+    /// cover its text and agree with where and in what order the text is
+    /// drawn; [`Order::Geometry`] on every other page.
+    #[default]
+    Auto,
+    /// Rebuilt from where the text sits on the page. The structure tree is
+    /// never read.
+    Geometry,
+    /// The order of the structure tree on every page that has tagged text,
+    /// whatever it looks like (`/MarkInfo` is ignored too); geometry on the rest.
+    Tags,
+}
+
+impl Order {
+    /// `"auto"`, `"geometry"` or `"tags"`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Order::Auto => "auto",
+            Order::Geometry => "geometry",
+            Order::Tags => "tags",
+        }
+    }
+}
+
+impl std::fmt::Display for Order {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// An order name that is not `auto`, `geometry` or `tags`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnknownOrder(pub String);
+
+impl std::fmt::Display for UnknownOrder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unknown order {:?} (expected auto, geometry or tags)", self.0)
+    }
+}
+
+impl std::error::Error for UnknownOrder {}
+
+impl std::str::FromStr for Order {
+    type Err = UnknownOrder;
+
+    fn from_str(s: &str) -> std::result::Result<Order, UnknownOrder> {
+        match s {
+            "auto" => Ok(Order::Auto),
+            "geometry" => Ok(Order::Geometry),
+            "tags" => Ok(Order::Tags),
+            other => Err(UnknownOrder(other.to_string())),
+        }
+    }
+}
+
+/// Options for text extraction.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextOptions {
+    pub order: Order,
+}
+
+impl TextOptions {
+    /// The default options with `order`.
+    pub fn with_order(order: Order) -> TextOptions {
+        TextOptions { order }
+    }
+}
+
+fn extract_page(doc: &Document, index: usize, opts: &TextOptions) -> String {
     let run = std::panic::AssertUnwindSafe(|| {
-        let runs = text::page_runs(doc, page);
-        layout::layout(&runs)
+        let mut runs = text::page_runs(doc, &doc.pages()[index]);
+        let tree = match opts.order {
+            Order::Geometry => None,
+            Order::Auto => doc.structure(),
+            Order::Tags => doc.struct_tree(),
+        };
+        match tree.and_then(|t| t.pages.get(index)).filter(|l| !l.is_empty()) {
+            Some(leaves) => match tagged::page_text(&mut runs, leaves, opts.order == Order::Auto) {
+                Some(text) => text,
+                None => layout::layout(&runs),
+            },
+            None => layout::layout(&runs),
+        }
     });
     std::panic::catch_unwind(run).unwrap_or_default()
 }
 
+/// The order of `page_text`, `extract_text` and `extract_text_parallel`.
+const DEFAULT_ORDER: Order = Order::Geometry;
+
 impl Document {
     /// Text of one page (0-based), in reading order.
     pub fn page_text(&self, index: usize) -> Result<String> {
-        let page = self.pages().get(index).ok_or(Error::PageOutOfRange(index))?;
-        Ok(extract_page(self, page))
+        self.page_text_with(index, &TextOptions::with_order(DEFAULT_ORDER))
+    }
+
+    /// Text of one page (0-based), with options.
+    pub fn page_text_with(&self, index: usize, opts: &TextOptions) -> Result<String> {
+        if index >= self.pages().len() {
+            return Err(Error::PageOutOfRange(index));
+        }
+        Ok(extract_page(self, index, opts))
     }
 
     /// Text of every page, in reading order. Pages that fail to parse come
     /// back empty rather than failing the whole document.
     pub fn extract_text(&self) -> Vec<String> {
-        self.pages().iter().map(|p| extract_page(self, p)).collect()
+        self.extract_text_with(&TextOptions::with_order(DEFAULT_ORDER))
+    }
+
+    /// Text of every page, with options.
+    pub fn extract_text_with(&self, opts: &TextOptions) -> Vec<String> {
+        (0..self.pages().len()).map(|i| extract_page(self, i, opts)).collect()
     }
 
     /// Like [`Document::extract_text`], on several threads. `threads == 0`
     /// uses every core.
     #[cfg(feature = "parallel")]
     pub fn extract_text_parallel(&self, threads: usize) -> Vec<String> {
+        self.extract_text_parallel_with(threads, &TextOptions::with_order(DEFAULT_ORDER))
+    }
+
+    /// Like [`Document::extract_text_with`], on several threads. `threads == 0`
+    /// uses every core.
+    #[cfg(feature = "parallel")]
+    pub fn extract_text_parallel_with(&self, threads: usize, opts: &TextOptions) -> Vec<String> {
         use rayon::prelude::*;
-        let pages = self.pages();
-        let run = || pages.par_iter().map(|p| extract_page(self, p)).collect::<Vec<String>>();
+        let n = self.pages().len();
+        let run = || (0..n).into_par_iter().map(|i| extract_page(self, i, opts)).collect::<Vec<String>>();
         if threads == 0 {
             return run();
         }
@@ -525,6 +631,192 @@ mod tests {
         // Helvetica "Hello ": H .722, e .556, l .222, l .222, o .556, space .278 = 2.556 em
         assert!((p.marks[1].x - (72.0 + 25.56)).abs() < 0.01, "{}", p.marks[1].x);
         assert_eq!(p.marks[1].y, 700.0);
+    }
+
+    // ---- reading order from the structure tree ----
+
+    const TAG_CAT: &str = "/MarkInfo << /Marked true >> /StructTreeRoot 6 0 R";
+
+    /// (auto, geometry, tags) of a one-page file. `extra` starts at object 6,
+    /// the root of the tree.
+    fn orders(catalog: &str, content: &str, resources: &str, extra: &[String]) -> (String, String, String) {
+        let d = Document::from_bytes(make_pdf_cat(catalog, &[(content, "", resources)], extra)).unwrap();
+        let t = |o| d.page_text_with(0, &TextOptions::with_order(o)).unwrap();
+        let geometry = t(Order::Geometry);
+        assert_eq!(geometry, d.page_text(0).unwrap(), "the default is geometry in this commit");
+        let all = d.extract_text_with(&TextOptions::with_order(Order::Auto));
+        assert_eq!(all[0], t(Order::Auto));
+        (t(Order::Auto), geometry, t(Order::Tags))
+    }
+
+    /// A tree root whose kids are block elements on page 4: (role, MCIDs).
+    fn tree(blocks: &[(&str, Vec<u32>)]) -> String {
+        let kids: Vec<String> = blocks.iter().map(|(s, m)| format!("<< /S /{s} /Pg 4 0 R /K [{}] >>", m.iter().map(u32::to_string).collect::<Vec<_>>().join(" "))).collect();
+        format!("<< /Type /StructTreeRoot /K [{}] >>", kids.join(" "))
+    }
+
+    /// One line of 10pt text in sequence `mcid`.
+    fn tl(mcid: u32, x: f32, y: f32, t: &str) -> String {
+        format!("/P <</MCID {mcid}>> BDC BT /F1 10 Tf 1 0 0 1 {x} {y} Tm ({t}) Tj ET EMC ")
+    }
+
+    /// Two columns 9pt apart, `rows` lines each, drawn row by row: left
+    /// lines are MCIDs 0.., right ones `rows`.. . Geometry reads them as rows.
+    fn two_columns(rows: u32) -> (String, Vec<String>, Vec<String>) {
+        let mut c = String::new();
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        for i in 0..rows {
+            let y = 700.0 - 12.0 * i as f32;
+            let (l, r) = (format!("L{i}xxxxxxxx"), format!("R{i}yyyyyyyy"));
+            c.push_str(&tl(i, 72.0, y, &l));
+            c.push_str(&tl(rows + i, 132.0, y, &r));
+            left.push(l);
+            right.push(r);
+        }
+        (c, left, right)
+    }
+
+    #[test]
+    fn tags_two_columns_drawn_row_by_row() {
+        let (c, left, right) = two_columns(5);
+        let t = tree(&[("P", (0..5).collect()), ("P", (5..10).collect())]);
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[t]);
+        let want = [left.clone(), right.clone()].concat().join("\n");
+        assert_eq!(tags, want);
+        assert_eq!(auto, want);
+        assert!(geometry.starts_with(&format!("{} {}", left[0], right[0])), "{geometry}");
+    }
+
+    #[test]
+    fn tags_one_paragraph_over_two_columns() {
+        let (c, left, right) = two_columns(5);
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[tree(&[("P", (0..10).collect())])]);
+        let want = [left, right].concat().join("\n");
+        assert_eq!((auto.as_str(), tags.as_str()), (want.as_str(), want.as_str()));
+        assert_ne!(geometry, want);
+    }
+
+    #[test]
+    fn tags_link_hoisted_before_its_paragraph() {
+        // Word: the link comes first in the tags, last on the page
+        let c = format!("{}{}", tl(0, 72.0, 700.0, "OMB Circular A-130, available at:"), tl(1, 250.0, 700.0, "https://x.gov/a.pdf"));
+        let t = "<< /Type /StructTreeRoot /K << /S /P /Pg 4 0 R /K [<< /S /Link /K 1 >> 0] >> >>".to_string();
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[t]);
+        assert_eq!(geometry, "OMB Circular A-130, available at: https://x.gov/a.pdf");
+        assert_eq!(auto, geometry);
+        assert_eq!(tags, "https://x.gov/a.pdf\nOMB Circular A-130, available at:");
+    }
+
+    #[test]
+    fn tags_shuffled_one_block_per_line() {
+        let c: String = (0..8).map(|i| tl(i, 72.0, 700.0 - 12.0 * i as f32, &format!("line {i} text"))).collect();
+        let shuffled = [3, 0, 6, 1, 7, 2, 5, 4];
+        let t = tree(&shuffled.iter().map(|&i| ("P", vec![i])).collect::<Vec<_>>());
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[t]);
+        assert_eq!(geometry, (0..8).map(|i| format!("line {i} text")).collect::<Vec<_>>().join("\n"));
+        assert_eq!(auto, geometry);
+        assert_eq!(tags, shuffled.iter().map(|i| format!("line {i} text")).collect::<Vec<_>>().join("\n"));
+    }
+
+    #[test]
+    fn tags_accent_drawn_after_its_letter() {
+        // an accent over the start of the first left line, drawn and tagged
+        // right after it: up and to the left, but the drawing agrees
+        let (mut c, left, right) = two_columns(5);
+        c.push_str(&tl(10, 74.0, 703.0, "^"));
+        let t = tree(&[("P", [0, 10, 1, 2, 3, 4].to_vec()), ("P", (5..10).collect())]);
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[t]);
+        assert_eq!(auto, tags);
+        assert_ne!(auto, geometry);
+        assert!(tags.starts_with(&left[0]) && tags.ends_with(&right[4]), "{tags}");
+    }
+
+    #[test]
+    fn tags_superscript_in_its_own_sequence_stays_on_the_line() {
+        let c = "BT /F1 10 Tf 72 700 Td /Span <</MCID 0>> BDC (E = mc) Tj EMC 4 Ts /F1 7 Tf /Span <</MCID 1>> BDC (2) Tj EMC 0 Ts /F1 10 Tf /Span <</MCID 2>> BDC ( is famous) Tj EMC ET";
+        let (auto, geometry, tags) = orders(TAG_CAT, c, "", &[tree(&[("P", vec![0, 1, 2])])]);
+        assert_eq!(geometry, "E = mc2 is famous");
+        assert_eq!((auto.as_str(), tags.as_str()), ("E = mc2 is famous", "E = mc2 is famous"));
+    }
+
+    #[test]
+    fn tags_header_and_footer_artifacts_go_first_and_last() {
+        let (body, left, right) = two_columns(3);
+        let c = format!("/Artifact BMC BT /F1 9 Tf 1 0 0 1 72 40 Tm (Page 1 of 9) Tj ET EMC {body} /Artifact BMC BT /F1 9 Tf 1 0 0 1 72 760 Tm (Annual Report) Tj ET EMC");
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[tree(&[("P", (0..3).collect()), ("P", (3..6).collect())])]);
+        let want = format!("Annual Report\n{}\nPage 1 of 9", [left, right].concat().join("\n"));
+        assert_eq!((auto.as_str(), tags.as_str()), (want.as_str(), want.as_str()));
+        assert!(geometry.starts_with("Annual Report\n") && geometry.ends_with("\nPage 1 of 9"));
+    }
+
+    #[test]
+    fn tags_untagged_text_over_one_percent_falls_back() {
+        // 200 tagged letters
+        let (c, left, right) = two_columns(10);
+        let t = tree(&[("P", (0..10).collect()), ("P", (10..20).collect())]);
+        let columns = [left, right].concat().join("\n");
+        // 5 letters outside the tree: 2.5%
+        let (auto, geometry, tags) = orders(TAG_CAT, &format!("{c} BT /F1 10 Tf 72 500 Td (abcde) Tj ET"), "", &[t.clone()]);
+        assert_eq!(auto, geometry);
+        assert_eq!(tags, format!("{columns}\nabcde"));
+        // 1 letter: 0.5%, read in tag order with the loose text after the body
+        let (auto, geometry, tags) = orders(TAG_CAT, &format!("{c} BT /F1 10 Tf 72 500 Td (a) Tj ET"), "", &[t]);
+        assert_eq!(auto, format!("{columns}\na"));
+        assert_eq!(tags, auto);
+        assert_ne!(geometry, auto);
+    }
+
+    #[test]
+    fn tags_tree_without_leaves_on_the_page() {
+        let (c, ..) = two_columns(3);
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &["<< /Type /StructTreeRoot /K << /S /P /Pg 4 0 R >> >>".into()]);
+        assert_eq!((auto.as_str(), tags.as_str()), (geometry.as_str(), geometry.as_str()));
+    }
+
+    #[test]
+    fn tags_table_rows_are_one_line_each() {
+        let c = format!("{}{}{}{}", tl(0, 72.0, 700.0, "A1"), tl(1, 200.0, 700.0, "B1"), tl(2, 72.0, 688.0, "A2"), tl(3, 200.0, 688.0, "B2"));
+        let row = |a: u32, b: u32| format!("<< /S /TR /K [<< /S /TD /K {a} >> << /S /TD /K {b} >>] >>");
+        let t = format!("<< /Type /StructTreeRoot /K << /S /Table /Pg 4 0 R /K [{} {}] >> >>", row(0, 1), row(2, 3));
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[t]);
+        assert_eq!(geometry, "A1 B1\nA2 B2");
+        assert_eq!((auto.as_str(), tags.as_str()), ("A1 B1\nA2 B2", "A1 B1\nA2 B2"));
+    }
+
+    #[test]
+    fn tags_form_xobject_with_its_own_sequences() {
+        let c = format!("{} /Fm1 Do", tl(0, 72.0, 600.0, "page line"));
+        let f = form_xobject(&format!("{}{}", tl(0, 72.0, 700.0, "form a"), tl(1, 72.0, 680.0, "form b")), "/StructParents 1");
+        let mcr = |m: u32| format!("<< /S /P /Pg 4 0 R /K << /Type /MCR /Stm 7 0 R /MCID {m} >> >>");
+        let t = format!("<< /Type /StructTreeRoot /K [<< /S /P /Pg 4 0 R /K 0 >> {} {}] >>", mcr(0), mcr(1));
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "/XObject << /Fm1 7 0 R >>", &[t, f]);
+        assert_eq!(geometry, "form a\nform b\npage line");
+        assert_eq!((auto.as_str(), tags.as_str()), ("page line\nform a\nform b", "page line\nform a\nform b"));
+    }
+
+    #[test]
+    fn tags_suspects_true_is_not_trusted() {
+        let (c, left, right) = two_columns(5);
+        let t = tree(&[("P", (0..5).collect()), ("P", (5..10).collect())]);
+        let (auto, geometry, tags) = orders("/MarkInfo << /Marked true /Suspects true >> /StructTreeRoot 6 0 R", &c, "", &[t]);
+        assert_eq!(auto, geometry);
+        assert_eq!(tags, [left, right].concat().join("\n"));
+    }
+
+    #[test]
+    fn tags_untagged_file_reads_the_same_in_every_order() {
+        let c = body(72.0, 700.0, "B", 4);
+        let (auto, geometry, tags) = orders("", &c, "", &[]);
+        assert_eq!((auto.as_str(), tags.as_str()), (geometry.as_str(), geometry.as_str()));
+    }
+
+    #[test]
+    fn order_names_round_trip() {
+        for o in [Order::Auto, Order::Geometry, Order::Tags] {
+            assert_eq!(o.name().parse::<Order>(), Ok(o));
+        }
+        assert!("columns".parse::<Order>().is_err());
+        assert_eq!(TextOptions::default().order, Order::Auto);
     }
 
     #[test]
