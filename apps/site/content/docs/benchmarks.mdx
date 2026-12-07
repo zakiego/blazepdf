@@ -33,7 +33,7 @@ The test files and the scoring come from [pdf-bench](https://pdf-bench.zakiego.c
 
 ## Reading order
 
-Each layout family is 20,000 generated pages, and the generator writes down the order a reader expects for each one. A page counts as wrong when any two pieces that belong together come out apart, when any text is missing or printed twice, or when two rows of a table, a form or a list, two cards, or a heading and the text under it run together on one line. The second column reads the same pages top to bottom, left to right, which is the floor any reader should beat. GitHub Actions, Linux x86_64 ([CI run 47847555278](https://github.com/zakiego/prasasti/actions/runs/47847555278)), both columns from that run.
+Each layout family is 20,000 generated pages, and the generator writes down the order a reader expects for each one. A page counts as wrong when any two pieces that belong together come out apart, when any text is missing or printed twice, or when two rows of a table, a form or a list, two cards, or a heading and the text under it run together on one line. The second column reads the same pages top to bottom, left to right, which is the floor any reader should beat. GitHub Actions, Linux x86_64 ([CI run 47869369356](https://github.com/zakiego/prasasti/actions/runs/47869369356)), both columns from that run.
 
 | Layout | What the page looks like | Pages with a mistake | Read top to bottom |
 |---|---|---|---|
@@ -42,17 +42,17 @@ Each layout family is 20,000 generated pages, and the generator writes down the 
 | Skewed scan | The text layer of a scan tilted up to three degrees, one or two columns | 8.2% | 94.4% |
 | CV with a sidebar | Dated entries beside a sidebar at the left or right | 42.6% | 100% |
 | Letter | Two letterhead blocks side by side over a body and a table of items | 29.2% | 100% |
-| Form | Pairs of a label and a value, one or two to a row, or a label over each value | 82.5% | 0.5% |
+| Form | Pairs of a label and a value, one or two to a row, or a label over each value | 82.5% | 0% |
 | Newsletter | Two or three columns, a headline across them, pull quotes, a sidebar, a footer | 68.9% | 100% |
-| Paper | First page: title, a grid of author blocks, an abstract, one or two columns | 52.4% | 93.4% |
-| Slides | Bullets, two columns, text beside a figure, three cards | 31.8% | 81.0% |
+| Paper | First page: title, a grid of author blocks, an abstract, one or two columns | 30.4% | 93.4% |
+| Slides | Bullets, two columns, text beside a figure, three cards | 30.9% | 80.1% |
 | Receipt | Items with prices at the right edge, totals, a centred header and footer | 0% | 0% |
-| Invoice | A name line, letterhead blocks that don't line up, billing and shipping blocks, a table | 61.0% | 94.2% |
-| Contract | Numbered clauses, two columns or line numbers, definitions, signature blocks | 20.9% | 50.6% |
+| Invoice | A name line, letterhead blocks that don't line up, billing and shipping blocks, a table | 42.3% | 94.2% |
+| Contract | Numbered clauses, two columns or line numbers, definitions, signature blocks | 22.2% | 50.1% |
 | Bank statement | Letterhead, an address beside an account summary, a table of transactions | 57.7% | 98.0% |
 | Government form | Boxes with a small label over each value, check boxes, numbered lines, instructions | 100% | 100% |
 | Poster | Three or four columns of headed boxes under a centred title | 70.2% | 100% |
-| Resume | A name banner, dated entries, a sidebar at the right off the main grid | 48.7% | 100% |
+| Resume | A name banner, dated entries, a sidebar at the right off the main grid | 20.0% | 100% |
 | CV | One column of dated entries and a skills block in two columns | 32.4% | 67.3% |
 
 Real files with tags, where the author's own order is stored in the file. A block is a paragraph, heading or cell, scored when its text is long enough to appear only once on the page. It's broken when its text doesn't come out in one piece, it's an order break when the next block in the output isn't the next one in the tags, and it's repeated when it comes out twice.
@@ -67,11 +67,11 @@ Real files with tags, where the author's own order is stored in the file. A bloc
 Four things to keep in mind when reading these numbers:
 
 - The generated pages are synthetic and weight every variant of a layout equally, so a percentage is not how often real documents go wrong.
-- Some rows went up in December 2026 because the scoring got stricter (every block ordered, every piece of text checked, rows on their own lines), not because prasasti got worse.
+- Rows moved in December 2026 because the scoring changed, not prasasti. Some went up where it got stricter (every block ordered, every piece of text checked, rows and headings on their own lines). Others went down where a second right reading is now accepted, like a footnote read where it sits.
 - Where two orders are both fine, both are accepted. A row of boxes with a label over each value can be read box by box, or as all the labels, then all the values. A grid of short items, like cards or a block of skills, is the exception: it's scored column by column, because the [reading order](/docs/reading-order) page lists reading it across as a mistake.
 - Tags place a table or figure where the text mentions it, not where it sits on the page, so a reader that follows the page pays a few order breaks per table.
 
-These numbers come from `uv run bench/reading_order.py`. CI fails when any row gets worse, and asks for the committed numbers to be updated when one gets better.
+These numbers come from `uv run bench/reading_order.py`. CI fails when any row gets worse, and asks for the committed numbers to be updated when one gets better. A change to the pages or the scoring has to be named as one, so it can't pass for an improvement.
 
 ## Run it yourself
 
