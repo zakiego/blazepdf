@@ -180,7 +180,7 @@ fn run_family(f: &Family, a: &Args) -> FamilyResult {
     let mut shown_per_cluster: BTreeMap<String, usize> = BTreeMap::new();
     let mut buf = String::new();
     for _ in 0..a.pages {
-        let p = (f.generate)(&mut rng);
+        let p = f.generate(&mut rng);
         p.fingerprint(&mut buf);
         res.fingerprint.write(buf.as_bytes());
         let out = read(&p, a.reader);

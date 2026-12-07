@@ -26,7 +26,18 @@ pub struct Family {
     /// The generator's name in the review probe, for comparing with old numbers.
     pub probe_name: &'static str,
     pub seed: u64,
-    pub generate: fn(&mut Rng) -> Page,
+    /// The generator. Pages come from `generate`, which adds the line rules
+    /// every family shares.
+    draw: fn(&mut Rng) -> Page,
+}
+
+impl Family {
+    /// The next page of the family, with the shared line rules.
+    pub fn generate(&self, rng: &mut Rng) -> Page {
+        let mut p = (self.draw)(rng);
+        p.derive_line_rules();
+        p
+    }
 }
 
 pub const FAMILIES: &[Family] = &[
@@ -34,103 +45,103 @@ pub const FAMILIES: &[Family] = &[
         id: "prose-columns",
         probe_name: "g_prose",
         seed: 0x1234_5678_9ABC_DEF1,
-        generate: prose_columns::generate,
+        draw: prose_columns::generate,
     },
     Family {
         id: "cards",
         probe_name: "g_cards",
         seed: 0x0BAD_CAFE_1234_5679,
-        generate: cards::generate,
+        draw: cards::generate,
     },
     Family {
         id: "scan-skew",
         probe_name: "g_ocr",
         seed: 0x0DDB_A11D_EADB_EEF1,
-        generate: scan_skew::generate,
+        draw: scan_skew::generate,
     },
     Family {
         id: "cv-sidebar",
         probe_name: "g_side",
         seed: 0x5EED_5EED_5EED_5EE1,
-        generate: cv_sidebar::generate,
+        draw: cv_sidebar::generate,
     },
     Family {
         id: "letter",
         probe_name: "g_inv",
         seed: 0x7777_1234_ABCD_0001,
-        generate: letter::generate,
+        draw: letter::generate,
     },
     Family {
         id: "form",
         probe_name: "f_form",
         seed: 0xF0F0_1234_5678_0001,
-        generate: form::generate,
+        draw: form::generate,
     },
     Family {
         id: "newsletter",
         probe_name: "f_news",
         seed: 0xF0F0_1234_5678_0002,
-        generate: newsletter::generate,
+        draw: newsletter::generate,
     },
     Family {
         id: "paper",
         probe_name: "f_paper",
         seed: 0xF0F0_1234_5678_0003,
-        generate: paper::generate,
+        draw: paper::generate,
     },
     Family {
         id: "slides",
         probe_name: "f_slide",
         seed: 0xF0F0_1234_5678_0004,
-        generate: slides::generate,
+        draw: slides::generate,
     },
     Family {
         id: "receipt",
         probe_name: "f_receipt",
         seed: 0xF0F0_1234_5678_0005,
-        generate: receipt::generate,
+        draw: receipt::generate,
     },
     Family {
         id: "invoice",
         probe_name: "f_inv2",
         seed: 0xF0F0_1234_5678_0006,
-        generate: invoice::generate,
+        draw: invoice::generate,
     },
     Family {
         id: "contract",
         probe_name: "n_legal",
         seed: 0xABCD_0005_0000_0001,
-        generate: contract::generate,
+        draw: contract::generate,
     },
     Family {
         id: "bank-statement",
         probe_name: "n_bank",
         seed: 0xABCD_0005_0000_0002,
-        generate: bank_statement::generate,
+        draw: bank_statement::generate,
     },
     Family {
         id: "gov-form",
         probe_name: "n_gov",
         seed: 0xABCD_0005_0000_0003,
-        generate: gov_form::generate,
+        draw: gov_form::generate,
     },
     Family {
         id: "poster",
         probe_name: "n_poster",
         seed: 0xABCD_0005_0000_0004,
-        generate: poster::generate,
+        draw: poster::generate,
     },
     Family {
         id: "resume",
         probe_name: "n_resume",
         seed: 0xABCD_0005_0000_0005,
-        generate: resume::generate,
+        draw: resume::generate,
     },
     Family {
         id: "cv",
         probe_name: "cv",
         seed: 0xC0FF_EE12_3456_789B,
-        generate: cv::generate,
+        draw: cv::generate,
     },
 ];
 
@@ -156,7 +167,7 @@ mod tests {
             let mut rng = Rng(f.seed);
             let (mut bad, mut first) = (0, None);
             for i in 0..LABEL_PAGES {
-                let p = (f.generate)(&mut rng);
+                let p = f.generate(&mut rng);
                 if let Err(e) = check(f, &p) {
                     bad += 1;
                     first.get_or_insert(format!("page {i} [{}]: {e}", p.cluster));
@@ -299,6 +310,33 @@ mod tests {
         });
     }
 
+    /// Two neighbouring lines of the reference that differ in size and sit on
+    /// different baselines (a heading and the text under it, a title and the
+    /// first card, a footer and the last body line) printed as one line is
+    /// wrong, whatever the family and wherever the generator drew them.
+    #[test]
+    fn joining_lines_of_different_size_scores_above_zero() {
+        every_family(|_, p| {
+            let reference = p.reference();
+            let runs = &p.runs.runs;
+            for at in 1..runs.len() {
+                let (a, b) = (&runs[at - 1], &runs[at]);
+                if (a.size - b.size).abs() < 0.01 || (a.y0 - b.y0).abs() < 0.5 {
+                    continue;
+                }
+                let out = p.reference_joined(at);
+                if out != reference && crate::score_page(p, &out).total() == 0 {
+                    return Err(format!(
+                        "{:?} on the line of {:?} scores zero",
+                        run_text(p, at),
+                        run_text(p, at - 1)
+                    ));
+                }
+            }
+            Ok(())
+        });
+    }
+
     /// The whole page printed twice is wrong.
     #[test]
     fn page_printed_twice_scores_above_zero() {
@@ -399,7 +437,7 @@ mod tests {
             let mut rng = Rng(f.seed);
             let (mut with_footer, mut bad, mut first) = (0, 0, None);
             for i in 0..20_000 {
-                let p = (f.generate)(&mut rng);
+                let p = f.generate(&mut rng);
                 let is_footer = |r: usize| blocks.contains(&block_name(run_text(&p, r)).as_str());
                 let runs = &p.runs.runs;
                 let Some(top) = (0..runs.len())
@@ -443,7 +481,7 @@ mod tests {
             let mut rng = Rng(f.seed);
             let (mut bad, mut first) = (0, None);
             for i in 0..20_000 {
-                let p = (f.generate)(&mut rng);
+                let p = f.generate(&mut rng);
                 let (map, _) = key_runs(&p);
                 let y = |k: &str| map.get(k).map(|&r| p.runs.runs[r].y0);
                 let one_line =
@@ -710,7 +748,7 @@ mod tests {
     fn pages_of(id: &str) -> impl Iterator<Item = Page> {
         let f = FAMILIES.iter().find(|f| f.id == id).expect("family");
         let mut rng = Rng(f.seed);
-        (0..LABEL_PAGES).map(move |_| (f.generate)(&mut rng))
+        (0..LABEL_PAGES).map(move |_| f.generate(&mut rng))
     }
 
     /// Readings that are as right as the reference: each (family, blocks moved,
@@ -763,7 +801,7 @@ mod tests {
         for f in FAMILIES {
             let (mut a, mut b) = (Rng(f.seed), Rng(f.seed));
             for i in 0..200 {
-                let (pa, pb) = ((f.generate)(&mut a), (f.generate)(&mut b));
+                let (pa, pb) = (f.generate(&mut a), f.generate(&mut b));
                 assert_eq!(
                     fingerprint(&pa),
                     fingerprint(&pb),

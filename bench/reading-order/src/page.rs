@@ -392,6 +392,11 @@ impl Page {
     /// before it. Generators push runs in a valid reading order, so this
     /// must score zero.
     pub fn reference(&self) -> String {
+        self.reference_joined(usize::MAX)
+    }
+
+    /// The reference with run `at` joined to the line of the run before it.
+    pub fn reference_joined(&self, at: usize) -> String {
         let flags: Vec<(&str, bool)> = self
             .truths
             .first()
@@ -404,19 +409,137 @@ impl Page {
             })
             .unwrap_or_default();
         let mut out = String::new();
-        for r in &self.runs.runs {
+        for (i, r) in self.runs.runs.iter().enumerate() {
             let text = &self.runs.text[r.start as usize..r.end as usize];
-            let joined = flags
-                .iter()
-                .filter(|(k, _)| text.starts_with(k))
-                .max_by_key(|(k, _)| k.len())
-                .is_some_and(|(_, s)| *s);
+            let joined = i == at
+                || flags
+                    .iter()
+                    .filter(|(k, _)| text.starts_with(k))
+                    .max_by_key(|(k, _)| k.len())
+                    .is_some_and(|(_, s)| *s);
             if !out.is_empty() {
                 out.push(if joined { ' ' } else { '\n' });
             }
             out.push_str(text);
         }
         out
+    }
+}
+
+impl Page {
+    /// The line rules every family gets, written once here rather than by
+    /// each generator: two runs that differ in size and sit on different
+    /// baselines are never one output line when they are neighbours, and the
+    /// first key of a chain never shares a line with the run drawn just above
+    /// it. Neighbours are two keys next to each other in a chain (the later
+    /// one gets the new-line state) or two runs the generator drew one after
+    /// the other (an `apart` pair). Called on every generated page.
+    pub fn derive_line_rules(&mut self) {
+        use std::collections::{HashMap, HashSet};
+        let Page { runs, truths, .. } = self;
+        let PageRuns { text, runs } = &*runs;
+        let longest = truths
+            .iter()
+            .flat_map(|t| t.chains.iter().flatten())
+            .map(|(k, _)| k.len())
+            .max()
+            .unwrap_or(0);
+        let known: HashSet<&str> = truths
+            .iter()
+            .flat_map(|t| t.chains.iter().flatten())
+            .map(|(k, _)| k.as_str())
+            .collect();
+        // the key a run starts with: the longest known key that is a prefix of its text
+        let key_of = |r: &Run| -> Option<String> {
+            let t = &text[r.start as usize..r.end as usize];
+            t.char_indices()
+                .map(|(i, c)| i + c.len_utf8())
+                .take_while(|&e| e <= longest)
+                .filter(|&e| known.contains(&t[..e]))
+                .last()
+                .map(|e| t[..e].to_string())
+        };
+        let keyed: Vec<(usize, String)> = runs
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| key_of(r).map(|k| (i, k)))
+            .collect();
+        let at: HashMap<&str, usize> = keyed.iter().map(|(i, k)| (k.as_str(), *i)).collect();
+        let differ = |a: usize, b: usize| {
+            (runs[a].size - runs[b].size).abs() >= 0.01 && (runs[a].y0 - runs[b].y0).abs() >= 0.5
+        };
+        // runs drawn one after the other
+        let drawn: Vec<(&str, &str)> = keyed
+            .windows(2)
+            .filter(|w| w[0].0 + 1 == w[1].0 && differ(w[0].0, w[1].0))
+            .map(|w| (w[0].1.as_str(), w[1].1.as_str()))
+            .collect();
+        // the keyed run nearest above run `b` that overlaps it across
+        let above = |b: usize| -> Option<&str> {
+            let rb = &runs[b];
+            keyed
+                .iter()
+                .filter(|(i, _)| {
+                    let r = &runs[*i];
+                    r.y0 >= rb.y0 + 0.5 && r.x0 < rb.x1 && rb.x0 < r.x1
+                })
+                .min_by(|(i, _), (j, _)| runs[*i].y0.total_cmp(&runs[*j].y0))
+                .map(|(_, k)| k.as_str())
+        };
+        for t in truths.iter_mut() {
+            for c in &mut t.chains {
+                for j in 1..c.len() {
+                    let (Some(&a), Some(&b)) =
+                        (at.get(c[j - 1].0.as_str()), at.get(c[j].0.as_str()))
+                    else {
+                        continue;
+                    };
+                    if c[j].1 == Join::Any && differ(a, b) {
+                        c[j].1 = Join::NewLine;
+                    }
+                }
+            }
+            let mut pairs: Vec<(String, String)> = drawn
+                .iter()
+                .map(|&(a, b)| (a.to_string(), b.to_string()))
+                .collect();
+            for c in &t.chains {
+                let Some((first, _)) = c.first() else {
+                    continue;
+                };
+                if let Some(a) = at.get(first.as_str()).and_then(|&b| above(b)) {
+                    pairs.push((a.to_string(), first.clone()));
+                }
+            }
+            let in_truth: HashSet<&str> =
+                t.chains.iter().flatten().map(|(k, _)| k.as_str()).collect();
+            // chain neighbours already carry their line state
+            let linked: HashSet<(&str, &str)> = t
+                .chains
+                .iter()
+                .flat_map(|c| c.windows(2).map(|w| (w[0].0.as_str(), w[1].0.as_str())))
+                .flat_map(|(a, b)| [(a, b), (b, a)])
+                .collect();
+            let mut have: HashSet<(String, String)> = t
+                .apart
+                .iter()
+                .flat_map(|(a, b)| [(a.clone(), b.clone()), (b.clone(), a.clone())])
+                .collect();
+            let mut add = Vec::new();
+            for (a, b) in pairs {
+                if !in_truth.contains(a.as_str())
+                    || !in_truth.contains(b.as_str())
+                    || linked.contains(&(a.as_str(), b.as_str()))
+                    || have.contains(&(a.clone(), b.clone()))
+                {
+                    continue;
+                }
+                have.insert((b.clone(), a.clone()));
+                have.insert((a.clone(), b.clone()));
+                add.push((a, b));
+            }
+            t.apart.extend(add);
+        }
     }
 }
 
