@@ -256,7 +256,7 @@ fn form_lines(items: &mut [Item]) -> Vec<(usize, usize)> {
 /// text it touches. Returns true when something moved.
 fn snap_scripts(items: &mut [Item], lines: &[(usize, usize)]) -> bool {
     let mut moved = false;
-    let mut landed: Vec<(usize, Item)> = Vec::new(); // (line start, extent) of moved scripts
+    let mut landed = Landed::new();
     for w in 0..lines.len().saturating_sub(1) {
         let (upper, lower) = (lines[w], lines[w + 1]);
         let big = items[upper.0..lower.1].iter().fold(0.0f32, |m, it| m.max(it.size));
@@ -273,8 +273,11 @@ fn snap_scripts(items: &mut [Item], lines: &[(usize, usize)]) -> bool {
 /// not moved where it would cover, by more than about a character, other text
 /// of that line that sits a full line away from it (two small lines stacked
 /// beside large text). A superscript over a subscript is closer than that.
-fn snap_line(items: &mut [Item], from: (usize, usize), to: (usize, usize), landed: &mut Vec<(usize, Item)>) -> bool {
+fn snap_line(items: &mut [Item], from: (usize, usize), to: (usize, usize), landed: &mut Landed) -> bool {
     let mut moved = false;
+    // `to` is sorted by left edge: only runs starting in a window around the
+    // script can be its base or be covered by it
+    let widest = items[to.0..to.1].iter().fold(0.0f32, |m, it| m.max(it.x1 - it.x0));
     let mut i = from.0;
     while i < from.1 {
         // a script can be several runs in a row
@@ -283,7 +286,10 @@ fn snap_line(items: &mut [Item], from: (usize, usize), to: (usize, usize), lande
             j += 1;
         }
         let (x0, x1, y, size) = (items[i].x0, items[j - 1].x1, items[i].y, items[i].size);
-        let base = (to.0..to.1).find(|&k| {
+        let (lo, hi) = (x0 - 0.5 * size - widest, x1 + 0.5 * size);
+        let first = to.0 + items[to.0..to.1].partition_point(|it| it.x0.total_cmp(&lo).is_lt());
+        let last = to.0 + items[to.0..to.1].partition_point(|it| it.x0.total_cmp(&hi).is_le());
+        let base = (first..last.max(first)).find(|&k| {
             let b = &items[k];
             let rise = y - b.y;
             size <= 0.85 * b.size
@@ -292,9 +298,9 @@ fn snap_line(items: &mut [Item], from: (usize, usize), to: (usize, usize), lande
                 && ((x0 - b.x1).abs() <= 0.5 * size || (b.x0 - x1).abs() <= 0.5 * size)
         });
         let cover = |o: &Item| x1.min(o.x1) - x0.max(o.x0) > 0.6 * size && (o.y - y).abs() >= 1.15 * size.max(o.size);
-        let blocked = || (to.0..to.1).any(|m| Some(m) != base && cover(&items[m])) || landed.iter().any(|(l, o)| *l == to.0 && cover(o));
+        let blocked = || (first..last.max(first)).any(|m| Some(m) != base && cover(&items[m])) || landed.near(to.0, x0, x1).any(cover);
         if let Some(k) = base.filter(|_| !blocked()) {
-            landed.push((to.0, Item { run: 0, x0, x1, y, size }));
+            landed.add(to.0, Item { run: 0, x0, x1, y, size });
             let y = items[k].y;
             for it in &mut items[i..j] {
                 it.y = y;
@@ -304,6 +310,32 @@ fn snap_line(items: &mut [Item], from: (usize, usize), to: (usize, usize), lande
         i = j;
     }
     moved
+}
+
+/// Scripts already moved, per target line (by its first item), sorted by left
+/// edge, with the widest one so a lookup only scans a window.
+struct Landed(std::collections::HashMap<usize, (Vec<Item>, f32)>);
+
+impl Landed {
+    fn new() -> Self {
+        Landed(std::collections::HashMap::new())
+    }
+
+    fn add(&mut self, line: usize, it: Item) {
+        let (v, widest) = self.0.entry(line).or_insert_with(|| (Vec::new(), 0.0));
+        let at = v.partition_point(|o| o.x0.total_cmp(&it.x0).is_le());
+        v.insert(at, it);
+        *widest = widest.max(it.x1 - it.x0);
+    }
+
+    /// Scripts on `line` that may overlap `x0..x1`.
+    fn near(&self, line: usize, x0: f32, x1: f32) -> impl Iterator<Item = &Item> {
+        let (v, widest): (&[Item], f32) = self.0.get(&line).map_or((&[], 0.0), |(v, w)| (v.as_slice(), *w));
+        let lo = x0 - widest;
+        let first = v.partition_point(|o| o.x0.total_cmp(&lo).is_lt());
+        let last = v.partition_point(|o| o.x0.total_cmp(&x1).is_le());
+        v[first..last.max(first)].iter()
+    }
 }
 
 fn run_text<'a>(page: &'a PageRuns, r: &Run) -> &'a str {
@@ -413,9 +445,10 @@ fn valid_columns(segs: &[Seg], idx: &[usize], cut: f32, med: f32) -> Verdict {
     row_anchored(segs, &left, &right, &ll, &rl, med)
 }
 
-/// The lines a side has text on: (line, top to bottom position, left edge, right edge).
-fn side_lines(segs: &[Seg], side: &[usize]) -> Vec<(usize, f32, f32, f32)> {
-    let mut v: Vec<(usize, f32, f32, f32)> = side.iter().map(|&i| (segs[i].line, segs[i].y, segs[i].x0, segs[i].x1)).collect();
+/// The lines a side has text on: (line, top to bottom position, left edge,
+/// right edge, number of segments).
+fn side_lines(segs: &[Seg], side: &[usize]) -> Vec<SideLine> {
+    let mut v: Vec<SideLine> = side.iter().map(|&i| (segs[i].line, segs[i].y, segs[i].x0, segs[i].x1, 1)).collect();
     v.sort_by_key(|l| l.0);
     v.dedup_by(|b, a| {
         if a.0 != b.0 {
@@ -423,12 +456,13 @@ fn side_lines(segs: &[Seg], side: &[usize]) -> Vec<(usize, f32, f32, f32)> {
         }
         a.2 = a.2.min(b.2);
         a.3 = a.3.max(b.3);
+        a.4 += b.4;
         true
     });
     v
 }
 
-type SideLine = (usize, f32, f32, f32);
+type SideLine = (usize, f32, f32, f32, usize);
 
 /// A line that sits alone in the gutter above or below everything else (a
 /// centred page number, a running header) belongs to neither column, so the
@@ -436,7 +470,7 @@ type SideLine = (usize, f32, f32, f32);
 /// two lines of the columns, is not such a line.
 fn gutter_stray(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], rl: &[SideLine]) -> bool {
     let has = |lines: &[SideLine], line: usize| lines.binary_search_by_key(&line, |l| l.0).is_ok();
-    let alone = |own: &[usize], i: usize| own.iter().filter(|&&j| segs[j].line == segs[i].line).count() == 1;
+    let alone = |lines: &[SideLine], i: usize| lines.binary_search_by_key(&segs[i].line, |l| l.0).is_ok_and(|k| lines[k].4 == 1);
     // true when the candidates are at most two lines, and one of them is past
     // the other segments of its side and above or below all the rest
     let stray = |cand: &[usize], past: &dyn Fn(usize) -> bool| {
@@ -448,13 +482,18 @@ fn gutter_stray(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], 
         cand.iter().any(|&i| past(i) && (segs[i].y > hi || segs[i].y < lo))
     };
     let edge = median(left.iter().map(|&i| segs[i].x1).collect());
-    let cand: Vec<usize> = left.iter().copied().filter(|&i| segs[i].x0 > edge && !has(rl, segs[i].line) && alone(left, i)).collect();
-    let reach = left.iter().filter(|i| !cand.contains(i)).fold(f32::MIN, |m, &i| m.max(segs[i].x1));
-    if stray(&cand, &|i| segs[i].x0 >= reach) {
-        return true;
+    let cand: Vec<usize> = left.iter().copied().filter(|&i| segs[i].x0 > edge && !has(rl, segs[i].line) && alone(ll, i)).collect();
+    if cand.len() <= 2 {
+        let reach = left.iter().filter(|i| !cand.contains(i)).fold(f32::MIN, |m, &i| m.max(segs[i].x1));
+        if stray(&cand, &|i| segs[i].x0 >= reach) {
+            return true;
+        }
     }
     let edge = median(right.iter().map(|&i| segs[i].x0).collect());
-    let cand: Vec<usize> = right.iter().copied().filter(|&i| segs[i].x1 < edge && !has(ll, segs[i].line) && alone(right, i)).collect();
+    let cand: Vec<usize> = right.iter().copied().filter(|&i| segs[i].x1 < edge && !has(ll, segs[i].line) && alone(rl, i)).collect();
+    if cand.len() > 2 {
+        return false;
+    }
     let reach = right.iter().filter(|i| !cand.contains(i)).fold(f32::MAX, |m, &i| m.min(segs[i].x0));
     stray(&cand, &|i| segs[i].x1 <= reach)
 }
@@ -520,21 +559,43 @@ fn row_anchored(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], 
 }
 
 /// Share of a side's segments that have another line of the side right above
-/// or below them.
+/// or below them (within 2.5 em, overlapping in x).
 fn stacked(segs: &[Seg], side: &[usize]) -> f32 {
+    // segments by line, each line left to right; segments of a line never overlap
     let mut v: Vec<usize> = side.to_vec();
-    v.sort_by(|&a, &b| segs[b].y.total_cmp(&segs[a].y));
+    v.sort_by(|&a, &b| segs[a].line.cmp(&segs[b].line).then(segs[a].x0.total_cmp(&segs[b].x0)));
+    let big = v.iter().fold(0.0f32, |m, &i| m.max(segs[i].size));
+    let mut lines: Vec<(usize, usize, f32, f32)> = Vec::new(); // range into v, highest and lowest y
+    for (k, &i) in v.iter().enumerate() {
+        match lines.last_mut() {
+            Some(l) if segs[v[l.0]].line == segs[i].line => {
+                l.1 = k + 1;
+                l.2 = l.2.max(segs[i].y);
+                l.3 = l.3.min(segs[i].y);
+            }
+            _ => lines.push((k, k + 1, segs[i].y, segs[i].y)),
+        }
+    }
     let mut hit = vec![false; v.len()];
-    for i in 0..v.len() {
-        let p = &segs[v[i]];
-        for j in i + 1..v.len() {
-            let q = &segs[v[j]];
-            if p.y - q.y > 2.5 * p.size.max(q.size) {
+    for a in 0..lines.len() {
+        // lines go top to bottom: stop once they are too far below
+        for b in a + 1..lines.len() {
+            if lines[a].3 - lines[b].2 > 2.5 * big {
                 break;
             }
-            if p.line != q.line && p.x0 < q.x1 && q.x0 < p.x1 {
-                hit[i] = true;
-                hit[j] = true;
+            // walk both lines left to right, visiting every overlapping pair
+            let (mut p, mut q) = (lines[a].0, lines[b].0);
+            while p < lines[a].1 && q < lines[b].1 {
+                let (s, t) = (&segs[v[p]], &segs[v[q]]);
+                if s.x0 < t.x1 && t.x0 < s.x1 && (s.y - t.y).abs() <= 2.5 * s.size.max(t.size) {
+                    hit[p] = true;
+                    hit[q] = true;
+                }
+                if s.x1 < t.x1 {
+                    p += 1;
+                } else {
+                    q += 1;
+                }
             }
         }
     }
@@ -577,7 +638,13 @@ fn flush_right(lines: &[SideLine], med: f32) -> bool {
     if hi - lo > 0.3 * med {
         return false;
     }
-    let most = lines.iter().map(|l| lines.iter().filter(|m| (m.2 - l.2).abs() <= 0.1 * med).count()).max().unwrap_or(0);
+    let mut lefts: Vec<f32> = lines.iter().map(|l| l.2).collect();
+    lefts.sort_by(f32::total_cmp);
+    let near = |x: f32| {
+        let (lo, hi) = (x - 0.1 * med, x + 0.1 * med);
+        lefts.partition_point(|&v| v < lo)..lefts.partition_point(|&v| v <= hi)
+    };
+    let most = lefts.iter().map(|&x| near(x).len()).max().unwrap_or(0);
     2 * most < lines.len()
 }
 
@@ -1415,6 +1482,54 @@ mod tests {
         assert_eq!(layout(&page_of(&[tiny])), "tiny line 1\ntiny line 2\ntiny line 3\ntiny line 4");
         let col = |tag: &str, x: f32| -> Vec<(String, f32, f32, f32)> { (0..6).map(|i| (format!("{tag}{} aaaa bbbb cccc dddd eeee ffff gggg hhhh", i + 1), x, 700.0 - 0.6 * i as f32, 0.5)).collect() };
         assert_eq!(layout(&page_of(&[col("L", 50.0), col("R", 80.0)])), format!("{}\n{}", col_text("L", 6), col_text("R", 6)));
+    }
+
+    /// Layout time grows about linearly: pages of many runs in shapes that
+    /// make every gap a candidate cut, or every line a neighbour of the next,
+    /// finish in well under the bound even in a debug build.
+    #[test]
+    fn large_pages_lay_out_fast() {
+        let timed = |name: &str, p: PageRuns| {
+            let t = std::time::Instant::now();
+            let text = layout(&p);
+            let took = t.elapsed();
+            assert!(!text.is_empty());
+            assert!(took < std::time::Duration::from_secs(4), "{name}: {} runs took {took:?}", p.runs.len());
+        };
+        // one line per run, stepping through 400 x positions
+        let mut p = PageRuns::default();
+        for i in 0..10_000 {
+            let t = format!("t{i} aaaa bbbb");
+            let x = (i % 400) as f32 * 90.0;
+            push(&mut p, &t, x, -12.0 * i as f32, x + t.len() as f32 * 5.0, -12.0 * i as f32, 10.0);
+        }
+        timed("staircase", p);
+        // three very long lines of wide separated segments
+        let mut p = PageRuns::default();
+        for i in 0..5_000 {
+            for k in 0..3 {
+                let x = i as f32 * 100.0;
+                push(&mut p, "s aaaa bbbb cc", x, 700.0 - 12.0 * k as f32, x + 70.0, 700.0 - 12.0 * k as f32, 10.0);
+            }
+        }
+        timed("three long lines", p);
+        // two long adjacent lines of 10pt runs and raised 7pt runs
+        let mut p = PageRuns::default();
+        for i in 0..10_000 {
+            let x = i as f32 * 20.0;
+            push(&mut p, "ab", x, 700.0, x + 10.0, 700.0, 10.0);
+            push(&mut p, "cd", x + 5.0, 704.0, x + 12.0, 704.0, 7.0);
+        }
+        timed("two long lines", p);
+        // a label and a flush-right value on every line
+        let mut p = PageRuns::default();
+        for i in 0..10_000 {
+            let y = -14.0 * i as f32;
+            let (label, value) = (format!("row {i} label text"), format!("d {}", i % 97));
+            push(&mut p, &label, 50.0, y, 50.0 + label.len() as f32 * 5.0, y, 10.0);
+            push(&mut p, &value, 560.0 - value.len() as f32 * 5.0, y, 560.0, y, 10.0);
+        }
+        timed("flush-right values", p);
     }
 
     /// Guard: empty page, one word, runs of only spaces, runs with broken coordinates.
