@@ -291,6 +291,52 @@ mod tests {
         });
     }
 
+    /// The reference with the lines of the blocks `moved` names taken out and
+    /// put back just before the line that starts with key `before`. None if
+    /// the page has no such line or nothing to move.
+    fn reference_moved(p: &Page, moved: &[&str], before: &str) -> Option<String> {
+        let reference = p.reference();
+        let (take, keep): (Vec<&str>, Vec<&str>) = reference.lines().partition(|l| moved.contains(&block_name(l).as_str()));
+        let at = keep.iter().position(|l| l.starts_with(before))?;
+        if take.is_empty() {
+            return None;
+        }
+        let out: Vec<&str> = keep[..at].iter().chain(take.iter()).chain(keep[at..].iter()).copied().collect();
+        Some(out.join("\n"))
+    }
+
+    /// The pages of one family, from its seed.
+    fn pages_of(id: &str) -> impl Iterator<Item = Page> {
+        let f = FAMILIES.iter().find(|f| f.id == id).expect("family");
+        let mut rng = Rng(f.seed);
+        (0..LABEL_PAGES).map(move |_| (f.generate)(&mut rng))
+    }
+
+    /// Readings that are as right as the reference: each (family, blocks moved,
+    /// key they go before) must score zero wherever the page has them.
+    #[test]
+    fn other_right_readings_score_zero() {
+        let cases: &[(&str, &[&str], &str)] = &[
+            // the footnote at the foot of the left column, read where it sits
+            ("paper", &["FN"], "R1_"),
+        ];
+        let mut failures = Vec::new();
+        for &(id, moved, before) in cases {
+            let (mut tried, mut bad) = (0, 0);
+            for p in pages_of(id) {
+                let Some(out) = reference_moved(&p, moved, before) else { continue };
+                tried += 1;
+                if crate::score_page(&p, &out).total() > 0 {
+                    bad += 1;
+                }
+            }
+            if tried == 0 || bad > 0 {
+                failures.push(format!("{id}: {moved:?} before {before}: {bad} of {tried} pages score above zero"));
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+
     #[test]
     fn generators_are_deterministic() {
         for f in FAMILIES {

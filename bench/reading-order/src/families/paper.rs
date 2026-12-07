@@ -4,7 +4,25 @@ use crate::page::*;
 use crate::rng::Rng;
 
 pub fn generate(rng: &mut Rng) -> Page {
-    gen_paper(rng).into()
+    let mut page: Page = gen_paper(rng).into();
+    if let Some(t) = footnote_in_place(&page.truths[0]) {
+        page.truths.push(t);
+    }
+    page
+}
+
+/// On a two-column page the footnote sits at the foot of the left column.
+/// Read where it sits (left column, footnote, right column) is as right as
+/// read after the body, the way `prose-columns` reads a smaller line at the
+/// foot of a column. None on a page without both.
+fn footnote_in_place(t: &Truth) -> Option<Truth> {
+    let fc = t.chains.iter().position(|c| c.first().is_some_and(|(k, _)| k == "FN0_"))?;
+    let at = t.chains[0].iter().position(|(k, _)| k == "R1_")?;
+    let mut t = t.clone();
+    let footnote = t.chains.remove(fc);
+    t.chains[0].splice(at..at, footnote);
+    t.ordered.retain(|o| o.last().is_none_or(|k| k != "FN0_"));
+    Some(t)
 }
 
 fn gen_paper(rng: &mut Rng) -> GenPage {
@@ -64,8 +82,8 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
     let top = y;
     let bottom = 90.0f32;
     let rows = ((top - bottom) / pitch) as usize;
-    // the footnote of the left column is pushed after both columns: read
-    // between them it would split the text that runs on into the right column
+    // the footnote of the left column is pushed after both columns; the
+    // second truth (footnote_in_place) also accepts it between them
     let mut footnote_at = None;
     if two_col {
         let xs = [50.0f32, 320.0];
