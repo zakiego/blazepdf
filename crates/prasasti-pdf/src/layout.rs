@@ -826,11 +826,56 @@ fn horizontal_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>) -> Option<(V
             None => vertical_cut(segs, band, bans, 2).is_some_and(|cut| !part_of_entries(segs, &sorted, band, cut, 2)),
         };
         if found {
+            let to = heading_under_band(segs, &sorted, &edges, from, to, bans);
             let k = if from > 0 { from } else { to };
             return Some((sorted[..k].to_vec(), sorted[k..].to_vec()));
         }
     }
     None
+}
+
+/// Where a band of columns really ends. Its last piece (the lines after its
+/// last gap) is the heading of the text under the band, not the end of a
+/// column, when it is one or two lines on one side of the cut, no smaller
+/// than the text of that column, nearer to the text under it than to the
+/// lines over it, the text under it is a section of two or more lines and
+/// not a lone footer, and the band still holds columns without it. A
+/// footnote is smaller than its column, so it stays the column's last line.
+fn heading_under_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usize, to: usize, bans: &mut Vec<Ban>) -> usize {
+    let Some(&e) = edges.iter().rev().find(|&&e| e > from && e < to) else {
+        return to;
+    };
+    if to >= sorted.len() {
+        return to;
+    }
+    let Some(cut) = vertical_cut(segs, &sorted[from..to], bans, 2) else {
+        return to;
+    };
+    let piece = &sorted[e..to];
+    let on_left = piece.iter().all(|&i| segs[i].x1 <= cut);
+    if !on_left && !piece.iter().all(|&i| segs[i].x0 >= cut) {
+        return to;
+    }
+    let mut lines: Vec<usize> = piece.iter().map(|&i| segs[i].line).collect();
+    lines.sort_unstable();
+    lines.dedup();
+    if lines.len() > 2 {
+        return to;
+    }
+    let column: Vec<f32> = sorted[from..e].iter().filter(|&&i| if on_left { segs[i].x1 <= cut } else { segs[i].x0 >= cut }).map(|&i| segs[i].size).collect();
+    let size = piece.iter().fold(0.0f32, |m, &i| m.max(segs[i].size));
+    if column.is_empty() || size < 0.95 * median(column) {
+        return to;
+    }
+    let above = segs[sorted[e - 1]].y - segs[sorted[e]].y;
+    let below = segs[sorted[to - 1]].y - segs[sorted[to]].y;
+    let first = &segs[sorted[to]];
+    let section = sorted[to..].iter().find(|&&i| segs[i].line != first.line).is_some_and(|&i| first.y - segs[i].y <= 2.5 * segs[i].size.max(first.size));
+    if below < above && section && vertical_cut(segs, &sorted[from..e], bans, 2).is_some() {
+        e
+    } else {
+        to
+    }
 }
 
 /// Whether the side of `band` with fewer lines at `cut` (the right one on a
@@ -1463,6 +1508,82 @@ mod tests {
             want.extend([bullet.to_string(), bullet.to_string()]);
         }
         assert_eq!(layout(&page_of(&[items])), want.join("\n"));
+    }
+
+    /// A heading at the left under two columns, set closer to the text under
+    /// it than to the columns, comes after the whole right column.
+    #[test]
+    fn heading_under_two_columns_follows_both_columns() {
+        for n in [8, 20] {
+            let y = 700.0 - 12.0 * (n - 1) as f32 - 24.0;
+            let body: Vec<String> = (1..=3).map(|i| format!("B{i} {BODY}")).collect();
+            let mut items = vec![("H1 Next section".to_string(), 60.0, y, 12.0)];
+            items.extend(body.iter().enumerate().map(|(i, b)| (b.clone(), 60.0, y - 18.0 - 12.0 * i as f32, 10.0)));
+            let p = page_of(&[column("L", 60.0, 700.0, n), column("R", 320.0, 700.0, n), items]);
+            assert_eq!(layout(&p), format!("{}\n{}\nH1 Next section\n{}", col_text("L", n), col_text("R", n), body.join("\n")), "{n} lines per column");
+        }
+    }
+
+    /// A CV page: `before` dated entries (a date over a place set flush right,
+    /// two long bullets), a skills block of four rows in two columns, an
+    /// optional heading, then `after` more entries. Returns the page and the
+    /// expected text.
+    fn entries_around_skills(before: usize, after: usize, heading_after: bool) -> (PageRuns, String) {
+        let bullet = "- built and shipped the thing for every team in the company and then measured it for a full year afterwards";
+        let mut p = PageRuns::default();
+        let mut want: Vec<String> = Vec::new();
+        let add = |p: &mut PageRuns, t: &str, x: f32, y: f32, size: f32| push(p, t, x, y, x + t.len() as f32 * size * 0.5, y, size);
+        let mut y = 760.0;
+        add(&mut p, "Experience", 51.0, y, 12.0);
+        want.push("Experience".into());
+        y -= 17.0;
+        let entry = |p: &mut PageRuns, want: &mut Vec<String>, y: &mut f32, k: usize| {
+            let (name, date, role, place) = (format!("N{k} Institute of Things"), format!("D{k} 2021 - Present"), format!("T{k} Research Assistant"), format!("P{k} Springfield, Ohio"));
+            add(p, &name, 51.0, *y, 10.0);
+            flush(p, &date, 561.0, *y);
+            add(p, &role, 51.0, *y - 13.0, 10.0);
+            flush(p, &place, 561.0, *y - 13.0);
+            add(p, bullet, 51.0, *y - 26.0, 10.0);
+            add(p, bullet, 51.0, *y - 39.0, 10.0);
+            want.extend([format!("{name} {date}"), format!("{role} {place}"), bullet.into(), bullet.into()]);
+            *y -= 58.0;
+        };
+        for k in 1..=before {
+            entry(&mut p, &mut want, &mut y, k);
+        }
+        y -= 8.0;
+        add(&mut p, "Skills", 51.0, y, 12.0);
+        want.push("Skills".into());
+        y -= 17.0;
+        for i in 1..=4 {
+            add(&mut p, &format!("L{i} left skill with a detail"), 51.0, y, 10.0);
+            add(&mut p, &format!("R{i} right skill with a detail"), 310.0, y, 10.0);
+            y -= 13.0;
+        }
+        want.extend((1..=4).map(|i| format!("L{i} left skill with a detail")));
+        want.extend((1..=4).map(|i| format!("R{i} right skill with a detail")));
+        y -= 14.0;
+        if heading_after {
+            add(&mut p, "Education", 51.0, y, 12.0);
+            want.push("Education".into());
+            y -= 17.0;
+        }
+        for k in before + 1..=before + after {
+            entry(&mut p, &mut want, &mut y, k);
+        }
+        (p, want.join("\n"))
+    }
+
+    /// A heading under a two-column skills block, with an entry under the
+    /// heading, comes after the whole skills block.
+    #[test]
+    fn heading_under_a_skills_block_follows_the_block() {
+        let (p, want) = entries_around_skills(2, 1, true);
+        let out = layout(&p);
+        let skills = want.find("Skills").unwrap();
+        let end = want.find("Education").unwrap() + "Education".len();
+        let part = &want[skills..end];
+        assert!(out.contains(part), "want\n{part}\nin\n{out}");
     }
 
     /// Guard: a full left column beside a right column of only two lines (the
