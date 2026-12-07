@@ -120,11 +120,18 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
                         if ln == 0 && mode == 0 {
                             g.g.l(0, &format!("n{c}s{s}"), 0, 50.0, y, size, NL);
                         }
-                        let same = ln == 0 && mode == 0;
-                        if ln + 1 < lines {
-                            g.j(0, &key, tchars, tx, 561.0, y, size, same);
+                        // on the number's line, or the first line under the heading
+                        let join = if ln == 0 && mode == 0 {
+                            Join::SameLine
+                        } else if ln == 0 && s == 1 && mode == 1 {
+                            NL
                         } else {
-                            g.g.l(0, &key, 14 + rng.below(tchars - 16), tx, y, size, same);
+                            Join::Any
+                        };
+                        if ln + 1 < lines {
+                            g.j(0, &key, tchars, tx, 561.0, y, size, join);
+                        } else {
+                            g.g.l(0, &key, 14 + rng.below(tchars - 16), tx, y, size, join);
                         }
                         last_body = key;
                         y -= pitch;
@@ -200,10 +207,12 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
                         }
                         let key = format!("T{c}w{ln}");
                         let yy = top - pitch * k as f32;
+                        // the first line under the heading starts a new line
+                        let join = if ln == 0 { NL } else { Join::Any };
                         if ln + 1 < lines {
-                            g.j(0, &key, cchars, x, x + colw, yy, size, false);
+                            g.j(0, &key, cchars, x, x + colw, yy, size, join);
                         } else {
-                            g.g.l(0, &key, 8 + rng.below(cchars - 10), x, yy, size, false);
+                            g.g.l(0, &key, 8 + rng.below(cchars - 10), x, yy, size, join);
                         }
                         last_body = key;
                         k += 1;

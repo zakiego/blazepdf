@@ -337,6 +337,71 @@ mod tests {
         });
     }
 
+    /// Two runs drawn one after the other that belong to different chains in
+    /// every truth and sit off one line (half the smaller size apart, or
+    /// more), printed as one line, is wrong whatever their sizes: the last
+    /// letterhead line and a table's header row, a footer and the sidebar's
+    /// last line, a summary row and the header row under it.
+    #[test]
+    fn joining_runs_of_different_chains_scores_above_zero() {
+        every_family(|_, p| {
+            let reference = p.reference();
+            let runs = &p.runs.runs;
+            let chain_of = |t: &crate::page::Truth, i: usize| {
+                let text = run_text(p, i);
+                t.chains
+                    .iter()
+                    .position(|c| c.iter().any(|(k, _)| text.starts_with(k.as_str())))
+            };
+            for at in 1..runs.len() {
+                let (a, b) = (&runs[at - 1], &runs[at]);
+                if (a.y0 - b.y0).abs() < 0.5 * a.size.min(b.size).max(1.0) {
+                    continue;
+                }
+                let apart = p.truths.iter().all(|t| {
+                    let (ca, cb) = (chain_of(t, at - 1), chain_of(t, at));
+                    ca.is_some() && cb.is_some() && ca != cb
+                });
+                if !apart {
+                    continue;
+                }
+                let out = p.reference_joined(at);
+                if out != reference && crate::score_page(p, &out).total() == 0 {
+                    return Err(format!(
+                        "{:?} on the line of {:?} scores zero",
+                        run_text(p, at),
+                        run_text(p, at - 1)
+                    ));
+                }
+            }
+            Ok(())
+        });
+    }
+
+    /// The first line under a clause heading of a contract printed on the
+    /// heading's line is wrong, though both have one size.
+    #[test]
+    fn joining_a_clause_heading_and_the_line_under_it_scores_above_zero() {
+        let mut tried = 0;
+        for p in pages_of("contract").take(LABEL_PAGES) {
+            let reference = p.reference();
+            for at in 1..p.runs.runs.len() {
+                let (a, b) = (run_text(&p, at - 1), run_text(&p, at));
+                if !(a.starts_with('H') && b.starts_with('T')) {
+                    continue;
+                }
+                tried += 1;
+                let out = p.reference_joined(at);
+                assert!(
+                    out == reference || crate::score_page(&p, &out).total() > 0,
+                    "[{}] {b:?} on the line of {a:?} scores zero",
+                    p.cluster
+                );
+            }
+        }
+        assert!(tried > 0);
+    }
+
     /// A run whose words are cut after its key (key kept, text gone) is
     /// wrong: lost text costs even when every key is there. Ten runs a page,
     /// in the order they were drawn; cv's keys are the whole run, so it has

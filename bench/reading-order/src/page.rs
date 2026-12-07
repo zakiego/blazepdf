@@ -428,12 +428,17 @@ impl Page {
 
 impl Page {
     /// The line rules every family gets, written once here rather than by
-    /// each generator: two runs that differ in size and sit on different
-    /// baselines are never one output line when they are neighbours, and the
-    /// first key of a chain never shares a line with the run drawn just above
-    /// it. Neighbours are two keys next to each other in a chain (the later
-    /// one gets the new-line state) or two runs the generator drew one after
-    /// the other (an `apart` pair). Called on every generated page.
+    /// each generator, each an `apart` pair or a new-line state:
+    /// - two keys next to each other in a chain that differ in size and sit
+    ///   on different baselines (the later one gets the new-line state);
+    /// - two runs the generator drew one after the other that differ in size
+    ///   and sit on different baselines, or that belong to different chains
+    ///   and sit off one line (half the smaller size apart or more), whatever
+    ///   their sizes: the last letterhead line and a table's header row, a
+    ///   footer and the sidebar's last line;
+    /// - the first key of a chain and the run drawn just above it.
+    ///
+    /// Called on every generated page.
     pub fn derive_line_rules(&mut self) {
         use std::collections::{HashMap, HashSet};
         let Page { runs, truths, .. } = self;
@@ -468,11 +473,20 @@ impl Page {
         let differ = |a: usize, b: usize| {
             (runs[a].size - runs[b].size).abs() >= 0.01 && (runs[a].y0 - runs[b].y0).abs() >= 0.5
         };
-        // runs drawn one after the other
-        let drawn: Vec<(&str, &str)> = keyed
+        let off_line = |a: usize, b: usize| {
+            (runs[a].y0 - runs[b].y0).abs() >= 0.5 * runs[a].size.min(runs[b].size).max(1.0)
+        };
+        // runs drawn one after the other: their keys, and whether they differ
+        // in size (a pair whatever their chains) or only sit off one line (a
+        // pair when their chains differ)
+        let drawn: Vec<(&str, &str, bool)> = keyed
             .windows(2)
-            .filter(|w| w[0].0 + 1 == w[1].0 && differ(w[0].0, w[1].0))
-            .map(|w| (w[0].1.as_str(), w[1].1.as_str()))
+            .filter(|w| w[0].0 + 1 == w[1].0)
+            .filter_map(|w| {
+                let (a, b) = (w[0].0, w[1].0);
+                let sized = differ(a, b);
+                (sized || off_line(a, b)).then_some((w[0].1.as_str(), w[1].1.as_str(), sized))
+            })
             .collect();
         // the keyed run nearest above run `b` that overlaps it across
         let above = |b: usize| -> Option<&str> {
@@ -499,9 +513,16 @@ impl Page {
                     }
                 }
             }
+            let chain_of: HashMap<&str, usize> = t
+                .chains
+                .iter()
+                .enumerate()
+                .flat_map(|(ci, c)| c.iter().map(move |(k, _)| (k.as_str(), ci)))
+                .collect();
             let mut pairs: Vec<(String, String)> = drawn
                 .iter()
-                .map(|&(a, b)| (a.to_string(), b.to_string()))
+                .filter(|&&(a, b, sized)| sized || chain_of.get(a) != chain_of.get(b))
+                .map(|&(a, b, _)| (a.to_string(), b.to_string()))
                 .collect();
             for c in &t.chains {
                 let Some((first, _)) = c.first() else {
