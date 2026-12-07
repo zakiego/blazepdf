@@ -74,7 +74,8 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
         y -= 18.0;
         let (ax, ach) = if two_col { (50.0f32, 100usize) } else { (110.0, 78) };
         for i in 0..4 + rng.below(8) {
-            g.l(0, &format!("AB{i}"), ach - rng.below(3), ax, y, size, false);
+            // the first line under the heading on a new line
+            g.l(0, &format!("AB{i}"), ach - rng.below(3), ax, y, size, if i == 0 { NL } else { Join::Any });
             y -= pitch;
         }
         y -= 16.0;
@@ -93,8 +94,11 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
             let tag = ["L", "R"][c];
             let fn_rows = if footnote && c == 0 { 4 } else { 0 };
             let n_rows = if c == 1 && rng.below(3) == 0 { rows - rng.below(rows / 2) } else { rows - fn_rows };
+            // a heading and the first line under it each start a line
+            let mut under_heading = false;
             if c == 0 && !abstract_wide {
                 g.l(0, "AH", 8, xs[0], top, 11.0, false);
+                under_heading = true;
                 k += 2;
             }
             while k < n_rows {
@@ -103,12 +107,13 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
                 if rng.below(14) == 0 && k + 3 < n_rows && k > 0 {
                     // section heading
                     k += 1;
-                    g.l(0, &key, 12 + rng.below(12), xs[c], top - pitch * k as f32 + 2.0, 12.0, false);
+                    g.l(0, &key, 12 + rng.below(12), xs[c], top - pitch * k as f32 + 2.0, 12.0, NL);
+                    under_heading = true;
                     k += 1;
                     continue;
                 }
                 let ch = if rng.below(9) == 0 { 10 + rng.below(30) } else { 48 - rng.below(3) };
-                g.l(0, &key, ch, xs[c], top - pitch * k as f32, size, false);
+                g.l(0, &key, ch, xs[c], top - pitch * k as f32, size, if std::mem::take(&mut under_heading) { NL } else { Join::Any });
                 k += 1;
             }
             if fn_rows > 0 {
@@ -123,16 +128,18 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
     } else {
         let mut k = 0usize;
         let mut i = 0;
+        let mut under_heading = false;
         while k < rows.min(30 + rng.below(20)) {
             i += 1;
             let key = format!("L{i}");
             if rng.below(12) == 0 && k > 0 {
                 k += 1;
-                g.l(0, &key, 12 + rng.below(12), 110.0, top - pitch * k as f32 + 2.0, 12.0, false);
+                g.l(0, &key, 12 + rng.below(12), 110.0, top - pitch * k as f32 + 2.0, 12.0, NL);
+                under_heading = true;
                 k += 1;
                 continue;
             }
-            g.l(0, &key, if rng.below(9) == 0 { 10 + rng.below(50) } else { 78 - rng.below(3) }, 110.0, top - pitch * k as f32, size, false);
+            g.l(0, &key, if rng.below(9) == 0 { 10 + rng.below(50) } else { 78 - rng.below(3) }, 110.0, top - pitch * k as f32, size, if std::mem::take(&mut under_heading) { NL } else { Join::Any });
             k += 1;
         }
         if footnote {
@@ -144,15 +151,20 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
         let pg = g.chain();
         g.l_box(pg, "PG1", 1, 303.0, 50.0, 10.0, false);
     }
-    // the title, then the authors row by row and left to right, then the body
+    // the title, then the authors row by row and left to right, then the
+    // body; the title, the authors and the body each start a line
     let mut prev = g.last(tc);
-    for &ac in &author_chains {
+    for (n, &ac) in author_chains.iter().enumerate() {
         let first = g.chains[ac][0].0.trim_end_matches('_').to_string();
         g.order(&prev, &first);
+        if n == 0 {
+            g.apart(&prev, &first);
+        }
         prev = g.last(ac);
     }
     let body_start = g.chains[0][0].0.trim_end_matches('_').to_string();
     g.order(&prev, &body_start);
+    g.apart(&prev, &body_start);
     // a footnote after the body
     if g.chains.iter().flatten().any(|(k, _)| k == "FN0_") {
         let body_end = g.last(0);

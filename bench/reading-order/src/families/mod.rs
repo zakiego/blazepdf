@@ -98,7 +98,7 @@ mod tests {
                         }
                     }
                 }
-                for k in t.groups.iter().chain(t.ordered.iter()).flatten() {
+                for k in t.groups.iter().chain(t.ordered.iter()).flatten().chain(t.apart.iter().flat_map(|(a, b)| [a, b])) {
                     if !keys.contains(&k.as_str()) {
                         return Err(format!("unknown key {k}"));
                     }
@@ -151,11 +151,12 @@ mod tests {
         });
     }
 
-    /// Families of prose only: wrapped lines may be joined.
-    const PROSE: &[&str] = &["prose-columns", "scan-skew", "paper", "newsletter", "poster", "cards"];
+    /// Families of plain prose: wrapped lines may be joined, and a page can
+    /// be nothing but wrapped lines.
+    const PROSE: &[&str] = &["prose-columns", "scan-skew"];
 
-    /// Every other family has rows (a table, a form, a list): the page on
-    /// one line is wrong.
+    /// Every other family has rows (a table, a form, a list), headings over
+    /// text, or cards: the page on one line is wrong.
     #[test]
     fn page_on_one_line_scores_above_zero() {
         every_family(|f, p| {
@@ -164,6 +165,26 @@ mod tests {
             } else {
                 Err("the page on one line scores zero".to_string())
             }
+        });
+    }
+
+    /// A row of boxes (a group) printed on the line of the row above it is
+    /// wrong: for each group, the line that starts with its first key joined
+    /// to the line before it.
+    #[test]
+    fn rows_on_the_line_above_score_above_zero() {
+        every_family(|_, p| {
+            let reference = p.reference();
+            let lines: Vec<&str> = reference.lines().collect();
+            for g in &p.truths[0].groups {
+                let Some(head) = g.first() else { continue };
+                let Some(at) = lines.iter().position(|l| l.starts_with(head.as_str())).filter(|&i| i > 0) else { continue };
+                let out = format!("{}\n{} {}\n{}", lines[..at - 1].join("\n"), lines[at - 1], lines[at], lines[at + 1..].join("\n"));
+                if crate::score_page(p, &out).total() == 0 {
+                    return Err(format!("the row of {head} on the line above scores zero"));
+                }
+            }
+            Ok(())
         });
     }
 
@@ -177,6 +198,24 @@ mod tests {
             } else {
                 Err("the page printed twice scores zero".to_string())
             }
+        });
+    }
+
+    /// Every truth's own chains, in the order their first keys were drawn,
+    /// score zero: no constraint makes an accepted reading unreachable.
+    #[test]
+    fn every_truth_scores_zero_in_its_own_order() {
+        every_family(|_, p| {
+            let (map, _) = key_runs(p);
+            for (ti, t) in p.truths.iter().enumerate() {
+                let mut order: Vec<usize> = (0..t.chains.len()).filter(|&c| !t.chains[c].is_empty()).collect();
+                order.sort_by_key(|&c| map[t.chains[c][0].0.as_str()]);
+                let s = crate::score_page(p, &render_truth(p, ti, &order));
+                if s.total() > 0 {
+                    return Err(format!("truth {ti}: {s:?}"));
+                }
+            }
+            Ok(())
         });
     }
 
@@ -226,7 +265,12 @@ mod tests {
     /// The chains of the first truth in `order`, each chain read the way its
     /// flags say, then every run without a key.
     fn render(p: &Page, order: &[usize]) -> String {
-        let t = &p.truths[0];
+        render_truth(p, 0, order)
+    }
+
+    /// The same for truth `ti`.
+    fn render_truth(p: &Page, ti: usize, order: &[usize]) -> String {
+        let t = &p.truths[ti];
         let (map, unkeyed) = key_runs(p);
         let mut parts = Vec::new();
         for &c in order {

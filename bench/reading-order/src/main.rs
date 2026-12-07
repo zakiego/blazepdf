@@ -198,6 +198,9 @@ fn show(buf: &mut String, f: &Family, p: &Page, out: Option<&str>, s: Score) {
         for o in &t.ordered {
             let _ = writeln!(buf, "  ordered: {}", o.join(" < "));
         }
+        for (a, b) in &t.apart {
+            let _ = writeln!(buf, "  apart: {a} / {b}");
+        }
     }
     let _ = writeln!(buf);
 }

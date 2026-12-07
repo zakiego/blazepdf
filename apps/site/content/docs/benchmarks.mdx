@@ -33,7 +33,7 @@ The test files and the scoring come from [pdf-bench](https://pdf-bench.zakiego.c
 
 ## Reading order
 
-Each layout family is 20,000 generated pages, and the generator writes down the order a reader expects for each one. A page counts as wrong when any two pieces that belong together come out apart, when any text is missing or printed twice, or when two rows of a table, a form or a list run together on one line. The second column reads the same pages top to bottom, left to right, which is the floor any reader should beat. GitHub Actions, Linux x86_64 ([CI run 47847555278](https://github.com/zakiego/prasasti/actions/runs/47847555278)), both columns from that run.
+Each layout family is 20,000 generated pages, and the generator writes down the order a reader expects for each one. A page counts as wrong when any two pieces that belong together come out apart, when any text is missing or printed twice, or when two rows of a table, a form or a list, two cards, or a heading and the text under it run together on one line. The second column reads the same pages top to bottom, left to right, which is the floor any reader should beat. GitHub Actions, Linux x86_64 ([CI run 47847555278](https://github.com/zakiego/prasasti/actions/runs/47847555278)), both columns from that run.
 
 | Layout | What the page looks like | Pages with a mistake | Read top to bottom |
 |---|---|---|---|

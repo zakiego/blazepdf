@@ -3,7 +3,9 @@
 //! Every scored run starts with a unique key ("A12_"). A page lists chains of
 //! keys in the order a reader expects, plus groups (keys that must come out
 //! together, in any order) and ordered lists (keys that must come out in that
-//! order, not necessarily next to each other). A key in a chain also says how
+//! order, not necessarily next to each other), and pairs of keys that must
+//! come out on different lines (two rows, a heading and the text under it).
+//! A key in a chain also says how
 //! it sits against the key before it: anywhere, on the same output line, or on
 //! a new line (the next row of a table, a form or a list).
 
@@ -48,6 +50,9 @@ pub struct Truth {
     pub groups: Vec<Vec<String>>,
     /// Keys that must come out in this order, not necessarily adjacent.
     pub ordered: Vec<Vec<String>>,
+    /// Pairs of keys that must come out on different lines: a row and the
+    /// next row of boxes, a title and what follows it, two cards.
+    pub apart: Vec<(String, String)>,
 }
 
 /// One generated page: the runs a PDF would give, and the accepted orders.
@@ -105,13 +110,18 @@ pub struct GenPage {
     pub chains: Vec<Vec<(String, Join)>>,
     pub groups: Vec<Vec<String>>,
     pub ordered: Vec<Vec<String>>,
+    pub apart: Vec<(String, String)>,
     pub cluster: String,
     pub desc: String,
 }
 
 impl GenPage {
     pub fn new() -> Self {
-        GenPage { p: PageRuns::default(), chains: vec![Vec::new()], groups: Vec::new(), ordered: Vec::new(), cluster: String::new(), desc: String::new() }
+        GenPage { p: PageRuns::default(), chains: vec![Vec::new()], groups: Vec::new(), ordered: Vec::new(), apart: Vec::new(), cluster: String::new(), desc: String::new() }
+    }
+    /// Keys `a` and `b` must come out on different lines. Bare keys, without the underscore.
+    pub fn apart(&mut self, a: &str, b: &str) {
+        self.apart.push((format!("{a}_"), format!("{b}_")));
     }
     /// Key `a` must come out before key `b`. Both are bare keys, without the underscore.
     pub fn order(&mut self, a: &str, b: &str) {
@@ -251,7 +261,7 @@ impl Page {
 
 impl From<GenPage> for Page {
     fn from(g: GenPage) -> Self {
-        Page { runs: g.p, truths: vec![Truth { chains: g.chains, groups: g.groups, ordered: g.ordered }], cluster: g.cluster, desc: g.desc }
+        Page { runs: g.p, truths: vec![Truth { chains: g.chains, groups: g.groups, ordered: g.ordered, apart: g.apart }], cluster: g.cluster, desc: g.desc }
     }
 }
 

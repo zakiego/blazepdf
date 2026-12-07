@@ -27,11 +27,16 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
     let mut y = 712.0f32;
     let mut first: Option<String> = None;
     let mut prev_row: Option<String> = None;
+    // the keys of the row above: the next row starts on a new line
+    let mut prev_line: Vec<String> = Vec::new();
     let mut kinds = [false; 3];
     let mut n = 0;
-    let link = |g: &mut Gen5, key: &str, prev_row: &mut Option<String>, first: &mut Option<String>| {
+    let link = |g: &mut Gen5, key: &str, prev_row: &mut Option<String>, first: &mut Option<String>, prev_line: &[String]| {
         if let Some(p) = prev_row.as_ref() {
             g.order(p, key);
+        }
+        for x in prev_line {
+            g.g.apart(x, key);
         }
         if first.is_none() {
             *first = Some(key.to_string());
@@ -41,7 +46,8 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
     for s in 0..sections {
         let pc = g.g.chain();
         g.g.l(pc, &format!("P{s}"), 26 + rng.below(30), 40.0, y, 10.0, false);
-        link(&mut g, &format!("P{s}"), &mut prev_row, &mut first);
+        link(&mut g, &format!("P{s}"), &mut prev_row, &mut first, &prev_line);
+        prev_line = vec![format!("P{s}")];
         y -= 18.0;
         let kind = rng.below(3);
         kinds[kind] = true;
@@ -53,15 +59,18 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
             n += 1;
             g.g.l(ck, &format!("K{n}"), 14, 40.0, y, 9.0, NL);
             let mut x = 150.0f32;
+            let mut line = vec![format!("K{n}")];
             for o in 0..3 + rng.below(2) {
                 let chars = 8 + rng.below(10);
                 if x + chars as f32 * 4.5 > 572.0 {
                     break;
                 }
                 g.g.l(ck, &format!("k{n}o{o}"), chars, x, y, 9.0, true);
+                line.push(format!("k{n}o{o}"));
                 x += chars as f32 * 4.5 + rng.range(18.0, 34.0);
             }
-            link(&mut g, &format!("K{n}"), &mut prev_row, &mut first);
+            link(&mut g, &format!("K{n}"), &mut prev_row, &mut first, &prev_line);
+            prev_line = line;
             y -= 20.0;
         }
         if kind != 1 {
@@ -98,10 +107,11 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
                     x += w;
                 }
                 g.groups.push(group);
+                link(&mut g, &head, &mut prev_row, &mut first, &prev_line);
+                prev_line = labels.iter().chain(values.iter()).map(|k| k.trim_end_matches('_').to_string()).collect();
                 // labels left to right and values left to right, in either reading
                 g.ordered.push(labels);
                 g.ordered.push(values);
-                link(&mut g, &head, &mut prev_row, &mut first);
                 y -= box_h;
             }
         } else {
@@ -109,15 +119,18 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
             let lc = pc;
             for row in 0..4 + rng.below(7) {
                 n += 1;
+                let mut line = vec![format!("u{n}"), format!("t{n}"), format!("r{n}")];
                 g.g.l(lc, &format!("u{n}"), 0, 40.0, y, 9.0, NL);
                 g.g.l(lc, &format!("t{n}"), 20 + rng.below(58), 64.0, y, 9.0, true);
                 g.g.l(lc, &format!("r{n}"), 0, 474.0, y, 7.0, true);
                 if rng.below(3) != 0 {
                     g.g.r(lc, &format!("a{n}"), 6 + rng.below(4), 568.0, y, 9.0, true);
+                    line.push(format!("a{n}"));
                 }
                 if row == 0 {
-                    link(&mut g, &format!("u{n}"), &mut prev_row, &mut first);
+                    link(&mut g, &format!("u{n}"), &mut prev_row, &mut first, &prev_line);
                 }
+                prev_line = line;
                 y -= item_pitch;
             }
             y -= 6.0;
@@ -136,6 +149,9 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
         y -= 8.0;
         g.g.l(ic, "IH", 20, 40.0, y, 10.0, false);
         g.order(prev_row.as_ref().unwrap(), "IH");
+        for x in &prev_line {
+            g.g.apart(x, "IH");
+        }
         y -= 14.0;
         let rows = (((y - 70.0) / 9.5) as usize).min(6 + rng.below(20));
         if bottom_mode == 1 {
@@ -162,8 +178,12 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
         g.g.c(f, "FB", 15, 330.0, 36.0, 7.0, true);
         g.g.r(f, "FC", 22, 572.0, 36.0, 8.0, true);
         g.order(prev_row.as_ref().unwrap(), "FA");
+        for x in &prev_line {
+            g.g.apart(x, "FA");
+        }
         if let Some(end) = &instructions_end {
             g.order(end, "FA");
+            g.g.apart(end, "FA");
         }
     }
     g

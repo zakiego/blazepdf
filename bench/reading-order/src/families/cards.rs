@@ -35,7 +35,8 @@ fn gen_cards(rng: &mut Rng) -> GenPage {
             let y = 700.0 - card as f32 * (k as f32 * pitch + gap);
             for ln in 0..k {
                 i += 1;
-                g.l(0, &format!("{}{}", tags[c], i), cmax * 2 / 3 + rng.below(cmax / 3), x0s[c], y - ln as f32 * pitch, size, false);
+                // every card starts a line
+                g.l(0, &format!("{}{}", tags[c], i), cmax * 2 / 3 + rng.below(cmax / 3), x0s[c], y - ln as f32 * pitch, size, if ln == 0 { NL } else { Join::Any });
             }
         }
     }

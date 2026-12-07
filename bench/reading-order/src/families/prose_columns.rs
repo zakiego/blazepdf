@@ -31,6 +31,8 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
     }
     let tags = ["A", "B", "C"];
     let mut lowest = top;
+    // the first line under the running header or a heading starts a line
+    let mut under_heading = header;
     for c in 0..ncols {
         let shift = if same_grid || c == 0 { 0.0 } else { rng.range(0.5, pitch - 0.5) };
         let grid = |k: f32| top - shift - pitch * k;
@@ -67,7 +69,8 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
                         k += 2.0 + off(rng);
                         let cc = 12 + rng.below(10);
                         let w = cc as f32 * size * 0.5;
-                        g.l(0, &key, cc, x0s[c] + (colw - w) / 2.0, grid(k), size, false);
+                        g.l(0, &key, cc, x0s[c] + (colw - w) / 2.0, grid(k), size, NL);
+                        under_heading = true;
                         i += 1;
                         k += 2.0;
                         k = k.ceil();
@@ -105,7 +108,7 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
                         continue;
                     }
                     6 => {
-                        g.l(0, &key, ch, x0s[c], grid(k), size, false);
+                        g.l(0, &key, ch, x0s[c], grid(k), size, if std::mem::take(&mut under_heading) { NL } else { Join::Any });
                         i += 1;
                         k += 1.0;
                         if i < n {
@@ -134,7 +137,7 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
                     _ => {}
                 }
             }
-            g.l(0, &key, ch, x0s[c], grid(k), size, false);
+            g.l(0, &key, ch, x0s[c], grid(k), size, if std::mem::take(&mut under_heading) { NL } else { Join::Any });
             i += 1;
             k += 1.0;
             if feature == 8 && rng.below(5) == 0 {
@@ -145,7 +148,7 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
     }
     let bottom = lowest - pitch * 2.5;
     if footer {
-        g.l(0, "F0", 100, 50.0, bottom, size, false);
+        g.l(0, "F0", 100, 50.0, bottom, size, NL);
     }
     if page_no {
         let pg = g.chain();

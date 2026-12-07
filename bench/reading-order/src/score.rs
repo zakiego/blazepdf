@@ -9,7 +9,8 @@ pub struct Score {
     /// Chain pairs that don't follow each other, or aren't on the same line,
     /// or on different lines, when they must be.
     pub breaks: usize,
-    /// Groups that were split and ordered pairs that came out reversed.
+    /// Groups that were split, ordered pairs that came out reversed, and
+    /// pairs that must be on different lines but share one.
     pub extra: usize,
     /// Scored keys that are not in the output.
     pub missing: usize,
@@ -63,7 +64,7 @@ pub fn order_score(out: &str, chains: &[Vec<(String, Join)>]) -> (usize, usize) 
     (breaks, missing)
 }
 
-/// Chains, then groups and ordered lists, against one truth.
+/// Chains, then groups, ordered lists and pairs on different lines, against one truth.
 pub fn score(out: &str, t: &Truth) -> Score {
     let (breaks, missing) = order_score(out, &t.chains);
     let mut pos: Vec<(usize, &str)> = Vec::new();
@@ -97,6 +98,13 @@ pub fn score(out: &str, t: &Truth) -> Score {
                 if a > b {
                     extra += 1;
                 }
+            }
+        }
+    }
+    for (a, b) in &t.apart {
+        if let (Some(i), Some(j)) = (out.find(a.as_str()), out.find(b.as_str())) {
+            if !out[i.min(j)..i.max(j)].contains('\n') {
+                extra += 1;
             }
         }
     }

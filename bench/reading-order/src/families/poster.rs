@@ -25,9 +25,10 @@ fn gen_poster(rng: &mut Rng) -> Gen5 {
         g.g.c(0, &format!("TI{i}"), 30 + rng.below(20), w / 2.0, y, 96.0, false);
         y -= 120.0;
     }
-    g.g.c(0, "AU", 50 + rng.below(40), w / 2.0, y, 48.0, false);
+    // the authors and their affiliations each start a line
+    g.g.c(0, "AU", 50 + rng.below(40), w / 2.0, y, 48.0, NL);
     y -= 60.0;
-    g.g.c(0, "AF", 60 + rng.below(50), w / 2.0, y, 36.0, false);
+    g.g.c(0, "AF", 60 + rng.below(50), w / 2.0, y, 36.0, NL);
     y -= rng.range(90.0, 160.0);
     let top = y;
     let bottom = if footer { 260.0 } else { 160.0 };
@@ -38,19 +39,21 @@ fn gen_poster(rng: &mut Rng) -> Gen5 {
         while y > bottom + pitch * 6.0 {
             b += 1;
             let hk = format!("c{c}h{b}");
+            // a heading and the first line under it each start a line
             if centred_heads {
-                g.g.c(0, &hk, 10 + rng.below(16), x + colw / 2.0, y, size * 1.5, false);
+                g.g.c(0, &hk, 10 + rng.below(16), x + colw / 2.0, y, size * 1.5, NL);
             } else {
-                g.g.l(0, &hk, 10 + rng.below(16), x, y, size * 1.5, false);
+                g.g.l(0, &hk, 10 + rng.below(16), x, y, size * 1.5, NL);
             }
             y -= if same_grid { pitch * 2.0 } else { pitch * 1.6 };
             let kind = rng.below(4);
             let mut ln = 0;
-            let line = |g: &mut Gen5, y: &mut f32, key: String, kind: usize, lastl: bool, rng: &mut Rng| {
+            let line = |g: &mut Gen5, y: &mut f32, key: String, kind: usize, lastl: bool, first: bool, rng: &mut Rng| {
+                let join = if first { NL } else { Join::Any };
                 match kind {
-                    1 => g.g.l(0, &key, chars * 3 / 10 + rng.below(chars * 6 / 10), x + size * 1.2, *y, size, false),
-                    _ if lastl => g.g.l(0, &key, chars / 5 + rng.below(chars * 3 / 5), x, *y, size, false),
-                    _ => g.j(0, &key, chars, x, x + colw, *y, size, false),
+                    1 => g.g.l(0, &key, chars * 3 / 10 + rng.below(chars * 6 / 10), x + size * 1.2, *y, size, join),
+                    _ if lastl => g.g.l(0, &key, chars / 5 + rng.below(chars * 3 / 5), x, *y, size, join),
+                    _ => g.j(0, &key, chars, x, x + colw, *y, size, join),
                 }
                 *y -= pitch;
             };
@@ -64,7 +67,7 @@ fn gen_poster(rng: &mut Rng) -> Gen5 {
                     break;
                 }
                 ln += 1;
-                line(&mut g, &mut y, format!("c{c}b{b}x{ln}"), kind.min(1), i + 1 == lines, rng);
+                line(&mut g, &mut y, format!("c{c}b{b}x{ln}"), kind.min(1), i + 1 == lines, i == 0, rng);
             }
             if kind == 2 && y > bottom + pitch * 12.0 {
                 // a figure: empty space, then a centred caption in smaller text

@@ -39,10 +39,17 @@ fn gen_form(rng: &mut Rng) -> Page {
     // label over value: the chains of the pairs, and per row the (label, value) keys
     let mut pair_chains = Vec::new();
     let mut box_rows: Vec<Vec<(String, String)>> = Vec::new();
+    // the keys of the line above: a heading, a row of boxes, the signature
+    // and the footer start on a new line
+    let mut prev_line: Vec<String> = Vec::new();
     for s in 0..sections {
         let hc = g.chain();
         g.l(hc, &format!("SH{s}"), 14 + rng.below(16), 50.0, y, size + 1.0, false);
         g.order(&prev, &format!("SH{s}"));
+        for x in &prev_line {
+            g.apart(x, &format!("SH{s}"));
+        }
+        prev_line = vec![format!("SH{s}")];
         prev = format!("SH{s}");
         y -= pitch + 2.0;
         let rows = 2 + rng.below(6);
@@ -69,6 +76,7 @@ fn gen_form(rng: &mut Rng) -> Page {
                     y -= pitch;
                 }
                 prev = g.last(hc);
+                prev_line = vec![prev.clone()];
             }
             1 => {
                 for _ in 0..rows {
@@ -84,6 +92,7 @@ fn gen_form(rng: &mut Rng) -> Page {
                     y -= pitch;
                 }
                 prev = g.last(hc);
+                prev_line = vec![prev.clone()];
             }
             _ => {
                 let ncol = 2 + rng.below(2);
@@ -100,6 +109,10 @@ fn gen_form(rng: &mut Rng) -> Page {
                     }
                     let head = row[0].0.trim_end_matches('_').to_string();
                     g.order(&prev, &head);
+                    for x in &prev_line {
+                        g.apart(x, &head);
+                    }
+                    prev_line = row.iter().flat_map(|(lk, vk)| [lk, vk]).map(|k| k.trim_end_matches('_').to_string()).collect();
                     prev = head;
                     // the boxes of a row come out together, in either reading, labels
                     // left to right and values left to right
@@ -125,6 +138,10 @@ fn gen_form(rng: &mut Rng) -> Page {
         g.l(b, "DTv", 14, 410.0, y, size, true);
         g.order(&prev, "SG");
         g.order(&prev, "DT");
+        for x in &prev_line {
+            g.apart(x, "SG");
+            g.apart(x, "DT");
+        }
         // the row left to right
         g.order("SGv", "DT");
     }
@@ -134,9 +151,13 @@ fn gen_form(rng: &mut Rng) -> Page {
         g.l(f, "FL", 24, 50.0, 40.0, 8.0, false);
         g.r(f, "FR", 12, 561.0, 40.0, 8.0, true);
         g.order(&prev, "FL");
+        for x in &prev_line {
+            g.apart(x, "FL");
+        }
         if signed {
             g.order("SG", "FL");
             g.order("DT", "FL");
+            g.apart("DTv", "FL");
         }
     }
     let alt = (!box_rows.is_empty()).then(|| {
@@ -147,7 +168,7 @@ fn gen_form(rng: &mut Rng) -> Page {
             let values = row.iter().enumerate().map(|(i, (_, vk))| (vk.clone(), if i == 0 { NL } else { Join::SameLine }));
             chains.push(labels.chain(values).collect());
         }
-        Truth { chains, groups: g.groups.clone(), ordered: g.ordered.clone() }
+        Truth { chains, groups: g.groups.clone(), ordered: g.ordered.clone(), apart: g.apart.clone() }
     });
     let mut page: Page = g.into();
     page.truths.extend(alt);
