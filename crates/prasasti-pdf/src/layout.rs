@@ -634,8 +634,17 @@ fn row_anchored(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], 
     // Blocks count as few only when the other side has clearly more lines
     // (bullets under a date over a place): two columns of two-line cards
     // have about as many lines on each side.
+    // A date has lines beside it that it has no partner for (bullets, a role
+    // line); two columns of items don't. So when the smaller side is mostly
+    // lines 12 em or wider (items, not dates), it is read as rows only when
+    // the other side has clearly more lines within the smaller side's height.
     let few = blocks.len() >= 2 && blocks.iter().all(|b| b.1 <= 2) && 2 * nl.max(nr) >= 3 * nl.min(nr);
-    if (few || stacked(segs, small) < 0.5) && tight as f32 >= 0.8 * nl.min(nr) as f32 {
+    let sl = if nr <= nl { rl } else { ll };
+    let (top, bottom) = sl.iter().fold((f32::MIN, f32::MAX), |(t, b), l| (t.max(l.1), b.min(l.1)));
+    let beside = other.iter().filter(|l| l.1 <= top + 0.45 * med && l.1 >= bottom - 0.45 * med).count();
+    let wide = sl.iter().filter(|l| l.3 - l.2 >= 12.0 * med).count();
+    let items = 5 * wide >= 4 * sl.len() && 2 * beside < 3 * sl.len();
+    if !items && (few || stacked(segs, small) < 0.5) && tight as f32 >= 0.8 * nl.min(nr) as f32 {
         return Verdict::Rows;
     }
     // short values set flush right against left-aligned text (a right-aligned
@@ -1294,6 +1303,38 @@ mod tests {
             rw.extend([right[i].to_string(), rc]);
         }
         assert_eq!(layout(&page_of(&[items])), format!("{}\n{}", lw.join("\n"), rw.join("\n")));
+    }
+
+    /// Two columns of two-line cards where the right column has fewer cards
+    /// read column by column, not card beside card.
+    #[test]
+    fn two_line_cards_with_a_shorter_last_column() {
+        let mut items: Vec<(String, f32, f32, f32)> = Vec::new();
+        let (mut lw, mut rw) = (Vec::new(), Vec::new());
+        for (x, cards, role, room, want) in [(60.0, 6, "Sales Director", 100, &mut lw), (320.0, 4, "Engineering Lead", 200, &mut rw)] {
+            let tag = if x < 100.0 { "L" } else { "R" };
+            for i in 0..cards {
+                let y = 700.0 - 40.0 * i as f32;
+                let (a, b) = (format!("{tag}{} Person Name, {role}", 2 * i + 1), format!("{tag}{} person@example.com, room {room}", 2 * i + 2));
+                items.extend([(a.clone(), x, y, 10.0), (b.clone(), x, y - 12.0, 10.0)]);
+                want.extend([a, b]);
+            }
+        }
+        assert_eq!(layout(&page_of(&[items])), format!("{}\n{}", lw.join("\n"), rw.join("\n")));
+    }
+
+    /// Two columns of one-line items with a blank line between items (10pt
+    /// on 13pt) read column by column.
+    #[test]
+    fn one_line_items_with_blank_lines_between() {
+        let item = |tag: &str, i: usize| format!("{tag}{} lorem ipsum dolor sit amet consectetur elit", i + 1);
+        let mut items: Vec<(String, f32, f32, f32)> = Vec::new();
+        for i in 0..8 {
+            let y = 700.0 - 26.0 * i as f32;
+            items.extend([(item("L", i), 50.0, y, 10.0), (item("R", i), 320.0, y, 10.0)]);
+        }
+        let want: Vec<String> = (0..8).map(|i| item("L", i)).chain((0..8).map(|i| item("R", i))).collect();
+        assert_eq!(layout(&page_of(&[items])), want.join("\n"));
     }
 
     /// Guard: a full left column beside a right column of only two lines (the
