@@ -188,6 +188,7 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
         }
     }
     // signature blocks
+    let mut sig_ends = Vec::new();
     if sign > 0 {
         y -= pitch * rng.range(1.0, 3.0);
         if rng.below(2) == 0 {
@@ -206,6 +207,7 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
                 g.g.l(ch, &format!("{tag}{i}"), if i == 0 { 20 + rng.below(12) } else { 8 + rng.below(22) }, x, yy, size, false);
             }
             g.order(&last_body, &format!("{tag}0"));
+            sig_ends.push(format!("{tag}{}", n - 1));
         }
         if sign == 1 {
             g.order(&format!("SA{}", n - 1), "SB0");
@@ -219,6 +221,10 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
             g.g.c(f, "FM", 12, 306.0, 40.0, 8.0, true);
             g.g.r(f, "FR", 16, 561.0, 40.0, 8.0, true);
             g.order(&last_body, "FL");
+            // and after the signature blocks
+            for end in &sig_ends {
+                g.order(end, "FL");
+            }
         }
         _ => {}
     }

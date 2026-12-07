@@ -68,6 +68,7 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
                 let pat: &[f32] = pick(rng, &[&[1.0f32][..], &[0.6, 0.4], &[0.5, 0.5], &[0.4, 0.3, 0.3], &[0.5, 0.25, 0.25], &[0.25, 0.25, 0.25, 0.25], &[0.4, 0.2, 0.2, 0.2], &[0.7, 0.3]]);
                 let mut x = 40.0f32;
                 let mut group = Vec::new();
+                let (mut labels, mut values) = (Vec::new(), Vec::new());
                 let mut head = String::new();
                 for &f in pat {
                     let w = 532.0 * f;
@@ -77,6 +78,7 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
                     let bc = g.g.chain();
                     g.g.l(bc, &lk, lc, x + 3.0, y, 7.0, false);
                     group.push(format!("{lk}_"));
+                    labels.push(format!("{lk}_"));
                     if head.is_empty() {
                         head = lk.clone();
                     }
@@ -85,11 +87,15 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
                         let vc2 = g.g.chain();
                         g.g.l(vc2, &vk, vc, x + 3.0, y - 12.0, 10.0, false);
                         group.push(format!("{vk}_"));
+                        values.push(format!("{vk}_"));
                         g.order(&lk, &vk);
                     }
                     x += w;
                 }
                 g.groups.push(group);
+                // labels left to right and values left to right, in either reading
+                g.ordered.push(labels);
+                g.ordered.push(values);
                 link(&mut g, &head, &mut prev_row, &mut first);
                 y -= box_h;
             }
@@ -119,6 +125,7 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
         g.order(k, &f);
     }
     // instructions
+    let mut instructions_end = None;
     if bottom_mode > 0 && y > 150.0 {
         let ic = g.g.chain();
         y -= 8.0;
@@ -142,6 +149,7 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
                 g.j(ic, &format!("IL{i}"), 100, 40.0, 572.0, y - 9.5 * i as f32, 8.0, false);
             }
         }
+        instructions_end = Some(g.g.last(ic));
     }
     if footer {
         let f = g.g.chain();
@@ -149,6 +157,9 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
         g.g.c(f, "FB", 15, 330.0, 36.0, 7.0, true);
         g.g.r(f, "FC", 22, 572.0, 36.0, 8.0, true);
         g.order(prev_row.as_ref().unwrap(), "FA");
+        if let Some(end) = &instructions_end {
+            g.order(end, "FA");
+        }
     }
     g
 }

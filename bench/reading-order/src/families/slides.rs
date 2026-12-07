@@ -70,11 +70,19 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
             }
             let cap = g.chain();
             g.l(cap, "CP", 30 + rng.below(16), 400.0, 84.0, 12.0, false);
+            // the caption after the bullets
+            let bullets_end = g.last(0);
+            g.order(&bullets_end, "CP");
         }
         _ => {
             for (c, &x) in [40.0f32, 260.0, 480.0].iter().enumerate() {
                 let cc = if c == 0 { 0 } else { g.chain() };
                 let tag = ["A", "B", "C"][c];
+                // the cards left to right
+                if c > 0 {
+                    let prev = g.last(cc - 1);
+                    g.order(&prev, &format!("{tag}h"));
+                }
                 g.l(cc, &format!("{tag}h"), 8 + rng.below(6), x, top, 18.0, false);
                 let n = 2 + rng.below(3);
                 for i in 0..n {
@@ -83,8 +91,18 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
             }
         }
     }
+    // the title before everything
+    for c in 1..g.chains.len() {
+        let first = g.chains[c][0].0.trim_end_matches('_').to_string();
+        g.order("TI", &first);
+    }
     match footer {
         1 => {
+            // the footer after every other block
+            for c in 0..g.chains.len() {
+                let end = g.last(c);
+                g.order(&end, "FL");
+            }
             let f = g.chain();
             g.l(f, "FL", 20, 40.0, 20.0, 10.0, false);
             g.c(f, "FC", 24, 360.0, 20.0, 10.0, true);

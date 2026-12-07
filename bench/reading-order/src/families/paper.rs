@@ -28,12 +28,14 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
     g.desc.push_str(&format!(" gap_title {gap_title:.0} gap_authors {gap_authors:.0}"));
     y -= gap_title;
     // author grid: up to three per row, each cell centred
+    let mut author_chains = Vec::new();
     let mut a = 0;
     while a < authors {
         let in_row = (authors - a).min(3);
         let centres: Vec<f32> = (0..in_row).map(|i| 306.0 + (i as f32 - (in_row as f32 - 1.0) / 2.0) * if in_row == 2 { 220.0 } else { 175.0 }).collect();
         for &cx in &centres {
             let ac = g.chain();
+            author_chains.push(ac);
             for ln in 0..cell_lines {
                 let (sz, ch) = match ln {
                     0 => (12.0f32, 10 + rng.below(8)),
@@ -116,5 +118,14 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
     if page_no {
         l(&mut g.p, "1", 303.0, 50.0, 10.0);
     }
+    // the title, then the authors row by row and left to right, then the body
+    let mut prev = g.last(tc);
+    for &ac in &author_chains {
+        let first = g.chains[ac][0].0.trim_end_matches('_').to_string();
+        g.order(&prev, &first);
+        prev = g.last(ac);
+    }
+    let body_start = g.chains[0][0].0.trim_end_matches('_').to_string();
+    g.order(&prev, &body_start);
     g
 }

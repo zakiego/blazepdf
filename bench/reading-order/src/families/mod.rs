@@ -52,6 +52,7 @@ pub const FAMILIES: &[Family] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
     use std::fmt::Write;
 
     /// Everything a page holds, as text, so two pages can be compared.
@@ -68,14 +69,14 @@ mod tests {
 
     /// Runs `check` on 300 pages of every family and fails with the count of
     /// bad pages per family, so one run shows every family that breaks.
-    fn every_family(check: impl Fn(&Page) -> Result<(), String>) {
+    fn every_family(check: impl Fn(&Family, &Page) -> Result<(), String>) {
         let mut failures = Vec::new();
         for f in FAMILIES {
             let mut rng = Rng(f.seed);
             let (mut bad, mut first) = (0, None);
             for i in 0..LABEL_PAGES {
                 let p = (f.generate)(&mut rng);
-                if let Err(e) = check(&p) {
+                if let Err(e) = check(f, &p) {
                     bad += 1;
                     first.get_or_insert(format!("page {i} [{}]: {e}", p.cluster));
                 }
@@ -91,7 +92,7 @@ mod tests {
     /// lists only name keys the page has.
     #[test]
     fn keys_are_unique_and_known() {
-        every_family(|p| {
+        every_family(|_, p| {
             for t in &p.truths {
                 let keys: Vec<&str> = t.chains.iter().flatten().map(|(k, _)| k.as_str()).collect();
                 for (i, a) in keys.iter().enumerate() {
@@ -114,7 +115,7 @@ mod tests {
     /// The runs in the order the generator pushed them read correctly.
     #[test]
     fn reference_order_scores_zero() {
-        every_family(|p| {
+        every_family(|_, p| {
             let s = crate::score_page(p, &p.reference());
             if s.total() == 0 {
                 Ok(())
@@ -128,7 +129,7 @@ mod tests {
     /// keys sit on two or more lines.
     #[test]
     fn reversed_reference_scores_above_zero() {
-        every_family(|p| {
+        every_family(|_, p| {
             let reference = p.reference();
             let keys = p.keys();
             let lines_with_keys = reference.lines().filter(|l| keys.iter().any(|k| l.contains(k))).count();
@@ -141,6 +142,109 @@ mod tests {
             } else {
                 Err("lines read bottom to top score zero".to_string())
             }
+        });
+    }
+
+    /// The text of run `i`.
+    fn run_text(p: &Page, i: usize) -> &str {
+        let r = &p.runs.runs[i];
+        &p.runs.text[r.start as usize..r.end as usize]
+    }
+
+    /// The run that carries each key of the first truth, and the runs that carry none.
+    fn key_runs(p: &Page) -> (HashMap<&str, usize>, Vec<usize>) {
+        let keys: Vec<&str> = p.keys();
+        let mut map = HashMap::new();
+        let mut unkeyed = Vec::new();
+        for i in 0..p.runs.runs.len() {
+            let text = run_text(p, i);
+            match keys.iter().filter(|k| text.starts_with(**k)).max_by_key(|k| k.len()) {
+                Some(k) => {
+                    map.insert(*k, i);
+                }
+                None => unkeyed.push(i),
+            }
+        }
+        (map, unkeyed)
+    }
+
+    /// The chains of the first truth in `order`, each chain read the way its
+    /// flags say, then every run without a key.
+    fn render(p: &Page, order: &[usize]) -> String {
+        let t = &p.truths[0];
+        let (map, unkeyed) = key_runs(p);
+        let mut parts = Vec::new();
+        for &c in order {
+            let mut s = String::new();
+            for (k, join) in &t.chains[c] {
+                if !s.is_empty() {
+                    s.push(if *join { ' ' } else { '\n' });
+                }
+                s.push_str(run_text(p, map[k.as_str()]));
+            }
+            parts.push(s);
+        }
+        parts.extend(unkeyed.into_iter().map(|i| run_text(p, i).to_string()));
+        parts.join("\n")
+    }
+
+    /// The letters a key starts with: the block it belongs to.
+    fn block_name(key: &str) -> String {
+        let name: String = key.chars().take_while(|c| c.is_ascii_alphabetic()).collect();
+        if name.is_empty() {
+            key.to_string()
+        } else {
+            name
+        }
+    }
+
+    /// Blocks a family allows to move as a whole: (to the front of the page,
+    /// to the end of the page). Every other move of a whole chain is wrong.
+    fn free_moves(id: &str) -> (&'static [&'static str], &'static [&'static str]) {
+        match id {
+            // the letterhead block at the right may be read first
+            "letter" | "invoice" => (&["R"], &[]),
+            // the sidebar and the main column either way round
+            "cv-sidebar" => (&["S"], &["MH"]),
+            "resume" => (&["C"], &["SU", "M"]),
+            // the three header blocks in any order
+            // and a box value after the labels of the last row (labels, then values)
+            "gov-form" => (&["TI", "OM"], &["v"]),
+            "bank-statement" => (&["ST"], &[]),
+            _ => (&[], &[]),
+        }
+    }
+
+    /// Moving one whole chain to the front or to the end of the page is wrong,
+    /// unless the family names that block in `free_moves`.
+    #[test]
+    fn moving_a_chain_scores_above_zero() {
+        every_family(|f, p| {
+            let t = &p.truths[0];
+            let (map, _) = key_runs(p);
+            let mut base: Vec<usize> = (0..t.chains.len()).filter(|&c| !t.chains[c].is_empty()).collect();
+            base.sort_by_key(|&c| map[t.chains[c][0].0.as_str()]);
+            if crate::score_page(p, &render(p, &base)).total() > 0 {
+                return Err("the chains in reading order don't score zero".to_string());
+            }
+            let (front, end) = free_moves(f.id);
+            for (i, &c) in base.iter().enumerate() {
+                let name = block_name(&t.chains[c][0].0);
+                let rest: Vec<usize> = base.iter().copied().filter(|&x| x != c).collect();
+                if i > 0 && !front.contains(&name.as_str()) {
+                    let order: Vec<usize> = std::iter::once(c).chain(rest.iter().copied()).collect();
+                    if crate::score_page(p, &render(p, &order)).total() == 0 {
+                        return Err(format!("block {name} moved to the front scores zero"));
+                    }
+                }
+                if i + 1 < base.len() && !end.contains(&name.as_str()) {
+                    let order: Vec<usize> = rest.iter().copied().chain(std::iter::once(c)).collect();
+                    if crate::score_page(p, &render(p, &order)).total() == 0 {
+                        return Err(format!("block {name} moved to the end scores zero"));
+                    }
+                }
+            }
+            Ok(())
         });
     }
 

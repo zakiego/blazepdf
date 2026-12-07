@@ -89,6 +89,7 @@ fn gen_news(rng: &mut Rng) -> GenPage {
         let schars = ((colw - 12.0) / (ss * 0.5)) as usize;
         let mut sy = top - rng.range(0.0, 6.0);
         g.l(sc, "SB0", 10 + rng.below(8), x, sy, size + 1.0, false);
+        g.order("MT", "SB0");
         sy -= sp * 1.5;
         for i in 0..6 + rng.below(20) {
             g.l(sc, &format!("SB{}", i + 1), schars - rng.below(6), x, sy, ss, false);

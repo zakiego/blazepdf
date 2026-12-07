@@ -4,7 +4,8 @@ use crate::page::*;
 use crate::rng::Rng;
 
 /// Rows are ordered top to bottom with `ordered` pairs between row heads (the
-/// first label of a row), as `gov-form` does. Two pairs on one row are a group.
+/// first label of a row), as `gov-form` does. Two pairs on one row are a group,
+/// read left to right.
 /// A row of boxes with a label over each value has a second accepted reading:
 /// the labels of the row, then its values.
 pub fn generate(rng: &mut Rng) -> Page {
@@ -85,6 +86,8 @@ fn gen_form(rng: &mut Rng) -> Page {
                     let head = row[0].trim_end_matches('_').to_string();
                     g.order(&prev, &head);
                     prev = head;
+                    // the pairs of a row left to right
+                    g.ordered.push(row.iter().step_by(2).cloned().collect());
                     g.groups.push(row);
                     y -= pitch;
                 }
@@ -105,6 +108,11 @@ fn gen_form(rng: &mut Rng) -> Page {
                     let head = row[0].0.trim_end_matches('_').to_string();
                     g.order(&prev, &head);
                     prev = head;
+                    // the boxes of a row come out together, in either reading, labels
+                    // left to right and values left to right
+                    g.groups.push(row.iter().flat_map(|(lk, vk)| [lk.clone(), vk.clone()]).collect());
+                    g.ordered.push(row.iter().map(|(lk, _)| lk.clone()).collect());
+                    g.ordered.push(row.iter().map(|(_, vk)| vk.clone()).collect());
                     box_rows.push(row);
                     y -= size * 1.25 + pitch;
                 }
@@ -124,6 +132,8 @@ fn gen_form(rng: &mut Rng) -> Page {
         g.l(b, "DTv", 14, 410.0, y, size, true);
         g.order(&prev, "SG");
         g.order(&prev, "DT");
+        // the row left to right
+        g.order("SGv", "DT");
     }
     // footer: form number at the left, page at the right
     if rng.below(2) == 0 {
