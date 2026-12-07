@@ -3,9 +3,10 @@
 use crate::page::*;
 use crate::rng::Rng;
 
-/// Rows are ordered top to bottom with `ordered` pairs between row heads (the
-/// first label of a row), as `gov-form` does. Two pairs on one row are a group,
-/// read left to right.
+/// The rows of a section follow its heading, each row on a new line; two pairs
+/// on one row are read left to right. Sections are ordered top to bottom with
+/// `ordered` pairs between their heads, as `gov-form` does. A row of boxes
+/// with a label over each value is a group, its values under its labels.
 /// A row of boxes with a label over each value has a second accepted reading:
 /// the labels of the row, then its values.
 pub fn generate(rng: &mut Rng) -> Page {
@@ -52,9 +53,9 @@ fn gen_form(rng: &mut Rng) -> Page {
                     n += 1;
                     let lc = 6 + rng.below(18);
                     if mode == 0 {
-                        g.l(hc, &format!("L{n}"), lc, 50.0, y, size, false);
+                        g.l(hc, &format!("L{n}"), lc, 50.0, y, size, NL);
                     } else {
-                        g.r(hc, &format!("L{n}"), lc, tab - 12.0, y, size, false);
+                        g.r(hc, &format!("L{n}"), lc, tab - 12.0, y, size, NL);
                     }
                     let vc = 5 + rng.below(40);
                     g.l(hc, &format!("V{n}"), vc, tab, y, size, true);
@@ -71,26 +72,18 @@ fn gen_form(rng: &mut Rng) -> Page {
             }
             1 => {
                 for _ in 0..rows {
-                    let mut row = Vec::new();
                     for (k, (lx, vx)) in [(50.0f32, 150.0f32), (320.0, 420.0)].iter().enumerate() {
                         if k == 1 && rng.below(5) == 0 {
                             continue;
                         }
                         n += 1;
-                        let pc = g.chain();
-                        g.l(pc, &format!("L{n}"), 6 + rng.below(12), *lx, y, size, false);
-                        g.l(pc, &format!("V{n}"), 5 + rng.below(22), *vx, y, size, true);
-                        row.push(format!("L{n}_"));
-                        row.push(format!("V{n}_"));
+                        // the first pair on a new line, the second right after it
+                        g.l(hc, &format!("L{n}"), 6 + rng.below(12), *lx, y, size, if k == 0 { NL } else { Join::Any });
+                        g.l(hc, &format!("V{n}"), 5 + rng.below(22), *vx, y, size, true);
                     }
-                    let head = row[0].trim_end_matches('_').to_string();
-                    g.order(&prev, &head);
-                    prev = head;
-                    // the pairs of a row left to right
-                    g.ordered.push(row.iter().step_by(2).cloned().collect());
-                    g.groups.push(row);
                     y -= pitch;
                 }
+                prev = g.last(hc);
             }
             _ => {
                 let ncol = 2 + rng.below(2);
@@ -101,7 +94,7 @@ fn gen_form(rng: &mut Rng) -> Page {
                         n += 1;
                         let pc = g.chain();
                         g.l(pc, &format!("L{n}"), 8 + rng.below(14), x, y, size - 2.0, false);
-                        g.l(pc, &format!("V{n}"), 6 + rng.below(if ncol == 2 { 36 } else { 22 }), x, y - size * 1.25, size, false);
+                        g.l(pc, &format!("V{n}"), 6 + rng.below(if ncol == 2 { 36 } else { 22 }), x, y - size * 1.25, size, NL);
                         pair_chains.push(pc);
                         row.push((format!("L{n}_"), format!("V{n}_")));
                     }
@@ -147,10 +140,11 @@ fn gen_form(rng: &mut Rng) -> Page {
         }
     }
     let alt = (!box_rows.is_empty()).then(|| {
-        let mut chains: Vec<Vec<(String, bool)>> = g.chains.iter().enumerate().filter(|(i, _)| !pair_chains.contains(i)).map(|(_, c)| c.clone()).collect();
+        let mut chains: Vec<Vec<(String, Join)>> = g.chains.iter().enumerate().filter(|(i, _)| !pair_chains.contains(i)).map(|(_, c)| c.clone()).collect();
+        // the labels of a row on one line, then its values on the next
         for row in &box_rows {
-            let labels = row.iter().enumerate().map(|(i, (lk, _))| (lk.clone(), i > 0));
-            let values = row.iter().enumerate().map(|(i, (_, vk))| (vk.clone(), i > 0));
+            let labels = row.iter().enumerate().map(|(i, (lk, _))| (lk.clone(), (i > 0).into()));
+            let values = row.iter().enumerate().map(|(i, (_, vk))| (vk.clone(), if i == 0 { NL } else { Join::SameLine }));
             chains.push(labels.chain(values).collect());
         }
         Truth { chains, groups: g.groups.clone(), ordered: g.ordered.clone() }

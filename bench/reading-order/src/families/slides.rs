@@ -23,11 +23,12 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
         0 => {
             let mut y = top;
             for i in 0..3 + rng.below(4) {
-                g.l(0, &format!("B{i}"), 20 + rng.below(40), 40.0, y, 20.0, false);
+                // every bullet on a new line
+                g.l(0, &format!("B{i}"), 20 + rng.below(40), 40.0, y, 20.0, NL);
                 y -= 30.0;
                 if rng.below(3) == 0 {
                     for s in 0..1 + rng.below(2) {
-                        g.l(0, &format!("B{i}s{s}"), 16 + rng.below(40), 70.0, y, 16.0, false);
+                        g.l(0, &format!("B{i}s{s}"), 16 + rng.below(40), 70.0, y, 16.0, NL);
                         y -= 24.0;
                     }
                 }
@@ -48,7 +49,8 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
                 }
                 for _ in 0..2 + rng.below(4) {
                     k += 1;
-                    g.l(0, &format!("{tag}{k}"), maxc * 2 / 3 + rng.below(maxc / 3), x, y, size, false);
+                    // an item on a new line, its wrapped line anywhere
+                    g.l(0, &format!("{tag}{k}"), maxc * 2 / 3 + rng.below(maxc / 3), x, y, size, NL);
                     y -= pitch;
                     if wrap && rng.below(2) == 0 {
                         k += 1;
@@ -62,7 +64,7 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
         2 => {
             let mut y = top;
             for i in 0..3 + rng.below(3) {
-                g.l(0, &format!("B{i}"), 14 + rng.below(18), 40.0, y, 18.0, false);
+                g.l(0, &format!("B{i}"), 14 + rng.below(18), 40.0, y, 18.0, NL);
                 y -= 27.0;
             }
             // figure at the right: axis labels, in any order, and a caption
@@ -90,7 +92,7 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
                 g.l(cc, &format!("{tag}h"), 8 + rng.below(6), x, top, 18.0, false);
                 let n = 2 + rng.below(3);
                 for i in 0..n {
-                    g.l(cc, &format!("{tag}{i}"), 14 + rng.below(12), x, top - 26.0 - 18.0 * i as f32, 14.0, false);
+                    g.l(cc, &format!("{tag}{i}"), 14 + rng.below(12), x, top - 26.0 - 18.0 * i as f32, 14.0, NL);
                 }
             }
         }

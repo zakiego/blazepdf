@@ -42,7 +42,7 @@ fn gen_bank(rng: &mut Rng) -> Gen5 {
         g.g.l(sm, "SM", 14, 340.0, sy + pitch * 1.3, size + 1.0, false);
     }
     for i in 0..n_sum {
-        g.g.l(sm, &format!("SL{i}"), 10 + rng.below(12), 340.0, sy, size, false);
+        g.g.l(sm, &format!("SL{i}"), 10 + rng.below(12), 340.0, sy, size, NL);
         g.g.r(sm, &format!("SV{i}"), 7 + rng.below(6), 561.0, sy, size, true);
         sy -= pitch;
     }
@@ -55,18 +55,18 @@ fn gen_bank(rng: &mut Rng) -> Gen5 {
     if msg > 0 {
         y -= pitch * rng.range(0.5, 2.0);
     }
-    // the table
-    g.g.l(rest, "Hd", 4, 50.0, y, size, false);
+    // the table: every row on a new line
+    g.g.l(rest, "Hd", 4, 50.0, y, size, NL);
     g.g.l(rest, "He", 11, 120.0, y, size, true);
     g.g.r(rest, "Hf", 5, 420.0, y, size, true);
     g.g.r(rest, "Hg", 6, 490.0, y, size, true);
     g.g.r(rest, "Hh", 7, 561.0, y, size, true);
     y -= row_pitch;
-    g.g.l(rest, "OB", 15, 120.0, y, size, false);
+    g.g.l(rest, "OB", 15, 120.0, y, size, NL);
     g.g.r(rest, "OZ", 9, 561.0, y, size, true);
     y -= row_pitch;
     for i in 0..rows {
-        g.g.l(rest, &format!("d{i}"), 9, 50.0, y, size, false);
+        g.g.l(rest, &format!("d{i}"), 9, 50.0, y, size, NL);
         g.g.l(rest, &format!("x{i}"), 12 + rng.below(32), 120.0, y, size, true);
         let ax = if rng.below(3) == 0 { 490.0 } else { 420.0 };
         g.g.r(rest, &format!("m{i}"), 7 + rng.below(4), ax, y, size, true);
@@ -77,7 +77,7 @@ fn gen_bank(rng: &mut Rng) -> Gen5 {
         }
         y -= row_pitch;
     }
-    g.g.l(rest, "CB", 15, 120.0, y, size, false);
+    g.g.l(rest, "CB", 15, 120.0, y, size, NL);
     g.g.r(rest, "CZ", 9, 561.0, y, size, true);
     // footer
     for i in 0..1 + rng.below(2) {

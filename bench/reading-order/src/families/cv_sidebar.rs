@@ -26,18 +26,19 @@ fn gen_sidebar_cv(rng: &mut Rng) -> GenPage {
     g.l(main, "MH", 10, mx, y, size + 2.0, false);
     y -= pitch * 1.4;
     for e in 0..n_entries {
-        g.l(main, &format!("N{e}"), 18 + rng.below(10), mx, y, size, false);
+        // entries, rows and bullets each on a new line
+        g.l(main, &format!("N{e}"), 18 + rng.below(10), mx, y, size, NL);
         g.r(main, &format!("D{e}"), 16 + rng.below(4), mright, y, size, true);
         y -= pitch;
         if place {
-            g.l(main, &format!("T{e}"), 14 + rng.below(8), mx, y, size, false);
+            g.l(main, &format!("T{e}"), 14 + rng.below(8), mx, y, size, NL);
             g.r(main, &format!("P{e}"), 10 + rng.below(8), mright, y, size, true);
             y -= pitch;
         }
         let nb = if bullets_max == 0 { 0 } else { 1 + rng.below(bullets_max) };
         for b in 0..nb {
             let ch = if long_bullets { mchars * 3 / 4 + rng.below(mchars / 4) } else { mchars / 4 + rng.below(mchars / 3) };
-            g.l(main, &format!("b{e}x{b}"), ch, mx, y, size, false);
+            g.l(main, &format!("b{e}x{b}"), ch, mx, y, size, NL);
             y -= pitch;
         }
         y -= pitch * pick(rng, &[0.0f32, 0.4, 1.0]);
@@ -47,11 +48,11 @@ fn gen_sidebar_cv(rng: &mut Rng) -> GenPage {
     let sections = 2 + rng.below(3);
     let mut k = 0;
     for _ in 0..sections {
-        g.l(side, &format!("S{k}"), 8 + rng.below(6), sx, sy, size, false);
+        g.l(side, &format!("S{k}"), 8 + rng.below(6), sx, sy, size, NL);
         k += 1;
         sy -= if side_same_grid { pitch } else { pitch * 1.4 };
         for _ in 0..2 + rng.below(6) {
-            g.l(side, &format!("S{k}"), 12 + rng.below(14), sx, sy, size - 1.0, false);
+            g.l(side, &format!("S{k}"), 12 + rng.below(14), sx, sy, size - 1.0, NL);
             k += 1;
             sy -= pitch;
         }

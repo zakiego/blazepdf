@@ -11,24 +11,25 @@ use crate::rng::Rng;
 pub fn generate(rng: &mut Rng) -> Page {
     let cv = make_cv(rng);
     let mut t = Truth::default();
-    let mut experience = vec![("Experience".to_string(), false)];
+    let mut experience = vec![("Experience".to_string(), Join::Any)];
     for e in &cv.entries {
-        experience.push((e.name.clone(), false));
-        experience.push((e.date.clone(), true));
+        experience.push((e.name.clone(), NL));
+        experience.push((e.date.clone(), Join::SameLine));
         if let Some((role, place)) = &e.place {
-            experience.push((role.clone(), false));
-            experience.push((place.clone(), true));
+            experience.push((role.clone(), NL));
+            experience.push((place.clone(), Join::SameLine));
         }
-        experience.extend(e.bullets.iter().map(|b| (b.clone(), false)));
+        experience.extend(e.bullets.iter().map(|b| (b.clone(), NL)));
     }
     let experience_end = experience.last().map(|(k, _)| k.clone()).unwrap_or_default();
     // the first key after the summary
     let mut after_summary = "Experience".to_string();
     if let (Some(last_left), Some(first_right), Some(last_right)) = (cv.skills_left.last(), cv.skills_right.first(), cv.skills_right.last()) {
-        let mut left = vec![("Skills".to_string(), false)];
-        left.extend(cv.skills_left.iter().map(|k| (k.clone(), false)));
+        // one skill per line
+        let mut left = vec![("Skills".to_string(), Join::Any)];
+        left.extend(cv.skills_left.iter().map(|k| (k.clone(), NL)));
         t.chains.push(left);
-        t.chains.push(cv.skills_right.iter().map(|k| (k.clone(), false)).collect());
+        t.chains.push(cv.skills_right.iter().enumerate().map(|(i, k)| (k.clone(), if i == 0 { Join::Any } else { NL })).collect());
         t.ordered.push(vec![last_left.clone(), first_right.clone()]);
         if cv.skills_first {
             t.ordered.push(vec![last_right.clone(), "Experience".to_string()]);
@@ -39,7 +40,7 @@ pub fn generate(rng: &mut Rng) -> Page {
     }
     t.chains.push(experience);
     if let Some(last_summary) = cv.summary.last() {
-        t.chains.push(cv.summary.iter().map(|k| (k.clone(), false)).collect());
+        t.chains.push(cv.summary.iter().map(|k| (k.clone(), Join::Any)).collect());
         t.ordered.push(vec![last_summary.clone(), after_summary]);
     }
     Page { runs: cv.page, truths: vec![t], cluster: String::new(), desc: cv.desc }

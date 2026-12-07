@@ -176,7 +176,15 @@ fn show(buf: &mut String, f: &Family, p: &Page, out: Option<&str>, s: Score) {
             let _ = writeln!(buf, "truth {}", i + 1);
         }
         for c in &t.chains {
-            let keys: Vec<String> = c.iter().map(|(k, same)| if *same { format!("+{k}") } else { k.clone() }).collect();
+            // "+" on the same line as the key before, "/" on a new line
+            let keys: Vec<String> = c
+                .iter()
+                .map(|(k, join)| match join {
+                    page::Join::Any => k.clone(),
+                    page::Join::SameLine => format!("+{k}"),
+                    page::Join::NewLine => format!("/{k}"),
+                })
+                .collect();
             let _ = writeln!(buf, "  chain: {}", keys.join(" "));
         }
         for g in &t.groups {

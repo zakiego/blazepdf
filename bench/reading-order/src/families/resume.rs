@@ -60,17 +60,18 @@ fn gen_resume(rng: &mut Rng) -> Gen5 {
                 break;
             }
             e += 1;
-            g.g.l(body, &format!("N{e}"), 16 + rng.below(12), 50.0, y, size, false);
+            // entries, rows and bullets each on a new line
+            g.g.l(body, &format!("N{e}"), 16 + rng.below(12), 50.0, y, size, NL);
             match date_mode {
                 0 | 2 => g.g.r(body, &format!("D{e}"), 14 + rng.below(5), main_right, y, size, true),
                 _ => {
                     y -= pitch;
-                    g.g.l(body, &format!("D{e}"), 14 + rng.below(5), 50.0, y, size - 1.0, false);
+                    g.g.l(body, &format!("D{e}"), 14 + rng.below(5), 50.0, y, size - 1.0, NL);
                 }
             }
             y -= pitch;
             if date_mode == 2 || rng.below(2) == 0 {
-                g.g.l(body, &format!("T{e}"), 12 + rng.below(10), 50.0, y, size, false);
+                g.g.l(body, &format!("T{e}"), 12 + rng.below(10), 50.0, y, size, NL);
                 if date_mode == 2 {
                     g.g.r(body, &format!("P{e}"), 10 + rng.below(8), main_right, y, size, true);
                 }
@@ -79,13 +80,13 @@ fn gen_resume(rng: &mut Rng) -> Gen5 {
             for b in 0..1 + rng.below(4) {
                 let key = format!("b{e}x{b}");
                 if long_bullets {
-                    g.j(body, &key, mchars, 50.0, main_right, y, size, false);
+                    g.j(body, &key, mchars, 50.0, main_right, y, size, NL);
                     y -= pitch;
                     let key2 = format!("b{e}y{b}");
                     g.g.l(body, &key2, 10 + rng.below(mchars - 12), 50.0, y, size, false);
                     last_main = key2;
                 } else {
-                    g.g.l(body, &key, mchars / 3 + rng.below(mchars / 3), 50.0, y, size, false);
+                    g.g.l(body, &key, mchars / 3 + rng.below(mchars / 3), 50.0, y, size, NL);
                     last_main = key;
                 }
                 y -= pitch;
@@ -105,11 +106,11 @@ fn gen_resume(rng: &mut Rng) -> Gen5 {
         if sy < 120.0 {
             break;
         }
-        g.g.l(side, &format!("S{k}"), 8 + rng.below(8), side_x, sy, 12.0, false);
+        g.g.l(side, &format!("S{k}"), 8 + rng.below(8), side_x, sy, 12.0, NL);
         k += 1;
         sy -= sp * 1.4;
         for _ in 0..2 + rng.below(6) {
-            g.g.l(side, &format!("S{k}"), 8 + rng.below(((561.0 - side_x) / (ss * 0.5)) as usize - 10), side_x, sy, ss, false);
+            g.g.l(side, &format!("S{k}"), 8 + rng.below(((561.0 - side_x) / (ss * 0.5)) as usize - 10), side_x, sy, ss, NL);
             k += 1;
             sy -= sp;
         }

@@ -23,15 +23,16 @@ fn gen_invoice(rng: &mut Rng) -> GenPage {
     let mut y = 760.0f32;
     let left = 0;
     for i in 0..n1 {
-        g.l(left, &format!("L{i}"), 16 + rng.below(16), 50.0, y - pitch * i as f32, size, false);
+        // one line of the letterhead per output line
+        g.l(left, &format!("L{i}"), 16 + rng.below(16), 50.0, y - pitch * i as f32, size, NL);
     }
     let right = g.chain();
     for i in 0..n2 {
         let ch = if short_right { 10 + rng.below(10) } else { 24 + rng.below(10) };
         if right_aligned {
-            g.r(right, &format!("R{i}"), ch, 561.0, y - pitch * i as f32, size, false);
+            g.r(right, &format!("R{i}"), ch, 561.0, y - pitch * i as f32, size, NL);
         } else {
-            g.l(right, &format!("R{i}"), ch, 380.0, y - pitch * i as f32, size, false);
+            g.l(right, &format!("R{i}"), ch, 380.0, y - pitch * i as f32, size, NL);
         }
     }
     y -= pitch * (n1.max(n2) as f32 + 2.0);
@@ -44,21 +45,21 @@ fn gen_invoice(rng: &mut Rng) -> GenPage {
         y -= pitch;
     }
     if rows > 0 {
-        g.l(rest, "Hd", 12, 50.0, y, size, false);
+        g.l(rest, "Hd", 12, 50.0, y, size, NL);
         // the column heads Qty, Price, Amount
         for (k, chars, xr) in [("Hq", 3, 380.0f32), ("Hp", 5, 470.0), ("Ha", 6, 561.0)] {
             g.r(rest, k, chars, xr, y, size, true);
         }
         y -= row_pitch;
         for i in 0..rows {
-            g.l(rest, &format!("I{i}"), 15 + rng.below(40), 50.0, y, size, false);
+            g.l(rest, &format!("I{i}"), 15 + rng.below(40), 50.0, y, size, NL);
             g.r(rest, &format!("q{i}"), 4, 380.0, y, size, true);
             g.r(rest, &format!("p{i}"), 7 + rng.below(3), 470.0, y, size, true);
             g.r(rest, &format!("a{i}"), 7 + rng.below(4), 561.0, y, size, true);
             y -= row_pitch;
         }
         for i in 0..2 + rng.below(2) {
-            g.r(rest, &format!("tl{i}"), 8 + rng.below(6), 470.0, y, size, false);
+            g.r(rest, &format!("tl{i}"), 8 + rng.below(6), 470.0, y, size, NL);
             g.r(rest, &format!("tv{i}"), 7 + rng.below(4), 561.0, y, size, true);
             y -= row_pitch;
         }

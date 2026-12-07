@@ -22,11 +22,12 @@ fn gen_receipt(rng: &mut Rng) -> GenPage {
     g.c(0, "ST", 12 + rng.below(8), cx, y, 11.0, false);
     y -= 14.0;
     for i in 0..1 + rng.below(3) {
-        g.c(0, &format!("SA{i}"), 16 + rng.below(16), cx, y, size, false);
+        g.c(0, &format!("SA{i}"), 16 + rng.below(16), cx, y, size, NL);
         y -= pitch;
     }
     y -= pitch * 0.5;
-    g.l(0, "DT", 16, x0, y, size, false);
+    // every row on a new line
+    g.l(0, "DT", 16, x0, y, size, NL);
     g.r(0, "NO", 8, x1, y, size, true);
     y -= pitch;
     // a dashed rule, its key in front of the dashes
@@ -37,7 +38,7 @@ fn gen_receipt(rng: &mut Rng) -> GenPage {
             n_rule += 1;
             let dashes = ((x1 - x0) / (size * 0.5)) as usize - key.len();
             l(&mut g.p, &format!("{key}{}", "-".repeat(dashes)), x0, *y, size);
-            g.chains[0].push((key, false));
+            g.chains[0].push((key, NL));
             *y -= pitch;
         }
     };
@@ -46,9 +47,9 @@ fn gen_receipt(rng: &mut Rng) -> GenPage {
         if qty_col {
             // the quantity: its key only, the digit it stood for is still drawn
             let _ = rng.below(9);
-            g.l(0, &format!("Q{i}"), 0, x0, y, size, false);
+            g.l(0, &format!("Q{i}"), 0, x0, y, size, NL);
         }
-        g.l(0, &format!("I{i}"), 6 + rng.below(if qty_col { 18 } else { 24 }), if qty_col { x0 + 20.0 } else { x0 }, y, size, qty_col);
+        g.l(0, &format!("I{i}"), 6 + rng.below(if qty_col { 18 } else { 24 }), if qty_col { x0 + 20.0 } else { x0 }, y, size, if qty_col { Join::SameLine } else { NL });
         g.r(0, &format!("P{i}"), 6 + rng.below(2), x1, y, size, true);
         y -= pitch;
         if detail && rng.below(3) == 0 {
@@ -59,22 +60,22 @@ fn gen_receipt(rng: &mut Rng) -> GenPage {
     rule(&mut g, &mut y);
     for i in 0..2 + rng.below(3) {
         if right_labels {
-            g.r(0, &format!("TL{i}"), 6 + rng.below(8), 150.0, y, size, false);
+            g.r(0, &format!("TL{i}"), 6 + rng.below(8), 150.0, y, size, NL);
         } else {
-            g.l(0, &format!("TL{i}"), 6 + rng.below(8), x0, y, size, false);
+            g.l(0, &format!("TL{i}"), 6 + rng.below(8), x0, y, size, NL);
         }
         g.r(0, &format!("TV{i}"), 6 + rng.below(2), x1, y, size, true);
         y -= pitch;
     }
-    g.l(0, "GT", 5, x0, y - 4.0, 11.0, false);
+    g.l(0, "GT", 5, x0, y - 4.0, 11.0, NL);
     g.r(0, "GV", 7, x1, y - 4.0, 11.0, true);
     y -= pitch + 10.0;
     rule(&mut g, &mut y);
-    g.l(0, "PM", 12 + rng.below(6), x0, y, size, false);
+    g.l(0, "PM", 12 + rng.below(6), x0, y, size, NL);
     g.r(0, "PV", 7, x1, y, size, true);
     y -= pitch * 2.0;
     for i in 0..1 + rng.below(3) {
-        g.c(0, &format!("TH{i}"), 14 + rng.below(20), cx, y, size, false);
+        g.c(0, &format!("TH{i}"), 14 + rng.below(20), cx, y, size, NL);
         y -= pitch;
     }
     g

@@ -52,11 +52,12 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
             'outer: while y > bottom && c < 12 {
                 c += 1;
                 // clause heading
+                // a clause heading on a new line
                 if mode == 0 {
-                    g.g.l(0, &format!("n{c}"), 0, 50.0, y, size, false);
+                    g.g.l(0, &format!("n{c}"), 0, 50.0, y, size, NL);
                     g.g.l(0, &format!("H{c}"), 10 + rng.below(20), tx, y, size, true);
                 } else {
-                    g.g.l(0, &format!("H{c}"), 12 + rng.below(20), tx, y, size, false);
+                    g.g.l(0, &format!("H{c}"), 12 + rng.below(20), tx, y, size, NL);
                 }
                 last_body = format!("H{c}");
                 y -= pitch * (1.0 + para_gap * 0.5);
@@ -66,7 +67,7 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
                     let dchars = ((561.0 - dx) / cw) as usize;
                     let row_gap = pick(rng, &[0.0f32, 0.5]);
                     for k in 0..3 + rng.below(4) {
-                        g.g.l(0, &format!("D{c}x{k}"), 8 + rng.below(10), tx, y, size, false);
+                        g.g.l(0, &format!("D{c}x{k}"), 8 + rng.below(10), tx, y, size, NL);
                         let wraps = rng.below(3);
                         for w in 0..=wraps {
                             let key = format!("E{c}x{k}w{w}");
@@ -88,7 +89,7 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
                     for ln in 0..lines {
                         let key = format!("T{c}s{s}w{ln}");
                         if ln == 0 && mode == 0 {
-                            g.g.l(0, &format!("n{c}s{s}"), 0, 50.0, y, size, false);
+                            g.g.l(0, &format!("n{c}s{s}"), 0, 50.0, y, size, NL);
                         }
                         let same = ln == 0 && mode == 0;
                         if ln + 1 < lines {
@@ -106,7 +107,7 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
                     if rng.below(4) == 0 {
                         for it in 0..2 + rng.below(3) {
                             let key = format!("I{c}s{s}i{it}");
-                            g.g.l(0, &key, 14 + rng.below(tchars - 24), tx + size * 2.4, y, size, false);
+                            g.g.l(0, &key, 14 + rng.below(tchars - 24), tx + size * 2.4, y, size, NL);
                             last_body = key;
                             y -= pitch;
                         }
@@ -129,9 +130,9 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
                     c += 1;
                     let hkey = format!("H{c}");
                     if rng.below(3) == 0 {
-                        g.g.c(0, &hkey, 10 + rng.below(14), x + colw / 2.0, top - pitch * k as f32, size, false);
+                        g.g.c(0, &hkey, 10 + rng.below(14), x + colw / 2.0, top - pitch * k as f32, size, NL);
                     } else {
-                        g.g.l(0, &hkey, 10 + rng.below(18), x, top - pitch * k as f32, size, false);
+                        g.g.l(0, &hkey, 10 + rng.below(18), x, top - pitch * k as f32, size, NL);
                     }
                     last_body = hkey;
                     k += 1;
@@ -165,7 +166,7 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
             let n = (((y - bottom) / lp) as usize).min(28);
             let mut para_end = 2 + rng.below(5);
             for i in 1..=n {
-                g.g.r(0, &format!("n{i}"), 0, 46.0, y, size - 2.0, false);
+                g.g.r(0, &format!("n{i}"), 0, 46.0, y, size - 2.0, NL);
                 last_body = format!("n{i}");
                 let key = format!("T{i}");
                 if i == para_end {

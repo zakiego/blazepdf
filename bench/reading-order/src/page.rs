@@ -3,7 +3,9 @@
 //! Every scored run starts with a unique key ("A12_"). A page lists chains of
 //! keys in the order a reader expects, plus groups (keys that must come out
 //! together, in any order) and ordered lists (keys that must come out in that
-//! order, not necessarily next to each other).
+//! order, not necessarily next to each other). A key in a chain also says how
+//! it sits against the key before it: anywhere, on the same output line, or on
+//! a new line (the next row of a table, a form or a list).
 
 #![allow(clippy::too_many_arguments)]
 
@@ -11,12 +13,37 @@ pub use prasasti_pdf::text::{PageRuns, Run};
 
 use crate::rng::Rng;
 
+/// How a key of a chain sits against the key before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Join {
+    /// Same line or not: wrapped prose, blocks.
+    Any,
+    /// On the same output line: the cells of one row.
+    SameLine,
+    /// On a later output line: the next row of a table, a form or a list.
+    NewLine,
+}
+
+/// The new-line state, for the generators.
+pub const NL: Join = Join::NewLine;
+
+impl From<bool> for Join {
+    /// `true` is the same line, `false` anywhere.
+    fn from(same_line: bool) -> Self {
+        if same_line {
+            Join::SameLine
+        } else {
+            Join::Any
+        }
+    }
+}
+
 /// What a correct reader must produce for a page, written down by the generator.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Truth {
-    /// Keys that must follow each other directly. The flag says the key must
-    /// also be on the same output line as the key before it.
-    pub chains: Vec<Vec<(String, bool)>>,
+    /// Keys that must follow each other directly, each with how it sits
+    /// against the key before it.
+    pub chains: Vec<Vec<(String, Join)>>,
     /// Keys that must come out next to each other, in any order.
     pub groups: Vec<Vec<String>>,
     /// Keys that must come out in this order, not necessarily adjacent.
@@ -75,7 +102,7 @@ pub fn pick<T: Copy>(rng: &mut Rng, v: &[T]) -> T {
 /// A page under construction, with chains of keys.
 pub struct GenPage {
     pub p: PageRuns,
-    pub chains: Vec<Vec<(String, bool)>>,
+    pub chains: Vec<Vec<(String, Join)>>,
     pub groups: Vec<Vec<String>>,
     pub ordered: Vec<Vec<String>>,
     pub cluster: String,
@@ -105,23 +132,23 @@ impl GenPage {
         s.trim_end().to_string()
     }
     /// left-aligned scored run
-    pub fn l(&mut self, chain: usize, key: &str, chars: usize, x: f32, y: f32, size: f32, same_line: bool) {
+    pub fn l(&mut self, chain: usize, key: &str, chars: usize, x: f32, y: f32, size: f32, join: impl Into<Join>) {
         let t = Self::text(key, chars);
         l(&mut self.p, &t, x, y, size);
-        self.chains[chain].push((format!("{key}_"), same_line));
+        self.chains[chain].push((format!("{key}_"), join.into()));
     }
     /// right-aligned scored run
-    pub fn r(&mut self, chain: usize, key: &str, chars: usize, xr: f32, y: f32, size: f32, same_line: bool) {
+    pub fn r(&mut self, chain: usize, key: &str, chars: usize, xr: f32, y: f32, size: f32, join: impl Into<Join>) {
         let t = Self::text(key, chars);
         r(&mut self.p, &t, xr, y, size);
-        self.chains[chain].push((format!("{key}_"), same_line));
+        self.chains[chain].push((format!("{key}_"), join.into()));
     }
     /// centred scored run
-    pub fn c(&mut self, chain: usize, key: &str, chars: usize, cx: f32, y: f32, size: f32, same_line: bool) {
+    pub fn c(&mut self, chain: usize, key: &str, chars: usize, cx: f32, y: f32, size: f32, join: impl Into<Join>) {
         let t = Self::text(key, chars);
         let w = t.chars().count() as f32 * size * 0.5;
         l(&mut self.p, &t, cx - w / 2.0, y, size);
-        self.chains[chain].push((format!("{key}_"), same_line));
+        self.chains[chain].push((format!("{key}_"), join.into()));
     }
 }
 
@@ -137,10 +164,10 @@ impl Gen5 {
         Gen5 { g: GenPage::new(), groups: Vec::new(), ordered: Vec::new() }
     }
     /// justified scored run from x0 to x1
-    pub fn j(&mut self, chain: usize, key: &str, chars: usize, x0: f32, x1: f32, y: f32, size: f32, same_line: bool) {
+    pub fn j(&mut self, chain: usize, key: &str, chars: usize, x0: f32, x1: f32, y: f32, size: f32, join: impl Into<Join>) {
         let t = GenPage::text(key, chars);
         push(&mut self.g.p, &t, x0, y, x1, y, size);
-        self.g.chains[chain].push((format!("{key}_"), same_line));
+        self.g.chains[chain].push((format!("{key}_"), join.into()));
     }
     pub fn order(&mut self, a: &str, b: &str) {
         self.ordered.push(vec![format!("{a}_"), format!("{b}_")]);
@@ -155,11 +182,11 @@ impl Page {
     }
 
     /// The runs in the order the generator pushed them, one per line, a run
-    /// whose key has the same-line flag (in the first truth) joined to the
-    /// run before it. Generators push runs in a valid reading order, so this
+    /// whose key is on the same line (in the first truth) joined to the run
+    /// before it. Generators push runs in a valid reading order, so this
     /// must score zero.
     pub fn reference(&self) -> String {
-        let flags: Vec<(&str, bool)> = self.truths.first().map(|t| t.chains.iter().flatten().map(|(k, s)| (k.as_str(), *s)).collect()).unwrap_or_default();
+        let flags: Vec<(&str, bool)> = self.truths.first().map(|t| t.chains.iter().flatten().map(|(k, j)| (k.as_str(), *j == Join::SameLine)).collect()).unwrap_or_default();
         let mut out = String::new();
         for r in &self.runs.runs {
             let text = &self.runs.text[r.start as usize..r.end as usize];

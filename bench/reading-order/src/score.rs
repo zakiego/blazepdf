@@ -2,11 +2,12 @@
 
 use std::collections::HashMap;
 
-use crate::page::{PageRuns, Truth};
+use crate::page::{Join, PageRuns, Truth};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Score {
-    /// Chain pairs that don't follow each other (or aren't on one line when they must be).
+    /// Chain pairs that don't follow each other, or aren't on the same line,
+    /// or on different lines, when they must be.
     pub breaks: usize,
     /// Groups that were split and ordered pairs that came out reversed.
     pub extra: usize,
@@ -23,7 +24,7 @@ impl Score {
 }
 
 /// (breaks, missing keys) for the chains alone.
-pub fn order_score(out: &str, chains: &[Vec<(String, bool)>]) -> (usize, usize) {
+pub fn order_score(out: &str, chains: &[Vec<(String, Join)>]) -> (usize, usize) {
     let mut pos: Vec<(usize, &str)> = Vec::new();
     let mut missing = 0;
     let mut at: HashMap<&str, usize> = HashMap::new();
@@ -47,7 +48,13 @@ pub fn order_score(out: &str, chains: &[Vec<(String, bool)>]) -> (usize, usize) 
     for c in chains {
         for w in c.windows(2) {
             let (a, b) = (w[0].0.as_str(), w[1].0.as_str());
-            let ok = next.get(a).is_some_and(|n| *n == b) && (!w[1].1 || at.get(a).zip(at.get(b)).is_some_and(|(&i, &j)| i < j && !out[i..j].contains('\n')));
+            let line_break = at.get(a).zip(at.get(b)).filter(|(&i, &j)| i < j).map(|(&i, &j)| out[i..j].contains('\n'));
+            let line_ok = match w[1].1 {
+                Join::Any => true,
+                Join::SameLine => line_break == Some(false),
+                Join::NewLine => line_break == Some(true),
+            };
+            let ok = next.get(a).is_some_and(|n| *n == b) && line_ok;
             if !ok {
                 breaks += 1;
             }

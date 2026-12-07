@@ -45,11 +45,13 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
         y -= 18.0;
         let kind = rng.below(3);
         kinds[kind] = true;
+        // the first row of a section follows its heading, on a new line
+        let mut section = Some(pc);
         if kind == 2 {
             // a row of check boxes
-            let ck = g.g.chain();
+            let ck = pc;
             n += 1;
-            g.g.l(ck, &format!("K{n}"), 14, 40.0, y, 9.0, false);
+            g.g.l(ck, &format!("K{n}"), 14, 40.0, y, 9.0, NL);
             let mut x = 150.0f32;
             for o in 0..3 + rng.below(2) {
                 let chars = 8 + rng.below(10);
@@ -75,8 +77,11 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
                     n += 1;
                     let (lk, vk) = (format!("q{n}"), format!("v{n}"));
                     let lc = (8 + rng.below(26)).min(((w - 10.0) / 3.5) as usize);
-                    let bc = g.g.chain();
-                    g.g.l(bc, &lk, lc, x + 3.0, y, 7.0, false);
+                    let (bc, join) = match section.take() {
+                        Some(c) => (c, NL),
+                        None => (g.g.chain(), Join::Any),
+                    };
+                    g.g.l(bc, &lk, lc, x + 3.0, y, 7.0, join);
                     group.push(format!("{lk}_"));
                     labels.push(format!("{lk}_"));
                     if head.is_empty() {
@@ -100,17 +105,17 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
                 y -= box_h;
             }
         } else {
-            // numbered lines with an amount at the right
-            let lc = g.g.chain();
-            for _ in 0..4 + rng.below(7) {
+            // numbered lines with an amount at the right, each on a new line
+            let lc = pc;
+            for row in 0..4 + rng.below(7) {
                 n += 1;
-                g.g.l(lc, &format!("u{n}"), 0, 40.0, y, 9.0, false);
+                g.g.l(lc, &format!("u{n}"), 0, 40.0, y, 9.0, NL);
                 g.g.l(lc, &format!("t{n}"), 20 + rng.below(58), 64.0, y, 9.0, true);
                 g.g.l(lc, &format!("r{n}"), 0, 474.0, y, 7.0, true);
                 if rng.below(3) != 0 {
                     g.g.r(lc, &format!("a{n}"), 6 + rng.below(4), 568.0, y, 9.0, true);
                 }
-                if g.g.chains[lc].len() <= 4 {
+                if row == 0 {
                     link(&mut g, &format!("u{n}"), &mut prev_row, &mut first);
                 }
                 y -= item_pitch;

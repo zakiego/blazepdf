@@ -47,7 +47,7 @@ fn gen_ocr(rng: &mut Rng) -> GenPage {
                     turned(&mut g.p, &t, px, py, size, deg);
                 }
                 let key = t.split('_').next().unwrap().to_string() + "_";
-                g.chains[0].push((key, w > 0));
+                g.chains[0].push((key, (w > 0).into()));
             }
         }
     }

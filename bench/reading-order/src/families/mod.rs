@@ -52,6 +52,7 @@ pub const FAMILIES: &[Family] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::page::Join;
     use std::collections::HashMap;
     use std::fmt::Write;
 
@@ -155,6 +156,22 @@ mod tests {
         });
     }
 
+    /// Families of prose only: wrapped lines may be joined.
+    const PROSE: &[&str] = &["prose-columns", "scan-skew", "paper", "newsletter", "poster", "cards"];
+
+    /// Every other family has rows (a table, a form, a list): the page on
+    /// one line is wrong.
+    #[test]
+    fn page_on_one_line_scores_above_zero() {
+        every_family(|f, p| {
+            if PROSE.contains(&f.id) || crate::score_page(p, &p.reference().replace('\n', " ")).total() > 0 {
+                Ok(())
+            } else {
+                Err("the page on one line scores zero".to_string())
+            }
+        });
+    }
+
     /// The whole page printed twice is wrong.
     #[test]
     fn page_printed_twice_scores_above_zero() {
@@ -201,7 +218,7 @@ mod tests {
             let mut s = String::new();
             for (k, join) in &t.chains[c] {
                 if !s.is_empty() {
-                    s.push(if *join { ' ' } else { '\n' });
+                    s.push(if *join == Join::SameLine { ' ' } else { '\n' });
                 }
                 s.push_str(run_text(p, map[k.as_str()]));
             }
