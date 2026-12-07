@@ -144,6 +144,22 @@ mod tests {
         Document::from_bytes(make_pdf_ext(pages, extra)).unwrap().extract_text()
     }
 
+    const FILL: &str = "lorem ipsum dolor sit amet consectetur elit";
+
+    /// `n` lines of 10pt text at `x`, 12pt apart, one `Tm` each.
+    fn body(x: f32, top: f32, tag: &str, n: usize) -> String {
+        let mut s = String::from("BT /F1 10 Tf ");
+        for i in 0..n {
+            s.push_str(&format!("1 0 0 1 {} {} Tm ({}{} {FILL}) Tj ", x, top - 12.0 * i as f32, tag, i + 1));
+        }
+        s.push_str("ET ");
+        s
+    }
+
+    fn body_text(tag: &str, n: usize) -> String {
+        (0..n).map(|i| format!("{tag}{} {FILL}", i + 1)).collect::<Vec<_>>().join("\n")
+    }
+
     #[test]
     fn simple_document() {
         let pdf = make_pdf(&[
@@ -221,5 +237,14 @@ mod tests {
              Summer Programme run by Four Partner Schools Apr 2018 - Oct 2018\n\
              - detail 1 of this entry"
         );
+    }
+
+    /// FAILS on 28579f2 (work order 2): the columns came out interleaved.
+    #[test]
+    fn e2e_columns_between_header_and_footer() {
+        let header = "Annual Report 2025 - Section 4: Financial Statements and Notes to the Accounts";
+        let footer = "Company Confidential - Internal Use Only - Do Not Distribute - Page 3 of 12";
+        let c = format!("BT /F1 9 Tf 1 0 0 1 150 760 Tm ({header}) Tj ET {} {} BT /F1 9 Tf 1 0 0 1 150 40 Tm ({footer}) Tj ET", body(50.0, 700.0, "L", 5), body(320.0, 700.0, "R", 5));
+        assert_eq!(page_text(&c), format!("{header}\n{}\n{}\n{footer}", body_text("L", 5), body_text("R", 5)));
     }
 }

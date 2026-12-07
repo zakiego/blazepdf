@@ -233,7 +233,7 @@ enum Verdict {
 
 /// Find a column gutter: returns the cut x if one is valid.
 fn vertical_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>) -> Option<f32> {
-    if idx.len() < 4 {
+    if idx.len() < 4 || !may_have_columns(segs, idx) {
         return None;
     }
     let med = median(idx.iter().map(|&i| segs[i].size).collect()).max(1.0);
@@ -263,6 +263,21 @@ fn vertical_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>) -> Option<f32>
     best.map(|(_, c)| c)
 }
 
+/// Cheap test that rules most regions out: columns need two wide segments
+/// side by side with a gap between them.
+fn may_have_columns(segs: &[Seg], idx: &[usize]) -> bool {
+    let small = idx.iter().fold(f32::MAX, |m, &i| m.min(segs[i].size)).max(1.0);
+    let (mut first_end, mut last_start) = (f32::MAX, f32::MIN);
+    for &i in idx {
+        let s = &segs[i];
+        if s.x1 - s.x0 >= 6.0 * small {
+            first_end = first_end.min(s.x1);
+            last_start = last_start.max(s.x0);
+        }
+    }
+    last_start - first_end >= small
+}
+
 fn valid_columns(segs: &[Seg], idx: &[usize], cut: f32, med: f32) -> Verdict {
     let (left, right): (Vec<usize>, Vec<usize>) = idx.iter().partition(|&&i| segs[i].x1 <= cut);
     if left.len() < 2 || right.len() < 2 {
@@ -276,6 +291,9 @@ fn valid_columns(segs: &[Seg], idx: &[usize], cut: f32, med: f32) -> Verdict {
     let wl = median(left.iter().map(|&i| segs[i].x1 - segs[i].x0).collect());
     let wr = median(right.iter().map(|&i| segs[i].x1 - segs[i].x0).collect());
     if wl < 6.0 * med || wr < 6.0 * med {
+        return Verdict::Neither;
+    }
+    if gutter_stray(segs, &left, &right, &ll, &rl) {
         return Verdict::Neither;
     }
     if row_anchored(segs, &left, &right, &ll, &rl, med) {
@@ -300,6 +318,30 @@ fn side_lines(segs: &[Seg], side: &[usize]) -> Vec<(usize, f32, f32, f32)> {
 }
 
 type SideLine = (usize, f32, f32, f32);
+
+/// A line that sits alone in the gutter (a centred page number) belongs to
+/// neither column, so the page is not two columns at that height.
+fn gutter_stray(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], rl: &[SideLine]) -> bool {
+    let has = |lines: &[SideLine], line: usize| lines.binary_search_by_key(&line, |l| l.0).is_ok();
+    let alone = |own: &[usize], i: usize| own.iter().filter(|&&j| segs[j].line == segs[i].line).count() == 1;
+    let edge = median(left.iter().map(|&i| segs[i].x1).collect());
+    let cand: Vec<usize> = left.iter().copied().filter(|&i| segs[i].x0 > edge && !has(rl, segs[i].line) && alone(left, i)).collect();
+    if !cand.is_empty() {
+        let reach = left.iter().filter(|i| !cand.contains(i)).fold(f32::MIN, |m, &i| m.max(segs[i].x1));
+        if cand.iter().any(|&i| segs[i].x0 >= reach) {
+            return true;
+        }
+    }
+    let edge = median(right.iter().map(|&i| segs[i].x0).collect());
+    let cand: Vec<usize> = right.iter().copied().filter(|&i| segs[i].x1 < edge && !has(ll, segs[i].line) && alone(right, i)).collect();
+    if !cand.is_empty() {
+        let reach = right.iter().filter(|i| !cand.contains(i)).fold(f32::MAX, |m, &i| m.min(segs[i].x0));
+        if cand.iter().any(|&i| segs[i].x1 <= reach) {
+            return true;
+        }
+    }
+    false
+}
 
 /// True when the two sides are the cells of rows, not columns of text: their
 /// lines sit on the same baselines, and one side is sparse (a date next to a
@@ -391,7 +433,12 @@ fn xy_cut(segs: &[Seg], idx: Vec<usize>, leaves: &mut Vec<Vec<usize>>, bans: &mu
 }
 
 /// Split into bands at a vertical gap, but only when that unlocks a column cut.
+/// The band with the columns may sit between two full-width lines (a title
+/// above, a footer below), so every run of bands is tried, largest first.
 fn horizontal_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>) -> Option<(Vec<usize>, Vec<usize>)> {
+    if !may_have_columns(segs, idx) {
+        return None;
+    }
     let mut sorted: Vec<usize> = idx.to_vec();
     sorted.sort_by(|&a, &b| segs[b].y.total_cmp(&segs[a].y));
     let top_of = |i: usize| segs[i].y + 0.8 * segs[i].size;
@@ -410,11 +457,25 @@ fn horizontal_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>) -> Option<(V
         return None;
     }
     gaps.sort_by(|a, b| b.0.total_cmp(&a.0));
-    for &(_, k) in gaps.iter().take(6) {
-        let top = &sorted[..k];
-        let bottom = &sorted[k..];
-        if vertical_cut(segs, top, bans).is_some() || vertical_cut(segs, bottom, bans).is_some() {
-            return Some((top.to_vec(), bottom.to_vec()));
+    gaps.truncate(6);
+    let mut edges: Vec<usize> = gaps.iter().map(|g| g.1).collect();
+    edges.push(0);
+    edges.push(sorted.len());
+    edges.sort_unstable();
+    // (from, to) over `sorted`, every run of bands but the whole region
+    let mut bands: Vec<(usize, usize)> = Vec::new();
+    for a in 0..edges.len() {
+        for b in a + 1..edges.len() {
+            if edges[b] - edges[a] < sorted.len() {
+                bands.push((edges[a], edges[b]));
+            }
+        }
+    }
+    bands.sort_by(|p, q| (q.1 - q.0).cmp(&(p.1 - p.0)).then(p.0.cmp(&q.0)));
+    for (from, to) in bands {
+        if vertical_cut(segs, &sorted[from..to], bans).is_some() {
+            let k = if from > 0 { from } else { to };
+            return Some((sorted[..k].to_vec(), sorted[k..].to_vec()));
         }
     }
     None
@@ -468,6 +529,10 @@ mod tests {
     fn page_of(parts: &[Vec<(String, f32, f32, f32)>]) -> PageRuns {
         let all: Vec<(&str, f32, f32, f32)> = parts.iter().flatten().map(|(t, x, y, s)| (t.as_str(), *x, *y, *s)).collect();
         sized(&all)
+    }
+
+    fn one(t: &str, x: f32, y: f32, size: f32) -> Vec<(String, f32, f32, f32)> {
+        vec![(t.to_string(), x, y, size)]
     }
 
     /// The text of the lines a `column` call makes.
@@ -630,5 +695,69 @@ mod tests {
     fn uneven_columns_read_in_order() {
         let p = page_of(&[column("L", 50.0, 700.0, 8), column("R", 320.0, 694.0, 3)]);
         assert_eq!(layout(&p), format!("{}\n{}", col_text("L", 8), col_text("R", 3)));
+    }
+
+    const HEADER: &str = "Annual Report 2025 - Section 4: Financial Statements and Notes";
+    const FOOTER: &str = "Company Confidential - Internal Use Only - Page 3 of 12";
+
+    /// FAILS on 28579f2: the two columns came out interleaved line by line.
+    #[test]
+    fn columns_between_header_and_footer() {
+        let p = page_of(&[one(HEADER, 150.0, 760.0, 9.0), column("L", 50.0, 700.0, 6), column("R", 320.0, 700.0, 6), one(FOOTER, 180.0, 40.0, 9.0)]);
+        assert_eq!(layout(&p), format!("{HEADER}\n{}\n{}\n{FOOTER}", col_text("L", 6), col_text("R", 6)));
+    }
+
+    /// FAILS on 28579f2: the first block of columns came out interleaved.
+    #[test]
+    fn columns_around_a_full_width_heading() {
+        let title = "A Very Long Title That Spans Both Columns Of The Page";
+        let heading = "2. A Full Width Section Heading Between The Column Blocks";
+        let p = page_of(&[
+            one(title, 100.0, 760.0, 16.0),
+            column("L", 50.0, 720.0, 5),
+            column("R", 320.0, 720.0, 5),
+            one(heading, 50.0, 640.0, 12.0),
+            column("M", 50.0, 615.0, 5),
+            column("N", 320.0, 615.0, 5),
+            one(FOOTER, 180.0, 40.0, 9.0),
+        ]);
+        assert_eq!(
+            layout(&p),
+            format!("{title}\n{}\n{}\n{heading}\n{}\n{}\n{FOOTER}", col_text("L", 5), col_text("R", 5), col_text("M", 5), col_text("N", 5))
+        );
+    }
+
+    /// FAILS on 28579f2: the page number came out between the two columns.
+    #[test]
+    fn page_number_in_the_gutter_goes_last() {
+        let p = page_of(&[column("L", 50.0, 700.0, 6), column("R", 320.0, 700.0, 6), one("3", 280.0, 40.0, 9.0)]);
+        assert_eq!(layout(&p), format!("{}\n{}\n3", col_text("L", 6), col_text("R", 6)));
+    }
+
+    /// GUARD: a title and an abstract above two columns.
+    #[test]
+    fn title_and_abstract_above_columns() {
+        let title = "A Very Long Title That Spans Both Columns Of The Page";
+        let abs = "Abstract text that runs the full width of the page, across both of the columns below it.";
+        let p = page_of(&[one(title, 100.0, 760.0, 16.0), one(abs, 72.0, 730.0, 10.0), column("L", 50.0, 700.0, 6), column("R", 320.0, 700.0, 6)]);
+        assert_eq!(layout(&p), format!("{title}\n{abs}\n{}\n{}", col_text("L", 6), col_text("R", 6)));
+    }
+
+    /// GUARD: full-width footnotes under two columns come after both columns.
+    #[test]
+    fn full_width_footnotes_follow_the_columns() {
+        let n1 = "1 A full width footnote that runs across both columns of the page and is quite long indeed, yes.";
+        let n2 = "2 Another full width footnote that runs across both columns of the page and is long as well ok.";
+        let p = page_of(&[column("L", 50.0, 700.0, 6), column("R", 320.0, 700.0, 6), one(n1, 50.0, 100.0, 8.0), one(n2, 50.0, 90.0, 8.0)]);
+        assert_eq!(layout(&p), format!("{}\n{}\n{n1}\n{n2}", col_text("L", 6), col_text("R", 6)));
+    }
+
+    /// GUARD: three columns.
+    #[test]
+    fn three_columns_read_in_order() {
+        let col = |tag: &str, x: f32| -> Vec<(String, f32, f32, f32)> { (0..5).map(|i| (format!("{tag}{} aaaa bbbb cccc dddd eeee", i + 1), x, 700.0 - 12.0 * i as f32, 10.0)).collect() };
+        let text = |tag: &str| (0..5).map(|i| format!("{tag}{} aaaa bbbb cccc dddd eeee", i + 1)).collect::<Vec<_>>().join("\n");
+        let p = page_of(&[col("A", 40.0), col("B", 220.0), col("C", 400.0)]);
+        assert_eq!(layout(&p), format!("{}\n{}\n{}", text("A"), text("B"), text("C")));
     }
 }
