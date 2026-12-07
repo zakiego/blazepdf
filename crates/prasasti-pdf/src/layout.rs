@@ -224,9 +224,13 @@ fn layout_group(page: &PageRuns, mut items: Vec<Item>, out: &mut String) {
 
     // 3. reading order of segments
     let all: Vec<usize> = (0..segs.len()).collect();
+    // every segment top to bottom, so a small block can be compared with the
+    // entries elsewhere on the page, not only those left after earlier cuts
+    let mut page_order = all.clone();
+    page_order.sort_by(|&a, &b| segs[b].y.total_cmp(&segs[a].y));
     let mut leaves: Vec<Vec<usize>> = Vec::new();
     let mut bans: Vec<Ban> = Vec::new();
-    xy_cut(&segs, all, &mut leaves, &mut bans, 0);
+    xy_cut(&segs, &page_order, all, &mut leaves, &mut bans, 0);
 
     // 4. emit
     let mut first_leaf = true;
@@ -754,7 +758,7 @@ fn filled(lines: &[SideLine]) -> bool {
     2 * full >= lines.len()
 }
 
-fn xy_cut(segs: &[Seg], idx: Vec<usize>, leaves: &mut Vec<Vec<usize>>, bans: &mut Vec<Ban>, depth: u32) {
+fn xy_cut(segs: &[Seg], page: &[usize], idx: Vec<usize>, leaves: &mut Vec<Vec<usize>>, bans: &mut Vec<Ban>, depth: u32) {
     if depth > 24 || idx.len() < 4 {
         if !idx.is_empty() {
             leaves.push(idx);
@@ -763,13 +767,13 @@ fn xy_cut(segs: &[Seg], idx: Vec<usize>, leaves: &mut Vec<Vec<usize>>, bans: &mu
     }
     if let Some(cut) = vertical_cut(segs, &idx, bans, 2) {
         let (left, right): (Vec<usize>, Vec<usize>) = idx.iter().partition(|&&i| segs[i].x1 <= cut);
-        xy_cut(segs, left, leaves, bans, depth + 1);
-        xy_cut(segs, right, leaves, bans, depth + 1);
+        xy_cut(segs, page, left, leaves, bans, depth + 1);
+        xy_cut(segs, page, right, leaves, bans, depth + 1);
         return;
     }
-    if let Some((top, bottom)) = horizontal_cut(segs, &idx, bans) {
-        xy_cut(segs, top, leaves, bans, depth + 1);
-        xy_cut(segs, bottom, leaves, bans, depth + 1);
+    if let Some((top, bottom)) = horizontal_cut(segs, page, &idx, bans) {
+        xy_cut(segs, page, top, leaves, bans, depth + 1);
+        xy_cut(segs, page, bottom, leaves, bans, depth + 1);
         return;
     }
     leaves.push(idx);
@@ -778,7 +782,7 @@ fn xy_cut(segs: &[Seg], idx: Vec<usize>, leaves: &mut Vec<Vec<usize>>, bans: &mu
 /// Split into bands at a vertical gap, but only when that unlocks a column cut.
 /// The band with the columns may sit between two full-width lines (a title
 /// above, a footer below), so every run of bands is tried, largest first.
-fn horizontal_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>) -> Option<(Vec<usize>, Vec<usize>)> {
+fn horizontal_cut(segs: &[Seg], page: &[usize], idx: &[usize], bans: &mut Vec<Ban>) -> Option<(Vec<usize>, Vec<usize>)> {
     if !may_have_columns(segs, idx) {
         return None;
     }
@@ -822,8 +826,8 @@ fn horizontal_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>) -> Option<(V
     for (from, to) in bands {
         let band = &sorted[from..to];
         let found = match vertical_cut(segs, band, bans, 3) {
-            Some(cut) => !part_of_entries(segs, &sorted, band, cut, 3),
-            None => vertical_cut(segs, band, bans, 2).is_some_and(|cut| !part_of_entries(segs, &sorted, band, cut, 2)),
+            Some(cut) => !part_of_entries(segs, &sorted, page, band, cut, 3),
+            None => vertical_cut(segs, band, bans, 2).is_some_and(|cut| !part_of_entries(segs, &sorted, page, band, cut, 2)),
         };
         if found {
             let to = heading_under_band(segs, &sorted, &edges, from, to, bans);
@@ -888,9 +892,12 @@ fn heading_under_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usi
 /// short values count, since two columns of three lines of text under each
 /// heading are columns. With `most` 2 it also is when the text beside it
 /// starts higher (a heading over the entry), while a letterhead or the end
-/// of a column starts level with the text beside it. Linear in the region
+/// of a column starts level with the text beside it. Earlier cuts may have
+/// moved the other entries out of the region, so blocks elsewhere on the
+/// page (`page`, top to bottom) count too when a line across the gutter
+/// sits right under them, as an entry's bullets do. Linear in the page
 /// after a sort.
-fn part_of_entries(segs: &[Seg], region: &[usize], band: &[usize], cut: f32, most: usize) -> bool {
+fn part_of_entries(segs: &[Seg], region: &[usize], page: &[usize], band: &[usize], cut: f32, most: usize) -> bool {
     let med = median(band.iter().map(|&i| segs[i].size).collect()).max(1.0);
     let left = |i: usize| segs[i].x1 <= cut;
     let right = |i: usize| segs[i].x0 >= cut;
@@ -913,10 +920,33 @@ fn part_of_entries(segs: &[Seg], region: &[usize], band: &[usize], cut: f32, mos
     if most < 3 && region.iter().any(|&i| off(i) && segs[i].y > top + 0.5 * med && segs[i].y - top <= 2.5 * segs[i].size.max(med)) {
         return true;
     }
+    let like = |block: &[usize], lines: &mut Vec<usize>| {
+        lines.clear();
+        lines.extend(block.iter().map(|&i| segs[i].line));
+        lines.sort_unstable();
+        lines.dedup();
+        let (x0, x1) = span(&mut block.iter().copied());
+        lines.len() <= most && (most < 3 || block.iter().all(|&i| short(i))) && (if nr <= nl { (x0 - bx0).abs() <= med || (x1 - bx1).abs() <= 0.3 * med } else { (x1 - bx1).abs() <= med })
+    };
+    if count_like(segs, region, &on, None, &like) >= 2 {
+        return true;
+    }
+    // Over the whole page a block counts only when a line across the gutter
+    // sits right under it (the bullets of an entry). Cards in two columns
+    // repeat too, but have nothing across the gutter.
+    let across: Vec<usize> = page.iter().copied().filter(|&i| segs[i].x0 < cut && segs[i].x1 > cut).collect();
+    count_like(segs, page, &on, Some(&across), &like) >= 2
+}
+
+/// Blocks of the side `on` of `region` (top to bottom) for which `like`
+/// holds; with `across`, only those that have one of those segments within
+/// 2.5 em under them.
+fn count_like(segs: &[Seg], region: &[usize], on: &dyn Fn(usize) -> bool, across: Option<&[usize]>, like: &dyn Fn(&[usize], &mut Vec<usize>) -> bool) -> usize {
     let side: Vec<usize> = region.iter().copied().filter(|&i| on(i)).collect();
     let mut found = 0;
     let mut start = 0;
     let mut lines: Vec<usize> = Vec::new();
+    let mut a = 0; // first segment of `across` not above the current block's bottom
     for k in 1..=side.len() {
         if k < side.len() {
             let (p, q) = (&segs[side[k - 1]], &segs[side[k]]);
@@ -926,19 +956,23 @@ fn part_of_entries(segs: &[Seg], region: &[usize], band: &[usize], cut: f32, mos
         }
         let block = &side[start..k];
         start = k;
-        lines.clear();
-        lines.extend(block.iter().map(|&i| segs[i].line));
-        lines.sort_unstable();
-        lines.dedup();
-        let (x0, x1) = span(&mut block.iter().copied());
-        if lines.len() <= most && (most < 3 || block.iter().all(|&i| short(i))) && (if nr <= nl { (x0 - bx0).abs() <= med || (x1 - bx1).abs() <= 0.3 * med } else { (x1 - bx1).abs() <= med }) {
+        if let Some(across) = across {
+            let low = &segs[block[block.len() - 1]];
+            while a < across.len() && segs[across[a]].y >= low.y {
+                a += 1;
+            }
+            if a >= across.len() || low.y - segs[across[a]].y > 2.5 * low.size.max(segs[across[a]].size) {
+                continue;
+            }
+        }
+        if like(block, &mut lines) {
             found += 1;
             if found >= 2 {
-                return true;
+                return found;
             }
         }
     }
-    false
+    found
 }
 
 #[cfg(test)]
@@ -1584,6 +1618,17 @@ mod tests {
         let end = want.find("Education").unwrap() + "Education".len();
         let part = &want[skills..end];
         assert!(out.contains(part), "want\n{part}\nin\n{out}");
+    }
+
+    /// A lone dated entry under a two-column block keeps its date and place
+    /// on their rows when entries like it sit above the block, with or
+    /// without a heading over it.
+    #[test]
+    fn lone_entry_after_a_two_column_block_keeps_its_dates() {
+        for heading in [false, true] {
+            let (p, want) = entries_around_skills(2, 1, heading);
+            assert_eq!(layout(&p), want, "heading {heading}");
+        }
     }
 
     /// Guard: a full left column beside a right column of only two lines (the
