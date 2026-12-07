@@ -45,9 +45,9 @@ fn gen_receipt(rng: &mut Rng) -> GenPage {
     rule(&mut g, &mut y);
     for i in 0..3 + rng.below(13) {
         if qty_col {
-            // the quantity: its key only, the digit it stood for is still drawn
+            // the quantity: its key in the box of one digit (the draw is kept so the pages stay the same)
             let _ = rng.below(9);
-            g.l(0, &format!("Q{i}"), 0, x0, y, size, NL);
+            g.l_box(0, &format!("Q{i}"), 1, x0, y, size, NL);
         }
         g.l(0, &format!("I{i}"), 6 + rng.below(if qty_col { 18 } else { 24 }), if qty_col { x0 + 20.0 } else { x0 }, y, size, if qty_col { Join::SameLine } else { NL });
         g.r(0, &format!("P{i}"), 6 + rng.below(2), x1, y, size, true);

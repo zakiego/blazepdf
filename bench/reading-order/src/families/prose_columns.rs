@@ -149,7 +149,7 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
     }
     if page_no {
         let pg = g.chain();
-        g.l(pg, "PG17", 0, 300.0, bottom - 24.0, size, false);
+        g.l_box(pg, "PG17", 2, 300.0, bottom - 24.0, size, false);
     }
     g
 }

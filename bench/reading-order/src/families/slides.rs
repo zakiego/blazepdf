@@ -71,8 +71,8 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
             for i in 0..5 {
                 let (yt, xt) = (g.chain(), g.chain());
                 ticks.extend([yt, xt]);
-                g.l(yt, &format!("YT{i}"), 0, 400.0, 120.0 + 36.0 * i as f32, 9.0, false);
-                g.l(xt, &format!("XT{i}"), 0, 430.0 + 50.0 * i as f32, 104.0, 9.0, false);
+                g.l_box(yt, &format!("YT{i}"), (i * 25).to_string().len(), 400.0, 120.0 + 36.0 * i as f32, 9.0, false);
+                g.l_box(xt, &format!("XT{i}"), 2, 430.0 + 50.0 * i as f32, 104.0, 9.0, false);
             }
             let cap = g.chain();
             g.l(cap, "CP", 30 + rng.below(16), 400.0, 84.0, 12.0, false);
@@ -112,11 +112,11 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
             let f = g.chain();
             g.l(f, "FL", 20, 40.0, 20.0, 10.0, false);
             g.c(f, "FC", 24, 360.0, 20.0, 10.0, true);
-            g.r(f, "PG12", 0, 680.0, 20.0, 10.0, true);
+            g.r_box(f, "PG12", 2, 680.0, 20.0, 10.0, true);
         }
         2 => {
             let pg = g.chain();
-            g.r(pg, "PG12", 0, 680.0, 20.0, 10.0, false);
+            g.r_box(pg, "PG12", 2, 680.0, 20.0, 10.0, false);
         }
         _ => {}
     }

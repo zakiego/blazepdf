@@ -180,6 +180,26 @@ mod tests {
         });
     }
 
+    /// Keys that stand in for a short text: a page number, an axis label, a
+    /// quantity. The layout reads geometry, so such a run must be drawn in the
+    /// box of the text it replaces (one to three characters), not as wide as
+    /// its key.
+    const STAND_INS: &[&str] = &["PG", "XT", "YT", "Q"];
+
+    #[test]
+    fn stand_in_runs_are_as_wide_as_their_text() {
+        every_family(|_, p| {
+            for i in 0..p.runs.runs.len() {
+                let r = &p.runs.runs[i];
+                let text = run_text(p, i);
+                if STAND_INS.contains(&block_name(text).as_str()) && r.x1 - r.x0 > 3.0 * r.size * 0.5 + 0.01 {
+                    return Err(format!("run {text:?} is {:.1} pt wide at size {}", r.x1 - r.x0, r.size));
+                }
+            }
+            Ok(())
+        });
+    }
+
     /// The text of run `i`.
     fn run_text(p: &Page, i: usize) -> &str {
         let r = &p.runs.runs[i];

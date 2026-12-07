@@ -217,7 +217,7 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
     match footer {
         0 => {
             let pg = g.g.chain();
-            g.g.l(pg, "PG3", 0, 303.0, 40.0, 9.0, false);
+            g.g.l_box(pg, "PG3", 1, 303.0, 40.0, 9.0, false);
         }
         1 => {
             let f = g.g.chain();

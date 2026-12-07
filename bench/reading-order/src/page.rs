@@ -143,6 +143,21 @@ impl GenPage {
         r(&mut self.p, &t, xr, y, size);
         self.chains[chain].push((format!("{key}_"), join.into()));
     }
+    /// A key standing in for a short text of `chars` characters (a page
+    /// number, an axis label, a quantity), drawn left-aligned in the box of
+    /// that text: the layout reads geometry, so the run must not be as wide
+    /// as its key.
+    pub fn l_box(&mut self, chain: usize, key: &str, chars: usize, x: f32, y: f32, size: f32, join: impl Into<Join>) {
+        let k = format!("{key}_");
+        push(&mut self.p, &k, x, y, x + chars as f32 * size * 0.5, y, size);
+        self.chains[chain].push((k, join.into()));
+    }
+    /// The same, right-aligned at `xr`.
+    pub fn r_box(&mut self, chain: usize, key: &str, chars: usize, xr: f32, y: f32, size: f32, join: impl Into<Join>) {
+        let k = format!("{key}_");
+        push(&mut self.p, &k, xr - chars as f32 * size * 0.5, y, xr, y, size);
+        self.chains[chain].push((k, join.into()));
+    }
     /// centred scored run
     pub fn c(&mut self, chain: usize, key: &str, chars: usize, cx: f32, y: f32, size: f32, join: impl Into<Join>) {
         let t = Self::text(key, chars);

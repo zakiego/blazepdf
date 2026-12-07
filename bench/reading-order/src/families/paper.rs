@@ -142,7 +142,7 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
     }
     if page_no {
         let pg = g.chain();
-        g.l(pg, "PG1", 0, 303.0, 50.0, 10.0, false);
+        g.l_box(pg, "PG1", 1, 303.0, 50.0, 10.0, false);
     }
     // the title, then the authors row by row and left to right, then the body
     let mut prev = g.last(tc);

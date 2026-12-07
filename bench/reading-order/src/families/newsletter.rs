@@ -111,7 +111,7 @@ fn gen_news(rng: &mut Rng) -> GenPage {
             g.order(&side_end, "FT");
         }
         let pg = g.chain();
-        g.l(pg, "PG4", 0, 303.0, low - pitch * 2.5 - 20.0, size, false);
+        g.l_box(pg, "PG4", 1, 303.0, low - pitch * 2.5 - 20.0, size, false);
     }
     g
 }
