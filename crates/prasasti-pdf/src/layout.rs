@@ -60,7 +60,7 @@ pub fn layout(page: &PageRuns) -> String {
     let mut parts: Vec<(i32, f32, f32, Vec<usize>)> = Vec::new(); // (group, turn, top, runs)
     for (key, members) in groups {
         let skew = if members.iter().any(|m| m.1 != 0.0) { median(members.iter().map(|m| m.1).collect()) } else { 0.0 };
-        let (straight, leaning): (Vec<(usize, f32)>, Vec<(usize, f32)>) = members.into_iter().partition(|m| skew != 0.0 && m.1 == 0.0);
+        let (straight, leaning): (Vec<_>, Vec<_>) = members.into_iter().partition(|m| skew != 0.0 && m.1 == 0.0);
         for (turn, part) in [(key as f32, straight), (key as f32 + skew, leaning)] {
             if !part.is_empty() {
                 let top = part.iter().fold(f32::MIN, |t, m| t.max(runs[m.0].y0));
@@ -936,7 +936,7 @@ mod tests {
         let summary_line = "Summary: engineer with ten years of experience across infrastructure, data platforms and developer tools.";
         let mut p = PageRuns::default();
         let mut want: Vec<String> = Vec::new();
-        let mut add = |p: &mut PageRuns, t: &str, x: f32, y: f32, size: f32| push(p, t, x, y, x + t.len() as f32 * size * 0.5, y, size);
+        let add = |p: &mut PageRuns, t: &str, x: f32, y: f32, size: f32| push(p, t, x, y, x + t.len() as f32 * size * 0.5, y, size);
         if summary {
             add(&mut p, summary_line, 51.0, 760.0, 10.0);
             want.push(summary_line.into());
@@ -1417,8 +1417,8 @@ mod tests {
         }
         let text = layout(&p);
         let lines: Vec<&str> = text.lines().collect();
-        for l in 0..4 {
-            assert_eq!(lines[l], (1..=8).map(|w| format!("h{}w{w}", l + 1)).collect::<Vec<_>>().join(" "));
+        for (l, line) in lines.iter().take(4).enumerate() {
+            assert_eq!(*line, (1..=8).map(|w| format!("h{}w{w}", l + 1)).collect::<Vec<_>>().join(" "));
         }
         assert_eq!(lines[4..].join(" ").matches("tick").count(), 48);
     }
