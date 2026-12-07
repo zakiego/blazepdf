@@ -1,0 +1,10 @@
+[package]
+name = "reading-order-bench"
+description = "Reading-order benchmark for prasasti: generated page families with a known order"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+prasasti-pdf = { path = "../../crates/prasasti-pdf", default-features = false }

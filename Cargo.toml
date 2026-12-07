@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/prasasti", "crates/prasasti-pdf", "crates/prasasti-txt", "crates/prasasti-cli", "crates/prasasti-python", "crates/prasasti-node"]
+members = ["crates/prasasti", "crates/prasasti-pdf", "crates/prasasti-txt", "crates/prasasti-cli", "crates/prasasti-python", "crates/prasasti-node", "bench/reading-order"]
 default-members = ["crates/prasasti", "crates/prasasti-pdf", "crates/prasasti-txt", "crates/prasasti-cli"]
 
 [workspace.package]
