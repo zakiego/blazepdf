@@ -1,22 +1,39 @@
 //! Scoring an output against a page's truth, and adding page scores up.
 //!
-//! Everything that turns an output into a family's numbers lives in this
-//! file, and the results carry a hash of it (`fingerprint`): a change here
+//! Everything that turns a generated page into a family's numbers (this file,
+//! `measure.rs`, which reads and adds up the pages, and `main.rs`, which writes
+//! the numbers) is hashed into the results (`fingerprint`): a change there
 //! that moves a row is named in --relabel, the same as a change to the pages.
+//! What the generators draw is in each page's fingerprint instead.
 
 use std::collections::HashMap;
 
 use crate::page::{Fnv, Join, Page, PageRuns, Truth};
 
-/// A hash of this file, carriage returns left out: what the numbers are
-/// scored with.
-pub fn fingerprint() -> u64 {
+/// The files between a generated page and its family's numbers, hashed whole.
+const SOURCES: &[(&str, &str)] = &[
+    ("main.rs", include_str!("main.rs")),
+    ("measure.rs", include_str!("measure.rs")),
+    ("score.rs", include_str!("score.rs")),
+];
+
+fn hash_of(sources: &[(&str, &str)]) -> u64 {
     let mut h = Fnv::default();
-    let source = include_str!("score.rs");
-    for b in source.bytes().filter(|&b| b != b'\r') {
-        h.write(&[b]);
+    for (name, text) in sources {
+        h.write(name.as_bytes());
+        h.write(&[0]);
+        for b in text.bytes().filter(|&b| b != b'\r') {
+            h.write(&[b]);
+        }
+        h.write(&[0]);
     }
     h.0
+}
+
+/// A hash of `SOURCES`, carriage returns left out: what the numbers are
+/// measured and scored with.
+pub fn fingerprint() -> u64 {
+    hash_of(SOURCES)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -207,4 +224,64 @@ pub fn score_page(p: &Page, out: &str) -> Score {
     let mut s = best(out, &p.truths);
     s.missing += lost_runs(&p.runs, out);
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Files whose effect on a number is already in every page's fingerprint
+    /// (the generators, their random numbers and the line rules), so they
+    /// stay out of the scorer hash.
+    const IN_THE_PAGES: &[&str] = &["families/", "page.rs", "rng.rs", "trig.rs"];
+
+    /// Every source file is either hashed into the scorer or covered by the
+    /// page fingerprint: a new module between the layout and the numbers
+    /// (pages read as one document, an option passed to the layout) can't
+    /// move a row unnamed.
+    #[test]
+    fn every_file_between_a_page_and_its_numbers_is_hashed() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        let mut dirs = vec![src.clone()];
+        while let Some(d) = dirs.pop() {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    dirs.push(p);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    let rel = p
+                        .strip_prefix(&src)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    files.push(rel);
+                }
+            }
+        }
+        let hashed: Vec<&str> = SOURCES.iter().map(|(name, _)| *name).collect();
+        let unhashed: Vec<&String> = files
+            .iter()
+            .filter(|f| !hashed.contains(&f.as_str()))
+            .filter(|f| !IN_THE_PAGES.iter().any(|p| f.starts_with(p)))
+            .collect();
+        assert!(unhashed.is_empty(), "not in the scorer hash: {unhashed:?}");
+        for (name, text) in SOURCES {
+            let on_disk = std::fs::read_to_string(src.join(name)).unwrap();
+            assert_eq!(&on_disk, text, "{name}: the hashed text is not the file");
+        }
+    }
+
+    /// An edit to any hashed file moves the hash.
+    #[test]
+    fn each_hashed_file_moves_the_hash() {
+        let base = hash_of(SOURCES);
+        for i in 0..SOURCES.len() {
+            let mut edited: Vec<(&str, String)> =
+                SOURCES.iter().map(|(n, t)| (*n, t.to_string())).collect();
+            edited[i].1.push(' ');
+            let edited: Vec<(&str, &str)> = edited.iter().map(|(n, t)| (*n, t.as_str())).collect();
+            assert_ne!(hash_of(&edited), base, "{}", SOURCES[i].0);
+        }
+    }
 }

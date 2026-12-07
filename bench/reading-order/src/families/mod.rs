@@ -423,7 +423,7 @@ mod tests {
                     continue;
                 }
                 tried += 1;
-                let s = crate::score_page(&p, &crate::raster(&p.runs));
+                let s = crate::score_page(&p, &crate::measure::raster(&p.runs));
                 if s.total() > 0 {
                     bad += 1;
                     first.get_or_insert(format!("page {i} [{}] {}: {s:?}", p.cluster, p.desc));
