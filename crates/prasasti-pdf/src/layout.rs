@@ -480,12 +480,14 @@ fn row_anchored(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], 
     let blocks = blocks(segs, small);
     let value = |i: usize| segs[i].x1 - segs[i].x0 >= 3.0 * segs[i].size;
     let on_rows = |i: usize| other.binary_search_by_key(&segs[i].line, |l| l.0).is_ok();
-    if blocks.iter().any(|b| b.1 >= 3) && blocks.iter().any(|&(i, n)| n == 1 && value(i) && on_rows(i)) {
+    if blocks.iter().any(|b| b.1 >= 3) && blocks.iter().any(|(b, n)| *n == 1 && b.iter().any(|&i| value(i) && on_rows(i))) {
         return Verdict::Neither;
     }
-    // a side whose lines do not stack, each on a baseline of the other side,
-    // is not a column (lines a little off the baselines are notes beside it)
-    if stacked(segs, small) < 0.5 && tight as f32 >= 0.8 * nl.min(nr) as f32 {
+    // a side whose lines do not stack, or that is a few separate blocks of one
+    // or two lines (a date over a place), each on a baseline of the other
+    // side, is not a column (lines a little off the baselines are notes)
+    let few = blocks.len() >= 2 && blocks.iter().all(|b| b.1 <= 2);
+    if (few || stacked(segs, small) < 0.5) && tight as f32 >= 0.8 * nl.min(nr) as f32 {
         return Verdict::Rows;
     }
     // short values set flush right against left-aligned text (a right-aligned
@@ -519,9 +521,9 @@ fn stacked(segs: &[Seg], side: &[usize]) -> f32 {
     hit.iter().filter(|&&h| h).count() as f32 / v.len() as f32
 }
 
-/// A side split into blocks at vertical gaps wider than 2.5 em: for each
-/// segment, the number of lines in its block.
-fn blocks(segs: &[Seg], side: &[usize]) -> Vec<(usize, usize)> {
+/// A side split into blocks at vertical gaps wider than 2.5 em: the segments
+/// of each block and its number of lines.
+fn blocks(segs: &[Seg], side: &[usize]) -> Vec<(Vec<usize>, usize)> {
     let mut v: Vec<usize> = side.to_vec();
     v.sort_by(|&a, &b| segs[b].y.total_cmp(&segs[a].y).then(segs[a].line.cmp(&segs[b].line)));
     let mut out = Vec::with_capacity(v.len());
@@ -540,7 +542,7 @@ fn blocks(segs: &[Seg], side: &[usize]) -> Vec<(usize, usize)> {
                 lines += 1;
             }
         }
-        out.extend(block.iter().map(|&i| (i, lines)));
+        out.push((block.to_vec(), lines));
         start = k;
     }
     out
@@ -959,6 +961,31 @@ mod tests {
             push(&mut p, n, 400.0, y, 400.0 + n.len() as f32 * 5.0, y, 10.0);
         }
         assert_eq!(layout(&p), format!("{}\n{}", body.join("\n"), notes.join("\n")));
+    }
+
+    /// Entries with a date over a place on the right, both left-aligned at a
+    /// tab stop, keep each on its row.
+    #[test]
+    fn date_over_place_stays_on_its_rows() {
+        let entries = [("Northfield Institute", "Feb 2021 - Present", "Research Assistant", "Springfield, Ohio"), ("Eastbrook Academy of Arts", "Sep 2015 - Jun 2019", "Teaching Fellow", "Lakeside, Vermont"), ("Four Partner Schools", "Apr 2018 - Oct 2018", "Visiting Tutor", "Remote")];
+        let mut items: Vec<(&str, f32, f32, f32)> = vec![("Experience", 51.0, 730.0, 12.0)];
+        let mut want = vec!["Experience".to_string()];
+        let mut y = 712.0;
+        for (name, date, role, place) in entries {
+            items.extend([(name, 51.0, y, 10.0), (date, 440.0, y, 10.0), (role, 51.0, y - 13.0, 10.0), (place, 440.0, y - 13.0, 10.0)]);
+            items.extend([("- built the thing and shipped it", 51.0, y - 26.0, 10.0), ("- measured the thing afterwards", 51.0, y - 39.0, 10.0)]);
+            want.extend([format!("{name} {date}"), format!("{role} {place}"), "- built the thing and shipped it".into(), "- measured the thing afterwards".into()]);
+            y -= 58.0;
+        }
+        assert_eq!(layout(&sized(&items)), want.join("\n"));
+    }
+
+    /// Guard: a full left column beside a right column of only two lines (the
+    /// last page of an article) is still two columns.
+    #[test]
+    fn full_column_beside_a_two_line_column() {
+        let p = page_of(&[column("L", 50.0, 700.0, 20), column("R", 320.0, 700.0, 2)]);
+        assert_eq!(layout(&p), format!("{}\n{}", col_text("L", 20), col_text("R", 2)));
     }
 
     /// Guard: two columns of short ragged entries on one baseline grid (a book
