@@ -247,4 +247,11 @@ mod tests {
         let c = format!("BT /F1 9 Tf 1 0 0 1 150 760 Tm ({header}) Tj ET {} {} BT /F1 9 Tf 1 0 0 1 150 40 Tm ({footer}) Tj ET", body(50.0, 700.0, "L", 5), body(320.0, 700.0, "R", 5));
         assert_eq!(page_text(&c), format!("{header}\n{}\n{}\n{footer}", body_text("L", 5), body_text("R", 5)));
     }
+
+    /// FAILS on 28579f2 (work order 4): "2\nE = mc is famous\nH2O is water\nplain line".
+    #[test]
+    fn e2e_superscript_and_subscript_rise() {
+        let c = "BT /F1 10 Tf 72 700 Td (E = mc) Tj 4 Ts /F1 7 Tf (2) Tj 0 Ts /F1 10 Tf ( is famous) Tj 0 -12 Td (H) Tj -2.5 Ts /F1 7 Tf (2) Tj 0 Ts /F1 10 Tf (O is water) Tj 0 -12 Td (plain line) Tj ET";
+        assert_eq!(page_text(c), "E = mc2 is famous\nH2O is water\nplain line");
+    }
 }

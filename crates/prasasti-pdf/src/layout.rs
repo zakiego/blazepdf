@@ -92,34 +92,16 @@ fn median(mut v: Vec<f32>) -> f32 {
 
 fn layout_group(page: &PageRuns, mut items: Vec<Item>, out: &mut String) {
     let runs = &page.runs;
-    // top to bottom, then left to right
-    items.sort_by(|a, b| b.y.total_cmp(&a.y).then(a.x0.total_cmp(&b.x0)));
-
     // 1. lines
-    let mut lines: Vec<(usize, usize)> = Vec::new(); // ranges into items
-    let mut start = 0;
-    let mut line_y = items[0].y;
-    let mut line_size = items[0].size;
-    for i in 1..items.len() {
-        let it = &items[i];
-        let tol = 0.45 * it.size.min(line_size).max(0.5 * it.size.max(line_size));
-        if (line_y - it.y).abs() <= tol {
-            line_size = line_size.max(it.size);
-            continue;
-        }
-        lines.push((start, i));
-        start = i;
-        line_y = it.y;
-        line_size = it.size;
+    let mut lines = form_lines(&mut items);
+    if snap_scripts(&mut items, &lines) {
+        lines = form_lines(&mut items);
     }
-    lines.push((start, items.len()));
 
     // 2. segments
     let mut order: Vec<usize> = Vec::with_capacity(items.len()); // indices into items
     let mut segs: Vec<Seg> = Vec::new();
     for (li, &(a, b)) in lines.iter().enumerate() {
-        let line = &mut items[a..b];
-        line.sort_by(|p, q| p.x0.total_cmp(&q.x0));
         let mut seg_start = order.len();
         let mut cur: Option<Seg> = None;
         let mut last: Option<Item> = None;
@@ -190,6 +172,81 @@ fn layout_group(page: &PageRuns, mut items: Vec<Item>, out: &mut String) {
             emit_segment(page, &items, &order[s.a..s.b], out);
         }
     }
+}
+
+/// Sort items top to bottom and group them into lines (ranges into `items`),
+/// each line left to right.
+fn form_lines(items: &mut [Item]) -> Vec<(usize, usize)> {
+    items.sort_by(|a, b| b.y.total_cmp(&a.y).then(a.x0.total_cmp(&b.x0)));
+    let mut lines: Vec<(usize, usize)> = Vec::new();
+    let mut start = 0;
+    let mut line_y = items[0].y;
+    let mut line_size = items[0].size;
+    for i in 1..items.len() {
+        let it = &items[i];
+        let tol = 0.45 * it.size.min(line_size).max(0.5 * it.size.max(line_size));
+        if (line_y - it.y).abs() <= tol {
+            line_size = line_size.max(it.size);
+            continue;
+        }
+        lines.push((start, i));
+        start = i;
+        line_y = it.y;
+        line_size = it.size;
+    }
+    lines.push((start, items.len()));
+    for &(a, b) in &lines {
+        items[a..b].sort_by(|p, q| p.x0.total_cmp(&q.x0));
+    }
+    lines
+}
+
+/// Superscripts and subscripts are drawn off the baseline, far enough to look
+/// like a line of their own. Move each one onto the baseline of the larger
+/// text it touches. Returns true when something moved.
+fn snap_scripts(items: &mut [Item], lines: &[(usize, usize)]) -> bool {
+    let mut moved = false;
+    for w in 0..lines.len().saturating_sub(1) {
+        let (upper, lower) = (lines[w], lines[w + 1]);
+        let big = items[upper.0..lower.1].iter().fold(0.0f32, |m, it| m.max(it.size));
+        if items[upper.0].y - items[lower.0].y > 0.75 * big {
+            continue;
+        }
+        moved |= snap_line(items, upper, lower);
+        moved |= snap_line(items, lower, upper);
+    }
+    moved
+}
+
+/// Move the scripts of line `from` onto their base in line `to`.
+fn snap_line(items: &mut [Item], from: (usize, usize), to: (usize, usize)) -> bool {
+    let mut moved = false;
+    let mut i = from.0;
+    while i < from.1 {
+        // a script can be several runs in a row
+        let mut j = i + 1;
+        while j < from.1 && items[j].x0 - items[j - 1].x1 <= 0.3 * items[i].size && (items[j].size - items[i].size).abs() < 0.05 * items[i].size {
+            j += 1;
+        }
+        let (x0, x1, y, size) = (items[i].x0, items[j - 1].x1, items[i].y, items[i].size);
+        let base = (to.0..to.1).find(|&k| {
+            let b = &items[k];
+            let rise = y - b.y;
+            size <= 0.85 * b.size
+                && rise <= (0.8 * size).min(0.6 * b.size)
+                && rise >= -(0.6 * size).min(0.4 * b.size)
+                && ((x0 - b.x1).abs() <= 0.5 * size || (b.x0 - x1).abs() <= 0.5 * size)
+        });
+        if let Some(k) = base {
+            let y = items[k].y;
+            for it in &mut items[i..j] {
+                it.y = y;
+            }
+            moved = true;
+        }
+        i = j;
+    }
+    moved
 }
 
 fn run_text<'a>(page: &'a PageRuns, r: &Run) -> &'a str {
@@ -879,5 +936,46 @@ mod tests {
             }
         }
         assert_eq!(layout(&sized(&items)), "Year Sales Margin\n2023 120 12%\n2024 150 14%\n2025 190 17%");
+    }
+
+    /// FAILS on 28579f2: "2\nE = mc is famous\nnext line of text".
+    #[test]
+    fn superscript_stays_in_its_line() {
+        let p = sized(&[("E = mc", 72.0, 700.0, 10.0), ("2", 102.0, 704.0, 7.0), (" is famous", 105.5, 700.0, 10.0), ("next line of text", 72.0, 688.0, 10.0)]);
+        assert_eq!(layout(&p), "E = mc2 is famous\nnext line of text");
+    }
+
+    /// FAILS on 28579f2: "1\nas shown by Smith and others.".
+    #[test]
+    fn footnote_marker_stays_in_its_line() {
+        let p = sized(&[("as shown by Smith", 72.0, 700.0, 10.0), ("1", 157.0, 703.5, 6.5), (" and others.", 160.25, 700.0, 10.0)]);
+        assert_eq!(layout(&p), "as shown by Smith1 and others.");
+    }
+
+    /// FAILS on 28579f2: "x + y\ni j\nsecond line".
+    #[test]
+    fn subscripts_stay_in_their_line() {
+        let p = sized(&[("x", 72.0, 700.0, 10.0), ("i", 77.0, 696.5, 7.0), (" + y", 80.5, 700.0, 10.0), ("j", 100.5, 696.5, 7.0), ("second line", 72.0, 688.0, 10.0)]);
+        assert_eq!(layout(&p), "xi + yj\nsecond line");
+    }
+
+    /// GUARD: small text right under a large line is a line of its own.
+    #[test]
+    fn small_line_under_large_line_stays_separate() {
+        let p = sized(&[("42", 72.0, 700.0, 30.0), ("active users", 72.0, 688.0, 8.0), ("Chapter", 300.0, 700.0, 24.0), ("overview and scope", 400.0, 700.0, 10.0)]);
+        assert_eq!(layout(&p), "42 Chapter overview and scope\nactive users");
+    }
+
+    /// GUARD: lines after a drop cap are not pulled onto the cap's baseline.
+    #[test]
+    fn drop_cap_does_not_merge_lines() {
+        let p = sized(&[
+            ("T", 72.0, 676.0, 36.0),
+            ("he first line of the chapter", 96.0, 700.0, 10.0),
+            ("continues on the second line", 96.0, 688.0, 10.0),
+            ("and the third line here", 96.0, 676.0, 10.0),
+            ("then full width line four", 72.0, 664.0, 10.0),
+        ]);
+        assert_eq!(layout(&p), "he first line of the chapter\ncontinues on the second line\nT and the third line here\nthen full width line four");
     }
 }
