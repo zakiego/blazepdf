@@ -1,22 +1,22 @@
 {"schema": 1, "pages": 20000, "platform": "linux-x86_64",
  "families": {
-  "prose-columns": {"bad_pages": 300, "breaks": 10704, "missing": 0},
+  "prose-columns": {"bad_pages": 1136, "breaks": 11512, "missing": 0},
   "cards": {"bad_pages": 2654, "breaks": 25351, "missing": 0},
   "scan-skew": {"bad_pages": 1636, "breaks": 19245, "missing": 0},
   "cv-sidebar": {"bad_pages": 8523, "breaks": 77617, "missing": 0},
-  "letter": {"bad_pages": 5841, "breaks": 17600, "missing": 0},
-  "form": {"bad_pages": 15032, "breaks": 259913, "missing": 0},
-  "newsletter": {"bad_pages": 7895, "breaks": 27588, "missing": 0},
-  "paper": {"bad_pages": 1074, "breaks": 2919, "missing": 0},
-  "slides": {"bad_pages": 2255, "breaks": 10200, "missing": 0},
+  "letter": {"bad_pages": 5841, "breaks": 18554, "missing": 0},
+  "form": {"bad_pages": 16509, "breaks": 317889, "missing": 0},
+  "newsletter": {"bad_pages": 13785, "breaks": 51422, "missing": 0},
+  "paper": {"bad_pages": 10483, "breaks": 23458, "missing": 0},
+  "slides": {"bad_pages": 6352, "breaks": 22403, "missing": 0},
   "receipt": {"bad_pages": 0, "breaks": 0, "missing": 0},
-  "invoice": {"bad_pages": 7606, "breaks": 20542, "missing": 0},
-  "contract": {"bad_pages": 4515, "breaks": 20638, "missing": 0},
+  "invoice": {"bad_pages": 12200, "breaks": 31977, "missing": 0},
+  "contract": {"bad_pages": 4186, "breaks": 19420, "missing": 0},
   "bank-statement": {"bad_pages": 11544, "breaks": 60602, "missing": 0},
-  "gov-form": {"bad_pages": 20000, "breaks": 158738, "missing": 0},
+  "gov-form": {"bad_pages": 20000, "breaks": 172857, "missing": 0},
   "poster": {"bad_pages": 14037, "breaks": 39876, "missing": 0},
   "resume": {"bad_pages": 9739, "breaks": 54436, "missing": 0},
-  "cv": {"bad_pages": 6425, "breaks": 30534, "missing": 0}
+  "cv": {"bad_pages": 6484, "breaks": 48939, "missing": 0}
  },
  "files": {
   "prose": {"order": 1.0, "content": 1.0},
@@ -27,8 +27,8 @@
   "shuffled": {"order": 1.0, "content": 1.0}
  },
  "tagged-geometry": {
-  "p17.pdf": {"bad_pages": 103, "broken": 453, "order_breaks": 332},
-  "fw9--2024.pdf": {"bad_pages": 4, "broken": 12, "order_breaks": 34},
-  "f1040--2024.pdf": {"bad_pages": 2, "broken": 19, "order_breaks": 16},
-  "NIST.CSWP.29.pdf": {"bad_pages": 6, "broken": 24, "order_breaks": 5}
+  "p17.pdf": {"pages": 132, "blocks": 6093, "bad_pages": 103, "broken": 448, "order_breaks": 315, "repeated": 0},
+  "fw9--2024.pdf": {"pages": 6, "blocks": 242, "bad_pages": 4, "broken": 12, "order_breaks": 34, "repeated": 0},
+  "f1040--2024.pdf": {"pages": 2, "blocks": 124, "bad_pages": 2, "broken": 19, "order_breaks": 16, "repeated": 0},
+  "NIST.CSWP.29.pdf": {"pages": 32, "blocks": 364, "bad_pages": 6, "broken": 24, "order_breaks": 5, "repeated": 0}
  }}
