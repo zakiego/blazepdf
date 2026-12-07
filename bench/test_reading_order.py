@@ -35,6 +35,7 @@ def result(platform: str = "linux-x86_64") -> dict:
         "families": fam,
         "files": {"prose": {"order": 1.0, "content": 1.0}},
         "tagged-geometry": {"p17.pdf": {"pages": 3, "blocks": 30, "bad_pages": 1, "broken": 2, "order_breaks": 1, "repeated": 0, "reversed_bad_pages": 3, "reversed_order_breaks": 27, "truth": "00000000000000d1"}},
+        "tagged-auto": {"p17.pdf": {"pages": 3, "blocks": 30, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "reversed_bad_pages": 3, "reversed_order_breaks": 27, "truth": "00000000000000d1"}},
         "informational": {"top-to-bottom": {"invoice": {"pages": 100, "bad_pages": 70, "breaks": 200, "missing": 0}, "scan-skew": {"pages": 100, "bad_pages": 100, "breaks": 900, "missing": 0}}},
     }
 
@@ -187,6 +188,45 @@ class Ratchet(unittest.TestCase):
         self.assertIn("LABELS tagged-geometry:p17.pdf scorer", out)
         self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), set())[0], 1)
         self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), {"tagged-geometry:p17.pdf"})[0], 0)
+
+    def test_tagged_auto_rows_round_trip(self):
+        base = self.base()
+        self.assertEqual(base["tagged-auto"], result()["tagged-auto"])
+        self.assertEqual(json.loads(ro.dump_baseline(base)), base)
+        self.assertIn("tagged-auto:p17.pdf", ro.rows(base))
+        self.assertEqual(self.run_quiet(ro.check, base, result())[0], 0)
+
+    def test_tagged_auto_row_that_gets_worse_fails(self):
+        r = result()
+        r["tagged-auto"]["p17.pdf"]["bad_pages"] = 1
+        code, out = self.run_quiet(ro.check, self.base(), r)
+        self.assertEqual(code, 1)
+        self.assertIn("WORSE tagged-auto:p17.pdf bad_pages 0 -> 1", out)
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), set())[0], 1)
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, {"tagged-auto:p17.pdf"}, set())[0], 0)
+
+    def test_tagged_scorer_change_that_moves_a_tagged_auto_row_is_a_relabel(self):
+        r = result()
+        r["scorers"]["tagged"] = "000000000000f00b"
+        r["tagged-auto"]["p17.pdf"]["broken"] = 1
+        code, out = self.run_quiet(ro.check, self.base(), r)
+        self.assertEqual(code, 1)
+        self.assertIn("LABELS tagged-auto:p17.pdf scorer", out)
+        self.assertNotIn("LABELS tagged-geometry:p17.pdf", out)
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), set())[0], 1)
+        # 0 -> 1 broken is also worse: a relabel doesn't excuse it
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), {"tagged-auto:p17.pdf"})[0], 1)
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, {"tagged-auto:p17.pdf"}, {"tagged-auto:p17.pdf"})[0], 0)
+
+    def test_new_tagged_auto_rows_are_extra(self):
+        base = self.base()
+        del base["tagged-auto"]
+        ro.BASELINE.write_text(ro.dump_baseline(base))
+        code, out = self.run_quiet(ro.check, base, result())
+        self.assertEqual(code, 1)
+        self.assertIn("EXTRA tagged-auto:p17.pdf", out)
+        self.assertEqual(self.run_quiet(ro.update, base, result(), set(), set())[0], 0)
+        self.assertEqual(self.run_quiet(ro.check, self.base(), result())[0], 0)
 
     def test_tagged_probe_numbers_are_labels(self):
         r = result()
@@ -416,6 +456,19 @@ class DrawnTruth(unittest.TestCase):
     def test_tagged_rows_name_their_truth(self):
         self.assertEqual(ro.TAGGED["p17.pdf"][1], "tags")
         self.assertEqual(ro.TAGGED["NIST.SP.800-63-3.pdf"][1], "drawn")
+
+
+@unittest.skipUnless(ro.CLI.exists() and (ro.DL / "p17.pdf").exists(), "needs the release CLI and the reading-order corpus")
+class Orders(unittest.TestCase):
+    """The bench reads each section in the order it names (review-1-4)."""
+
+    def test_geometry_and_auto_differ_on_p17(self):
+        pdf = ro.DL / "p17.pdf"
+        self.assertNotEqual(ro.prasasti_text(pdf, "geometry"), ro.prasasti_text(pdf, "auto"))
+
+    def test_unknown_order_stops(self):
+        with self.assertRaises(ro.Stop):
+            ro.prasasti_text(ro.DL / "p17.pdf", "sideways")
 
 
 if __name__ == "__main__":

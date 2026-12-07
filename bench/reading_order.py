@@ -15,14 +15,17 @@ Usage:
 Sections:
   families  generated pages per layout family (bench/reading-order), errors per family
   files     the six generated PDFs with a known text, order and content scores
-  tagged    real tagged PDFs, scored by blocks against the order of their tags
+  tagged    real tagged PDFs, scored by blocks against the order of their tags,
+            twice: tagged-geometry rows read by position alone (prasasti text
+            --order geometry), tagged-auto rows in the order of the tags on
+            pages whose tags can be trusted (--order auto)
 
 --check compares every number with bench/reading-order-baseline.json and exits
 1 when any is worse, or better without the baseline updated (the baseline only
 ratchets down, and every improvement shows in a diff). --update rewrites the
 baseline from a run of all three sections, refusing a worse number, or a row
 the run doesn't have, unless --accept-worse names its row (a family id,
-files:<name> or tagged-geometry:<file>). --from takes the numbers from a
+files:<name>, tagged-geometry:<file> or tagged-auto:<file>). --from takes the numbers from a
 results file instead of running, for copying the Linux numbers from the CI
 artifact. --init writes the baseline when there is none, and refuses when git
 has it at HEAD.
@@ -98,6 +101,13 @@ agrees on all 11 pages. A file is admitted on the drawn truth the same way
 (content order within 1 error per 100 blocks), and its rows are the ones a
 tag reader can lose on.
 
+On the files whose truth is their tags, a tagged-auto row measures agreement
+with the truth reader, not correctness: it guards the gate, where untagged and
+artifact text go, and the cut of runs that cross two sequences. The rows a tag
+reader can lose on are the ones on the drawn truth. Not a score either: the
+same files read in tag order on every page (--order tags), printed and
+written under "informational"/"tag-order", show what the gate saves.
+
 Not a score: when pdftotext is on PATH, the mean per-page token similarity to
 its output on three real files is printed and written under "informational".
 It never enters the baseline (its default mode is wrong on the same layouts).
@@ -162,7 +172,10 @@ TRUTH_DIGITS = 16
 # The scorers, hashed whole: a key of "scorers" in a run and the baseline, and
 # the section of rows each one scores. A row whose numbers move under a changed
 # scorer is a relabel too.
-SCORERS = {"families": "families", "tagged": "tagged-geometry"}
+SCORERS = {"families": ("families",), "tagged": ("tagged-geometry", "tagged-auto")}
+# The sections of tagged rows, and the order each one reads the files in.
+TAGGED_SECTIONS = {"tagged-geometry": "geometry", "tagged-auto": "auto"}
+TAGGED_METRICS = ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated", "reversed_bad_pages", "reversed_order_breaks", "truth")
 BLOCK_SCORE = BENCH / "block_score.py"
 # The crates the measured binaries are built from. --relabel is refused when
 # they differ from the baseline's: a relabel is measured on the library the
@@ -209,17 +222,12 @@ class Stop(Exception):
 def prasasti_text(pdf: Path, order: str = "geometry") -> list[str]:
     """Pages of prasasti's text for one file, split on form feed.
 
-    `order` names the reading-order path. Today `prasasti text` has only the
-    geometric one, so any other value is an error. Once the CLI gets a flag to
-    choose (step 2: tags), pass it here explicitly for every order, "geometry"
-    included: the tagged-geometry rows must measure the geometric path even
-    when tags become the default.
+    `order` is passed to `prasasti text --order` every time, "geometry"
+    included: a row measures the path it names whatever the CLI's default is.
     """
-    if order != "geometry":
-        raise ValueError(f"prasasti_text: order {order!r} is not available yet; only 'geometry' is")
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out.txt"
-        p = subprocess.run([str(CLI), "text", str(pdf), "-o", str(out)], capture_output=True, text=True)
+        p = subprocess.run([str(CLI), "text", str(pdf), "--order", order, "-o", str(out)], capture_output=True, text=True)
         if p.returncode != 0:
             raise Stop(f"prasasti text {pdf} failed: {p.stderr.strip()[:300]}")
         return out.read_text(encoding="utf-8", errors="replace").split("\f")
@@ -319,10 +327,13 @@ def reversed_texts(pages: list[dict]) -> list[str]:
     return ["\n".join(reversed(p["blocks"])) for p in pages]
 
 
-def run_tagged() -> dict:
+def run_tagged() -> tuple[dict, dict]:
+    """Rows of every section in TAGGED_SECTIONS, and the informational rows of
+    tag order on every page."""
     if not CLI.exists():
         raise Stop(f"missing {CLI.relative_to(ROOT)}: build it or drop --no-build")
-    rows = {}
+    out: dict = {section: {} for section in TAGGED_SECTIONS}
+    tag_order = {}
     for name, (want, inside) in TAGGED.items():
         pdf = DL / name
         if not pdf.exists():
@@ -334,13 +345,15 @@ def run_tagged() -> dict:
         got = digest(t["pages"])
         if got != want:
             raise Stop(f"truth changed for {name} ({inside}): digest {got}, pinned {want}")
-        row = file_score(t["pages"], prasasti_text(pdf, order="geometry"), t["artifacts"])
         back = file_score(t["pages"], reversed_texts(t["pages"]), t["artifacts"])
-        row["reversed_bad_pages"] = back["bad_pages"]
-        row["reversed_order_breaks"] = back["order_breaks"]
-        row["truth"] = got[:TRUTH_DIGITS]
-        rows[name] = row
-    return rows
+        for section, order in TAGGED_SECTIONS.items():
+            row = file_score(t["pages"], prasasti_text(pdf, order=order), t["artifacts"])
+            row["reversed_bad_pages"] = back["bad_pages"]
+            row["reversed_order_breaks"] = back["order_breaks"]
+            row["truth"] = got[:TRUTH_DIGITS]
+            out[section][name] = row
+        tag_order[name] = file_score(t["pages"], prasasti_text(pdf, order="tags"), t["artifacts"])
+    return out, tag_order
 
 
 def pdftotext_pages(pdf: Path, *flags: str) -> list[str]:
@@ -415,6 +428,11 @@ def report(result: dict) -> str:
         parts += ["### Reading order: generated files", "", *files_table(result["files"]), ""]
     if result.get("tagged-geometry"):
         parts += ["### Reading order: tagged files (geometric order)", "", *tagged_table(result["tagged-geometry"]), ""]
+    if result.get("tagged-auto"):
+        parts += ["### Reading order: tagged files (tag order where the tags can be trusted)", "", *tagged_table(result["tagged-auto"]), ""]
+    tag_order = result.get("informational", {}).get("tag-order")
+    if tag_order:
+        parts += ["### Reading order: tagged files, tag order on every page (not a score)", "", *tagged_table(tag_order), ""]
     info = informational_table(result.get("informational", {}))
     if info:
         parts += ["### Reading order: agreement with pdftotext", "", *info, ""]
@@ -456,14 +474,15 @@ def baseline_of(result: dict) -> dict:
         b["library"] = result["library"]
     if "scorers" in result:
         b["scorers"] = dict(result["scorers"])
-    tagged_metrics = ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated", "reversed_bad_pages", "reversed_order_breaks", "truth")
     b.update(
         {
             "families": {k: family_row(k, f, result) for k, f in result.get("families", {}).items()},
             "files": {k: {m: f[m] for m in ("order", "content")} for k, f in result.get("files", {}).items()},
-            "tagged-geometry": {k: {m: f[m] for m in tagged_metrics if m in f} for k, f in result.get("tagged-geometry", {}).items()},
         }
     )
+    for section in TAGGED_SECTIONS:
+        if section in result or section == "tagged-geometry":
+            b[section] = {k: {m: f[m] for m in TAGGED_METRICS if m in f} for k, f in result.get(section, {}).items()}
     clusters = {k: {c: [v["pages"], v["bad_pages"]] for c, v in f["clusters"].items()} for k, f in result.get("families", {}).items() if f.get("clusters")}
     if clusters:
         b["clusters"] = clusters
@@ -471,10 +490,10 @@ def baseline_of(result: dict) -> dict:
 
 
 def rows(b: dict) -> dict[str, dict]:
-    """Rows by name: a family id, files:<name>, tagged-geometry:<file>."""
+    """Rows by name: a family id, files:<name>, tagged-geometry:<file>, tagged-auto:<file>."""
     out = dict(b.get("families", {}))
-    out.update({f"files:{k}": v for k, v in b.get("files", {}).items()})
-    out.update({f"tagged-geometry:{k}": v for k, v in b.get("tagged-geometry", {}).items()})
+    for section in ("files", *TAGGED_SECTIONS):
+        out.update(section_rows(b, section))
     return out
 
 
@@ -565,15 +584,17 @@ def compare(base: dict, cur: dict) -> Diff:
             else:
                 d.better.append(f"BETTER {line}: run --update and commit")
     # a changed scorer: every row of its section whose numbers moved is a relabel
-    for key, section in SCORERS.items():
+    for key, sections in SCORERS.items():
         old, new = base.get("scorers", {}).get(key), cur.get("scorers", {}).get(key)
         if old == new:
             continue
         if new is None:
             d.lost.append(f"LOST scorer {key}: in the baseline, not in this run")
             continue
-        b_sec, c_sec = section_rows(base, section), section_rows(cur, section)
-        hit = [n for n in b_sec if n in c_sec and moved(b_sec[n], c_sec[n])]
+        hit = []
+        for section in sections:
+            b_sec, c_sec = section_rows(base, section), section_rows(cur, section)
+            hit += [n for n in b_sec if n in c_sec and moved(b_sec[n], c_sec[n])]
         if off_platform:
             hit = [n for n in hit if n != PLATFORM_ROW]
         for name in hit:
@@ -614,7 +635,7 @@ def sections_of(result: dict) -> set[str]:
     """The sections a run measured (older results files: the ones with numbers)."""
     if "sections" in result:
         return set(result["sections"])
-    names = {"families": "families", "files": "files", "tagged-geometry": "tagged"}
+    names = {"families": "families", "files": "files", "tagged-geometry": "tagged", "tagged-auto": "tagged"}
     return {sec for key, sec in names.items() if result.get(key)}
 
 
@@ -651,7 +672,7 @@ def dump_baseline(b: dict) -> str:
         if key in b:
             head += f", {json.dumps(key)}: {json.dumps(b[key])}"
     parts = [head]
-    for section in ("families", "files", "tagged-geometry", "clusters"):
+    for section in ("families", "files", *TAGGED_SECTIONS, "clusters"):
         if section not in b:
             continue
         body = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in b[section].items())
@@ -815,8 +836,15 @@ def run(args, only: list[str]) -> dict:
         result["families"] = fam["families"]
     if "files" in only:
         result["files"] = run_files()
-    result["tagged-geometry"] = run_tagged() if "tagged" in only else {}
+    tag_order = {}
+    if "tagged" in only:
+        tagged, tag_order = run_tagged()
+        result.update(tagged)
+    else:
+        result["tagged-geometry"] = {}
     info = run_informational() if {"files", "tagged"} & set(only) else {}
+    if tag_order:
+        info["tag-order"] = tag_order
     if "families" in only:
         floor = run_families(args.pages, reader="raster")["families"]
         info["top-to-bottom"] = {k: {m: f[m] for m in ("pages", "bad_pages", "breaks", "missing")} for k, f in floor.items()}

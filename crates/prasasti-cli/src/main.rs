@@ -1,21 +1,25 @@
 //! `prasasti` command-line tool.
 //!
 //! ```text
-//! prasasti text <file.pdf> [-o out.txt] [--threads N] [--password PW]
+//! prasasti text <file.pdf> [-o out.txt] [--threads N] [--password PW] [--order auto|geometry|tags]
 //! prasasti count <file.pdf>
 //! prasasti info <file.pdf>
 //! prasasti bench <task> <budget_ms> <output> <input>...   (pdf-bench adapter protocol)
 //! ```
+//!
+//! `--order` picks how a page's text is put in reading order: `geometry` from
+//! where the words sit, `tags` from the structure tree of a tagged PDF, `auto`
+//! the tags on pages where they can be trusted and positions elsewhere.
 
 use std::io::Write;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use prasasti::Document;
+use prasasti::{Document, Order, TextOptions};
 
 fn usage() -> ExitCode {
     eprintln!(
-        "prasasti {}\n\nusage:\n  prasasti text <file.pdf> [-o out.txt] [--threads N] [--password PW]\n  prasasti count <file.pdf>\n  prasasti info <file.pdf>\n  prasasti bench <count|extract> <budget_ms> <output> <input>...",
+        "prasasti {}\n\nusage:\n  prasasti text <file.pdf> [-o out.txt] [--threads N] [--password PW] [--order auto|geometry|tags]\n  prasasti count <file.pdf>\n  prasasti info <file.pdf>\n  prasasti bench <count|extract> <budget_ms> <output> <input>...",
         prasasti::VERSION
     );
     ExitCode::from(2)
@@ -37,6 +41,7 @@ fn main() -> ExitCode {
             let mut out = None;
             let mut threads: Option<usize> = None;
             let mut password = None;
+            let mut order: Option<Order> = None;
             let mut i = 1;
             while i < args.len() {
                 match args[i].as_str() {
@@ -52,6 +57,17 @@ fn main() -> ExitCode {
                         password = args.get(i + 1).cloned();
                         i += 1;
                     }
+                    "--order" => {
+                        match args.get(i + 1).map(|s| s.parse::<Order>()) {
+                            Some(Ok(o)) => order = Some(o),
+                            Some(Err(e)) => {
+                                eprintln!("error: {e}");
+                                return usage();
+                            }
+                            None => return usage(),
+                        }
+                        i += 1;
+                    }
                     other => file = Some(other.to_string()),
                 }
                 i += 1;
@@ -64,9 +80,11 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            let pages = match threads {
-                Some(t) if t != 1 => doc.extract_text_parallel(t),
-                _ => doc.extract_text(),
+            let pages = match (order, threads) {
+                (Some(o), Some(t)) if t != 1 => doc.extract_text_parallel_with(t, &TextOptions::with_order(o)),
+                (Some(o), _) => doc.extract_text_with(&TextOptions::with_order(o)),
+                (None, Some(t)) if t != 1 => doc.extract_text_parallel(t),
+                (None, _) => doc.extract_text(),
             };
             let text = pages.join("\x0c");
             match out {
