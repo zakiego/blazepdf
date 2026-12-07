@@ -12,6 +12,7 @@ use crate::filters;
 use crate::lex::skip_ws;
 use crate::object::*;
 use crate::parser::Parser;
+use crate::structure::{self, StructTree};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum XrefEntry {
@@ -37,10 +38,20 @@ impl Source {
     }
 }
 
-struct ObjStm {
-    data: Vec<u8>,
+pub(crate) struct ObjStm {
+    pub(crate) data: Vec<u8>,
     /// (object number, absolute offset in `data`)
-    entries: Vec<(u32, usize)>,
+    pub(crate) entries: Vec<(u32, usize)>,
+}
+
+/// Where the unparsed bytes of an object's value start.
+pub(crate) enum Raw {
+    /// In a decoded (and decrypted) object stream, at this offset.
+    Stm(Arc<ObjStm>, usize),
+    /// In the file, at this offset (after `n g obj`).
+    File(usize),
+    /// Not found where the cross-reference data says: parse it instead.
+    None,
 }
 
 /// A page with its inherited attributes resolved.
@@ -68,6 +79,7 @@ pub struct Document {
     crypt: Option<Crypt>,
     encrypt_ref: Option<ObjRef>,
     pages: OnceLock<Vec<PageInfo>>,
+    structure: OnceLock<Option<StructTree>>,
     pub(crate) fonts: Mutex<HashMap<ObjRef, Arc<crate::font::Font>>>,
     header_offset: usize,
     recovered: bool,
@@ -138,6 +150,7 @@ impl Document {
             crypt: None,
             encrypt_ref: None,
             pages: OnceLock::new(),
+            structure: OnceLock::new(),
             fonts: Mutex::new(HashMap::new()),
             header_offset,
             recovered,
@@ -219,6 +232,89 @@ impl Document {
             }
         }
         obj
+    }
+
+    /// Like [`Document::get`], without keeping the object: for one walk over
+    /// many objects that are never read again (the structure tree).
+    pub(crate) fn get_uncached(&self, r: ObjRef) -> Arc<Object> {
+        if let Some(o) = self.cache.get(r.num as usize).and_then(|c| c.get()) {
+            return o.clone();
+        }
+        Arc::new(self.load_object(r).unwrap_or(Object::Null))
+    }
+
+    /// Where the unparsed value of object `r` starts. `last` holds the object
+    /// stream of the previous call, so a run of objects from one stream takes
+    /// no lock.
+    pub(crate) fn raw(&self, r: ObjRef, last: &mut Option<(u32, Arc<ObjStm>)>) -> Raw {
+        match self.xref.get(r.num as usize).copied() {
+            Some(XrefEntry::Compressed(stm, idx)) => {
+                let s = match last {
+                    Some((n, s)) if *n == stm => s.clone(),
+                    _ => {
+                        let Ok(s) = self.objstm(stm) else { return Raw::None };
+                        *last = Some((stm, s.clone()));
+                        s
+                    }
+                };
+                match s.entries.get(idx as usize) {
+                    Some(&(n, off)) if n == r.num && off < s.data.len() => Raw::Stm(s, off),
+                    _ => Raw::None,
+                }
+            }
+            Some(XrefEntry::Offset(off, _)) => {
+                let at = |off: usize| -> Option<usize> {
+                    let mut p = Parser::new(self.data(), off);
+                    p.skip_ws();
+                    if p.uint() != Some(r.num as u64) {
+                        return None;
+                    }
+                    p.skip_ws();
+                    p.uint()?;
+                    p.skip_ws();
+                    (p.keyword() == b"obj").then_some(p.pos)
+                };
+                if off >= self.data().len() {
+                    return Raw::None;
+                }
+                match at(off).or_else(|| if self.header_offset > 0 { at(off + self.header_offset) } else { None }) {
+                    Some(pos) => Raw::File(pos),
+                    None => Raw::None,
+                }
+            }
+            _ => Raw::None,
+        }
+    }
+
+    /// Object streams decoded so far.
+    pub(crate) fn objstm_keys(&self) -> Vec<u32> {
+        self.objstms.lock().unwrap().keys().copied().collect()
+    }
+
+    /// Forget every decoded object stream but `keep`.
+    pub(crate) fn objstm_retain(&self, keep: &[u32]) {
+        self.objstms.lock().unwrap().retain(|k, _| keep.contains(k));
+    }
+
+    /// The structure tree, read once on first use: `None` when there is
+    /// none, when a cap was hit or when reading it failed. Whatever
+    /// `/MarkInfo` says.
+    pub(crate) fn struct_tree(&self) -> Option<&StructTree> {
+        self.structure
+            .get_or_init(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| structure::read(self))).ok().flatten())
+            .as_ref()
+    }
+
+    /// The structure tree of a tagged file, when its tags can be used:
+    /// `/MarkInfo` has `/Marked true` and no `/Suspects true`, and the tree
+    /// was read whole. The first call walks the whole tree.
+    pub fn structure(&self) -> Option<&StructTree> {
+        self.struct_tree().filter(|t| t.marked && !t.suspects)
+    }
+
+    /// True when the file is tagged: see [`Document::structure`].
+    pub fn is_tagged(&self) -> bool {
+        self.structure().is_some()
     }
 
     /// Resolve a reference (following chains); other objects pass through.

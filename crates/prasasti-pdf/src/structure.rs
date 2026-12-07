@@ -1,0 +1,1057 @@
+//! The structure tree of a tagged PDF: the order its author gave the content.
+//!
+//! The tree is walked once, depth first, from `/StructTreeRoot`. Each
+//! marked-content sequence it reaches (an integer kid or a `/Type /MCR`
+//! dictionary) is a [`Leaf`] of the page it sits on, in tree order. A block
+//! element (a paragraph, heading, list item, table cell) numbers its leaves
+//! with one `block`; inline roles (`Span`, `Link`, ...) keep their parent's.
+//!
+//! Elements are read from their unparsed bytes: only `/S`, `/Type`, `/Pg`,
+//! `/MCID`, `/Stm` and `/K` are looked at, so a tree of 100,000 elements costs
+//! a few milliseconds and nothing is kept in the object cache. An element the
+//! cross-reference data can't place is parsed the usual way instead.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::document::{Document, ObjStm, Raw};
+use crate::lex::{
+    lex_hex_string, lex_keyword, lex_literal_string, lex_name, lex_number, skip_ws, Number,
+};
+use crate::object::{Dict, ObjRef, Object};
+
+/// One marked-content sequence reached from the tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Leaf {
+    pub mcid: u32,
+    /// 0: the page's content stream. Else the object number of the form
+    /// XObject (`/Stm` of a marked-content reference) whose sequence it is.
+    pub scope: u32,
+    /// The block element it sits under, numbered from 1 in tree order over
+    /// the whole document.
+    pub block: u32,
+    /// Index into [`StructTree::roles`] of the block's role, after the role map.
+    pub role: u16,
+    /// Under an element whose role is `Artifact` (PDF 2.0).
+    pub artifact: bool,
+}
+
+/// The leaves of the structure tree per page, in tree order.
+#[derive(Debug, Default)]
+pub struct StructTree {
+    /// Leaves per page index.
+    pub pages: Vec<Vec<Leaf>>,
+    /// Role names; 0 is an element without `/S`.
+    pub roles: Vec<Vec<u8>>,
+    /// `/MarkInfo` has `/Marked true`.
+    pub marked: bool,
+    /// `/MarkInfo` has `/Suspects true`.
+    pub suspects: bool,
+    /// Object references (annotations, form fields): not read.
+    pub objr: usize,
+}
+
+impl StructTree {
+    /// The role name of a leaf's block.
+    pub fn role(&self, leaf: &Leaf) -> &[u8] {
+        self.roles
+            .get(leaf.role as usize)
+            .map_or(&[][..], |r| r.as_slice())
+    }
+
+    /// Leaves on all pages.
+    pub fn leaves(&self) -> usize {
+        self.pages.iter().map(Vec::len).sum()
+    }
+}
+
+/// Roles that don't start a block (as `INLINE` in bench/tagged_truth.py).
+const INLINE: &[&[u8]] = &[
+    b"Span",
+    b"Link",
+    b"Quote",
+    b"Reference",
+    b"Code",
+    b"Em",
+    b"Strong",
+    b"Annot",
+    b"Sub",
+    b"Sup",
+    b"BibEntry",
+    b"Note",
+    b"Lbl",
+    b"NonStruct",
+    b"Ruby",
+    b"RB",
+    b"RT",
+    b"RP",
+    b"Warichu",
+    b"WT",
+    b"WP",
+    b"FENote",
+];
+/// References followed in a row at most; deeper elements are dropped.
+const MAX_DEPTH: u16 = 400;
+/// Dictionaries and arrays nested inside one element read at most.
+const MAX_INLINE: u32 = 8;
+/// Leaves in a document at most; more gives no tree.
+const MAX_LEAVES: usize = 4_000_000;
+/// Nodes visited at most; more gives no tree.
+const MAX_NODES: usize = 20_000_000;
+/// Steps through the role map at most.
+const MAX_ROLE_STEPS: usize = 8;
+const MAX_MCID: i64 = 4_000_000_000;
+const NONE: u32 = u32::MAX;
+
+/// The tree: per page, the leaves in tree order. `None` when there is no
+/// `/StructTreeRoot` or a cap was hit.
+pub(crate) fn read(doc: &Document) -> Option<StructTree> {
+    walk(doc, true)
+}
+
+/// The same walk with every element parsed into an `Object`: slower, and the
+/// reference the byte scanner is tested against.
+#[cfg(test)]
+pub(crate) fn read_generic(doc: &Document) -> Option<StructTree> {
+    walk(doc, false)
+}
+
+/// What an element passes down to its kids.
+#[derive(Clone, Copy)]
+struct Ctx {
+    page: u32,
+    block: u32,
+    role: u16,
+    artifact: bool,
+}
+
+enum Entry {
+    Leaf(Leaf, u32),
+    Ref(u32, Ctx, u16),
+}
+
+/// A role after the role map: (id, inline, artifact).
+type Role = (u16, bool, bool);
+
+struct Walk<'d> {
+    doc: &'d Document,
+    tree: StructTree,
+    rolemap: HashMap<Vec<u8>, Vec<u8>>,
+    /// By the name an element gives, before the role map.
+    roles: HashMap<Vec<u8>, Role>,
+    page_of: HashMap<u32, u32>,
+    blocks: u32,
+}
+
+fn walk(doc: &Document, fast: bool) -> Option<StructTree> {
+    let cat = doc.catalog()?;
+    let root_obj = cat.get(b"StructTreeRoot")?;
+    let root_num = root_obj.as_ref().map(|r| r.num);
+    let root = doc.resolve(root_obj);
+    let root = root.as_dict()?;
+    let mut tree = StructTree::default();
+    if let Some(Object::Dict(d)) = doc.dict_get(&cat, b"MarkInfo") {
+        tree.marked = matches!(doc.dict_get(&d, b"Marked"), Some(Object::Bool(true)));
+        tree.suspects = matches!(doc.dict_get(&d, b"Suspects"), Some(Object::Bool(true)));
+    }
+    let mut rolemap = HashMap::new();
+    if let Some(Object::Dict(d)) = doc.dict_get(root, b"RoleMap") {
+        for (k, v) in d.iter() {
+            if let Some(n) = doc.resolve(v).as_name() {
+                rolemap.insert(k.to_vec(), n.to_vec());
+            }
+        }
+    }
+    let pages = doc.pages();
+    let mut page_of = HashMap::with_capacity(pages.len());
+    for (i, p) in pages.iter().enumerate() {
+        if let Some(r) = p.obj {
+            page_of.entry(r.num).or_insert(i as u32);
+        }
+    }
+    tree.pages = vec![Vec::new(); pages.len()];
+    tree.roles.push(Vec::new());
+    let keep = doc.objstm_keys();
+    let mut w = Walk {
+        doc,
+        tree,
+        rolemap,
+        roles: HashMap::new(),
+        page_of,
+        blocks: 0,
+    };
+    let mut seen = vec![false; doc.xref_len() + 1];
+    let mut seen_past = std::collections::HashSet::new();
+    if let Some(n) = root_num {
+        if let Some(s) = seen.get_mut(n as usize) {
+            *s = true;
+        }
+    }
+    let top = Ctx {
+        page: NONE,
+        block: 0,
+        role: 0,
+        artifact: false,
+    };
+    let mut stack: Vec<Entry> = Vec::new();
+    let mut kids: Vec<Entry> = Vec::new();
+    if let Some(k) = root.get(b"K") {
+        w.object(k, top, 0, &mut kids, 0);
+        stack.extend(kids.drain(..).rev());
+    }
+    let mut scratch = Vec::with_capacity(256);
+    let mut last: Option<(u32, Arc<ObjStm>)> = None;
+    let (mut nodes, mut leaves, mut capped) = (0usize, 0usize, false);
+    while let Some(e) = stack.pop() {
+        nodes += 1;
+        if nodes > MAX_NODES {
+            capped = true;
+            break;
+        }
+        match e {
+            Entry::Leaf(leaf, page) => {
+                leaves += 1;
+                if leaves > MAX_LEAVES {
+                    capped = true;
+                    break;
+                }
+                w.tree.pages[page as usize].push(leaf);
+            }
+            Entry::Ref(num, ctx, depth) => {
+                if depth > MAX_DEPTH {
+                    continue;
+                }
+                let first = match seen.get_mut(num as usize) {
+                    Some(s) => !std::mem::replace(s, true),
+                    // past the cross-reference data (a damaged file)
+                    None => seen_past.insert(num),
+                };
+                if !first {
+                    continue;
+                }
+                let r = ObjRef::new(num, 0);
+                scratch.clear();
+                let raw = if fast {
+                    doc.raw(r, &mut last)
+                } else {
+                    Raw::None
+                };
+                match raw {
+                    Raw::Stm(s, off) => w.raw_value(
+                        &s.data,
+                        &mut { off },
+                        &mut scratch,
+                        ctx,
+                        depth,
+                        &mut kids,
+                        0,
+                    ),
+                    Raw::File(off) => w.raw_value(
+                        doc.data(),
+                        &mut { off },
+                        &mut scratch,
+                        ctx,
+                        depth,
+                        &mut kids,
+                        0,
+                    ),
+                    Raw::None => {
+                        let o = doc.get_uncached(r);
+                        w.object(&o, ctx, depth, &mut kids, 0);
+                    }
+                }
+                stack.extend(kids.drain(..).rev());
+            }
+        }
+    }
+    drop(last);
+    // object streams decoded only for the walk aren't kept
+    doc.objstm_retain(&keep);
+    (!capped).then_some(w.tree)
+}
+
+impl Walk<'_> {
+    /// The role an element names, through the role map: followed up to
+    /// `MAX_ROLE_STEPS` steps and stopped on a name met before.
+    fn role(&mut self, raw: &[u8]) -> Role {
+        if let Some(r) = self.roles.get(raw) {
+            return *r;
+        }
+        let mut cur = raw;
+        let mut met: Vec<&[u8]> = vec![raw];
+        for _ in 0..MAX_ROLE_STEPS {
+            match self.rolemap.get(cur) {
+                Some(n) if !met.contains(&n.as_slice()) => {
+                    cur = n;
+                    met.push(n);
+                }
+                _ => break,
+            }
+        }
+        let name = cur.to_vec();
+        let inline = INLINE.contains(&name.as_slice());
+        let artifact = name == b"Artifact";
+        let id = match self.tree.roles.iter().position(|r| *r == name) {
+            Some(i) => i as u16,
+            None if self.tree.roles.len() < u16::MAX as usize => {
+                self.tree.roles.push(name);
+                (self.tree.roles.len() - 1) as u16
+            }
+            None => 0,
+        };
+        let r = (id, inline, artifact);
+        self.roles.insert(raw.to_vec(), r);
+        r
+    }
+
+    /// One dictionary of the tree, from the entries the walk reads. Returns
+    /// what its kids inherit when they are to be read.
+    #[allow(clippy::too_many_arguments)]
+    fn element(
+        &mut self,
+        typ: &[u8],
+        s: Option<&[u8]>,
+        pg: Option<u32>,
+        mcid: Option<i64>,
+        stm: u32,
+        ctx: Ctx,
+        out: &mut Vec<Entry>,
+    ) -> Option<Ctx> {
+        let page = match pg {
+            Some(n) => self.page_of.get(&n).copied().unwrap_or(NONE),
+            None => ctx.page,
+        };
+        match typ {
+            b"MCR" => {
+                if let Some(m) = mcid {
+                    if page != NONE && ctx.block != 0 && (0..MAX_MCID).contains(&m) {
+                        out.push(Entry::Leaf(
+                            Leaf {
+                                mcid: m as u32,
+                                scope: stm,
+                                block: ctx.block,
+                                role: ctx.role,
+                                artifact: ctx.artifact,
+                            },
+                            page,
+                        ));
+                    }
+                }
+                return None;
+            }
+            b"OBJR" => {
+                self.tree.objr += 1;
+                return None;
+            }
+            _ => {}
+        }
+        let (id, inline, artifact) = match s {
+            Some(name) => self.role(name),
+            None => (0, false, false),
+        };
+        let (block, role) = if (inline || s.is_none()) && ctx.block != 0 {
+            (ctx.block, ctx.role)
+        } else {
+            self.blocks += 1;
+            (self.blocks, id)
+        };
+        Some(Ctx {
+            page,
+            block,
+            role,
+            artifact: ctx.artifact || artifact,
+        })
+    }
+
+    fn leaf(&self, n: i64, ctx: Ctx, out: &mut Vec<Entry>) {
+        if ctx.page != NONE && ctx.block != 0 && (0..MAX_MCID).contains(&n) {
+            out.push(Entry::Leaf(
+                Leaf {
+                    mcid: n as u32,
+                    scope: 0,
+                    block: ctx.block,
+                    role: ctx.role,
+                    artifact: ctx.artifact,
+                },
+                ctx.page,
+            ));
+        }
+    }
+
+    /// A parsed value of the tree: a content id, a reference, a list of kids or a dictionary.
+    fn object(&mut self, o: &Object, ctx: Ctx, depth: u16, out: &mut Vec<Entry>, inline: u32) {
+        match o {
+            Object::Int(n) => self.leaf(*n, ctx, out),
+            Object::Ref(r) => out.push(Entry::Ref(r.num, ctx, depth + 1)),
+            Object::Array(a) if inline <= MAX_INLINE => {
+                for k in a.iter() {
+                    self.object(k, ctx, depth, out, inline + 1);
+                }
+            }
+            Object::Dict(d) if inline <= MAX_INLINE => self.object_dict(d, ctx, depth, out, inline),
+            _ => {}
+        }
+    }
+
+    fn object_dict(&mut self, d: &Dict, ctx: Ctx, depth: u16, out: &mut Vec<Entry>, inline: u32) {
+        let doc = self.doc;
+        let s = d.get(b"S").map(|o| doc.resolve(o));
+        let s = s.as_ref().and_then(|o| o.as_name());
+        let pg = d.get(b"Pg").and_then(|o| o.as_ref()).map(|r| r.num);
+        let mcid = doc.dict_get(d, b"MCID").and_then(|o| o.as_i64());
+        let stm = d.get(b"Stm").and_then(|o| o.as_ref()).map_or(0, |r| r.num);
+        let typ = d.get_name(b"Type").unwrap_or_default();
+        if let Some(kids) = self.element(typ, s, pg, mcid, stm, ctx, out) {
+            if let Some(k) = d.get(b"K") {
+                self.object(k, kids, depth, out, inline + 1);
+            }
+        }
+    }
+
+    /// The same as `object`, over unparsed bytes at `pos`.
+    #[allow(clippy::too_many_arguments)]
+    fn raw_value(
+        &mut self,
+        d: &[u8],
+        pos: &mut usize,
+        scratch: &mut Vec<u8>,
+        ctx: Ctx,
+        depth: u16,
+        out: &mut Vec<Entry>,
+        inline: u32,
+    ) {
+        match read_value(d, pos, scratch) {
+            Val::Int(n) => self.leaf(n, ctx, out),
+            Val::Ref(n) => out.push(Entry::Ref(n, ctx, depth + 1)),
+            Val::Array(start) if inline <= MAX_INLINE => {
+                let mut p = start;
+                loop {
+                    skip_ws(d, &mut p);
+                    match d.get(p) {
+                        None | Some(b']') => break,
+                        _ => {
+                            let before = p;
+                            self.raw_value(d, &mut p, scratch, ctx, depth, out, inline + 1);
+                            if p == before {
+                                p += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            Val::Dict(start) if inline <= MAX_INLINE => {
+                self.raw_dict(d, start, scratch, ctx, depth, out, inline)
+            }
+            _ => {}
+        }
+    }
+
+    /// A dictionary whose entries start at `start` (after `<<`).
+    #[allow(clippy::too_many_arguments)]
+    fn raw_dict(
+        &mut self,
+        d: &[u8],
+        start: usize,
+        scratch: &mut Vec<u8>,
+        ctx: Ctx,
+        depth: u16,
+        out: &mut Vec<Entry>,
+        inline: u32,
+    ) {
+        let base = scratch.len();
+        let mut p = start;
+        let (mut typ, mut s) = ((base, base), None);
+        let (mut pg, mut mcid, mut stm, mut k) = (None, None, 0u32, None);
+        loop {
+            skip_ws(d, &mut p);
+            match d.get(p) {
+                None | Some(b'>') => break,
+                Some(b'/') => {
+                    let a = scratch.len();
+                    lex_name(d, &mut p, scratch);
+                    let key = KEYS.iter().position(|k| *k == &scratch[a..]);
+                    scratch.truncate(a);
+                    let at = p;
+                    match key {
+                        Some(0) => {
+                            skip_ws(d, &mut p);
+                            k = Some(p);
+                            read_value(d, &mut p, scratch);
+                            scratch.truncate(a);
+                        }
+                        Some(1) => {
+                            if let Val::Name(x, y) = read_value(d, &mut p, scratch) {
+                                s = Some((x, y));
+                            }
+                        }
+                        Some(2) => {
+                            if let Val::Name(x, y) = read_value(d, &mut p, scratch) {
+                                typ = (x, y);
+                            }
+                        }
+                        Some(3) => {
+                            if let Val::Ref(n) = read_value(d, &mut p, scratch) {
+                                pg = Some(n);
+                            }
+                        }
+                        Some(4) => {
+                            if let Val::Int(n) = read_value(d, &mut p, scratch) {
+                                mcid = Some(n);
+                            }
+                        }
+                        Some(5) => {
+                            if let Val::Ref(n) = read_value(d, &mut p, scratch) {
+                                stm = n;
+                            }
+                        }
+                        _ => {
+                            read_value(d, &mut p, scratch);
+                            scratch.truncate(a);
+                        }
+                    }
+                    if p == at {
+                        p += 1;
+                    }
+                }
+                _ => p += 1,
+            }
+        }
+        let kids = self.element(
+            &scratch[typ.0..typ.1],
+            s.map(|(x, y)| &scratch[x..y]),
+            pg,
+            mcid,
+            stm,
+            ctx,
+            out,
+        );
+        scratch.truncate(base);
+        if let (Some(kids), Some(mut kp)) = (kids, k) {
+            self.raw_value(d, &mut kp, scratch, kids, depth, out, inline + 1);
+        }
+    }
+}
+
+/// The keys of an element the walk reads, in the order `raw_dict` matches them.
+const KEYS: [&[u8]; 6] = [b"K", b"S", b"Type", b"Pg", b"MCID", b"Stm"];
+
+enum Val {
+    Int(i64),
+    Ref(u32),
+    /// A range of the scratch buffer.
+    Name(usize, usize),
+    /// Position after `<<`.
+    Dict(usize),
+    /// Position after `[`.
+    Array(usize),
+    Other,
+}
+
+/// Read one value at `pos` and move past it. Names land in `scratch`;
+/// strings are skipped; dictionaries and arrays are skipped whole and
+/// returned by where their contents start.
+fn read_value(d: &[u8], pos: &mut usize, scratch: &mut Vec<u8>) -> Val {
+    skip_ws(d, pos);
+    let Some(&b) = d.get(*pos) else {
+        return Val::Other;
+    };
+    match b {
+        b'/' => {
+            let a = scratch.len();
+            lex_name(d, pos, scratch);
+            Val::Name(a, scratch.len())
+        }
+        b'(' => {
+            let a = scratch.len();
+            lex_literal_string(d, pos, scratch);
+            scratch.truncate(a);
+            Val::Other
+        }
+        b'<' if d.get(*pos + 1) == Some(&b'<') => {
+            *pos += 2;
+            let start = *pos;
+            skip_composite(d, pos, scratch);
+            Val::Dict(start)
+        }
+        b'<' => {
+            let a = scratch.len();
+            lex_hex_string(d, pos, scratch);
+            scratch.truncate(a);
+            Val::Other
+        }
+        b'[' => {
+            *pos += 1;
+            let start = *pos;
+            skip_composite(d, pos, scratch);
+            Val::Array(start)
+        }
+        b'0'..=b'9' | b'+' | b'-' | b'.' => {
+            let Number::Int(v) = lex_number(d, pos) else {
+                return Val::Other;
+            };
+            // `num gen R`
+            let mut p = *pos;
+            skip_ws(d, &mut p);
+            let g = p;
+            while p < d.len() && d[p].is_ascii_digit() {
+                p += 1;
+            }
+            if p > g && (0..=u32::MAX as i64).contains(&v) {
+                skip_ws(d, &mut p);
+                if d.get(p) == Some(&b'R')
+                    && d.get(p + 1).is_none_or(|c| !c.is_ascii_alphanumeric())
+                {
+                    *pos = p + 1;
+                    return Val::Ref(v as u32);
+                }
+            }
+            Val::Int(v)
+        }
+        _ => {
+            if lex_keyword(d, pos).is_empty() {
+                *pos += 1;
+            }
+            Val::Other
+        }
+    }
+}
+
+/// Move past the rest of a dictionary or an array, nested ones included,
+/// without recursion.
+fn skip_composite(d: &[u8], pos: &mut usize, scratch: &mut Vec<u8>) {
+    let mark = scratch.len();
+    let mut open = 1usize;
+    while open > 0 {
+        skip_ws(d, pos);
+        let Some(&b) = d.get(*pos) else { break };
+        match b {
+            b'>' => {
+                *pos += if d.get(*pos + 1) == Some(&b'>') { 2 } else { 1 };
+                open -= 1;
+            }
+            b']' => {
+                *pos += 1;
+                open -= 1;
+            }
+            b'[' => {
+                *pos += 1;
+                open += 1;
+            }
+            b'<' if d.get(*pos + 1) == Some(&b'<') => {
+                *pos += 2;
+                open += 1;
+            }
+            b'<' => lex_hex_string(d, pos, scratch),
+            b'(' => lex_literal_string(d, pos, scratch),
+            b'/' => lex_name(d, pos, scratch),
+            _ => {
+                // numbers, keywords and references are regular characters
+                if lex_keyword(d, pos).is_empty() {
+                    *pos += 1;
+                }
+            }
+        }
+        scratch.truncate(mark);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::Raw;
+    use crate::object::ObjRef;
+    use crate::tests::make_pdf_cat;
+
+    const TAGGED: &str = "/MarkInfo << /Marked true >> /StructTreeRoot 6 0 R";
+    /// The catalog of a two-page file, whose extra objects start at 8.
+    const TAGGED2: &str = "/MarkInfo << /Marked true >> /StructTreeRoot 8 0 R";
+
+    fn doc(catalog: &str, pages: usize, extra: &[&str]) -> Document {
+        let pages = vec![("", "", ""); pages];
+        let extra: Vec<String> = extra.iter().map(|s| s.to_string()).collect();
+        Document::from_bytes(make_pdf_cat(catalog, &pages, &extra)).unwrap()
+    }
+
+    type Seen = (Vec<Vec<(u32, u32, u32, Vec<u8>, bool)>>, bool, bool, usize);
+
+    fn seen(t: &StructTree) -> Seen {
+        let pages = t
+            .pages
+            .iter()
+            .map(|p| {
+                p.iter()
+                    .map(|l| (l.mcid, l.scope, l.block, t.role(l).to_vec(), l.artifact))
+                    .collect()
+            })
+            .collect();
+        (pages, t.marked, t.suspects, t.objr)
+    }
+
+    /// The tree read by the byte scanner, after checking that the generic walk reads the same.
+    fn both(d: &Document) -> StructTree {
+        let fast = read(d).expect("a tree");
+        let slow = read_generic(d).expect("a tree");
+        assert_eq!(
+            seen(&fast),
+            seen(&slow),
+            "the scanner and the generic walk differ"
+        );
+        fast
+    }
+
+    /// (mcid, scope, block) of page `i`.
+    fn leaves(t: &StructTree, i: usize) -> Vec<(u32, u32, u32)> {
+        t.pages[i]
+            .iter()
+            .map(|l| (l.mcid, l.scope, l.block))
+            .collect()
+    }
+
+    #[test]
+    fn integer_kids() {
+        let d = doc(
+            TAGGED,
+            1,
+            &[
+                "<< /Type /StructTreeRoot /K 7 0 R >>",
+                "<< /S /Document /K [8 0 R 9 0 R] >>",
+                "<< /S /P /Pg 4 0 R /K [0 1] >>",
+                "<< /S /P /Pg 4 0 R /K 2 >>",
+            ],
+        );
+        let t = both(&d);
+        assert_eq!(leaves(&t, 0), vec![(0, 0, 2), (1, 0, 2), (2, 0, 3)]);
+        assert_eq!(t.role(&t.pages[0][0]), b"P");
+        assert!(t.marked && !t.suspects);
+    }
+
+    #[test]
+    fn marked_content_references() {
+        let d = doc(
+            TAGGED,
+            1,
+            &[
+                "<< /Type /StructTreeRoot /K 7 0 R >>",
+                // the last kid has no page: P has none to pass down
+                "<< /S /P /K [<< /Type /MCR /Pg 4 0 R /MCID 5 >> << /Type /MCR /Pg 4 0 R /Stm 9 0 R /MCID 0 >> 3] >>",
+            ],
+        );
+        assert_eq!(leaves(&both(&d), 0), vec![(5, 0, 1), (0, 9, 1)]);
+    }
+
+    #[test]
+    fn object_references_are_skipped() {
+        let d = doc(
+            TAGGED,
+            1,
+            &[
+                "<< /Type /StructTreeRoot /K 7 0 R >>",
+                "<< /S /Link /Pg 4 0 R /K [<< /Type /OBJR /Obj 3 0 R >> 4] >>",
+            ],
+        );
+        let t = both(&d);
+        assert_eq!(leaves(&t, 0), vec![(4, 0, 1)]);
+        assert_eq!(t.objr, 1);
+    }
+
+    #[test]
+    fn page_inherited_and_overridden() {
+        let d = doc(
+            TAGGED2,
+            2,
+            &[
+                "<< /Type /StructTreeRoot /K 9 0 R >>",
+                "<< /S /Document /Pg 4 0 R /K [10 0 R 11 0 R] >>",
+                "<< /S /P /K 0 >>",
+                "<< /S /Sect /Pg 6 0 R /K [12 0 R 1] >>",
+                "<< /S /P /K 0 >>",
+            ],
+        );
+        let t = both(&d);
+        assert_eq!(leaves(&t, 0), vec![(0, 0, 2)]);
+        assert_eq!(leaves(&t, 1), vec![(0, 0, 4), (1, 0, 3)]);
+    }
+
+    #[test]
+    fn role_map_chain_and_loop() {
+        let d = doc(
+            TAGGED,
+            1,
+            &[
+                "<< /Type /StructTreeRoot /RoleMap << /Para /Body /Body /P /L1 /L2 /L2 /L1 /Wrap /Span /Self /Self >> /K [7 0 R 8 0 R 10 0 R] >>",
+                "<< /S /Para /Pg 4 0 R /K [0 9 0 R] >>",
+                "<< /S /L1 /Pg 4 0 R /K 2 >>",
+                "<< /S /Wrap /K 1 >>",
+                "<< /S /Self /Pg 4 0 R /K 3 >>",
+            ],
+        );
+        let t = both(&d);
+        assert_eq!(
+            leaves(&t, 0),
+            vec![(0, 0, 1), (1, 0, 1), (2, 0, 2), (3, 0, 3)]
+        );
+        assert_eq!(t.role(&t.pages[0][0]), b"P");
+        assert!(matches!(t.role(&t.pages[0][2]), b"L1" | b"L2"));
+        assert_eq!(t.role(&t.pages[0][3]), b"Self");
+    }
+
+    #[test]
+    fn inline_roles_keep_the_block() {
+        let d = doc(
+            TAGGED,
+            1,
+            &[
+                "<< /Type /StructTreeRoot /K 7 0 R >>",
+                "<< /S /P /Pg 4 0 R /K [8 0 R 0 9 0 R] >>",
+                "<< /S /Span /K 1 >>",
+                "<< /S /Link /K [2 << /S /Em /K 3 >>] >>",
+            ],
+        );
+        assert_eq!(
+            leaves(&both(&d), 0),
+            vec![(1, 0, 1), (0, 0, 1), (2, 0, 1), (3, 0, 1)]
+        );
+    }
+
+    #[test]
+    fn kid_pointing_at_its_parent() {
+        let d = doc(
+            TAGGED,
+            1,
+            &[
+                "<< /Type /StructTreeRoot /K 7 0 R >>",
+                "<< /S /Document /Pg 4 0 R /K [8 0 R] >>",
+                "<< /S /P /K [0 7 0 R 1] >>",
+            ],
+        );
+        assert_eq!(leaves(&both(&d), 0), vec![(0, 0, 2), (1, 0, 2)]);
+    }
+
+    #[test]
+    fn root_as_its_own_kid() {
+        let d = doc(
+            TAGGED,
+            1,
+            &[
+                "<< /Type /StructTreeRoot /K [6 0 R 7 0 R] >>",
+                "<< /S /P /Pg 4 0 R /K 0 >>",
+            ],
+        );
+        assert_eq!(leaves(&both(&d), 0), vec![(0, 0, 1)]);
+    }
+
+    #[test]
+    fn element_reached_twice() {
+        let d = doc(
+            TAGGED,
+            1,
+            &[
+                "<< /Type /StructTreeRoot /K 7 0 R >>",
+                "<< /S /Document /K [8 0 R 8 0 R] >>",
+                "<< /S /P /Pg 4 0 R /K 0 >>",
+            ],
+        );
+        assert_eq!(leaves(&both(&d), 0), vec![(0, 0, 2)]);
+    }
+
+    #[test]
+    fn deep_trees_return() {
+        // 10,000 elements, each the only kid of the one before
+        let n = 10_000;
+        let mut extra = vec!["<< /Type /StructTreeRoot /K 7 0 R >>".to_string()];
+        for i in 0..n {
+            let k = if i + 1 < n {
+                format!("{} 0 R", 8 + i)
+            } else {
+                "0".into()
+            };
+            extra.push(format!("<< /S /Div /Pg 4 0 R /K {k} >>"));
+        }
+        let extra: Vec<&str> = extra.iter().map(String::as_str).collect();
+        let t = both(&doc(TAGGED, 1, &extra));
+        assert!(t.leaves() <= 1);
+        // 1,000 dictionaries nested in one element
+        let k = format!("{}0{}", "<< /S /Div /K ".repeat(1000), " >>".repeat(1000));
+        let d = doc(
+            TAGGED,
+            1,
+            &[
+                "<< /Type /StructTreeRoot /K 7 0 R >>",
+                &format!("<< /S /Div /Pg 4 0 R /K [1 {k} 2] >>"),
+            ],
+        );
+        let t = both(&d);
+        assert_eq!(leaves(&t, 0), vec![(1, 0, 1), (2, 0, 1)]);
+    }
+
+    #[test]
+    fn too_many_leaves_give_no_tree() {
+        let k: String = (0..5_000_000).map(|i| format!("{i} ")).collect();
+        let d = doc(
+            TAGGED,
+            1,
+            &[
+                "<< /Type /StructTreeRoot /K 7 0 R >>",
+                &format!("<< /S /P /Pg 4 0 R /K [{k}] >>"),
+            ],
+        );
+        assert!(read(&d).is_none());
+        assert!(d.structure().is_none());
+    }
+
+    #[test]
+    fn missing_objects_and_pages() {
+        let d = doc(
+            TAGGED,
+            1,
+            &[
+                "<< /Type /StructTreeRoot /K [7 0 R 8 0 R] >>",
+                "<< /S /P /Pg 4 0 R /K [99 0 R 0 98 0 R] >>",
+                "<< /S /P /Pg 3 0 R /K [1 2] >>",
+            ],
+        );
+        assert_eq!(leaves(&both(&d), 0), vec![(0, 0, 1)]);
+    }
+
+    #[test]
+    fn artifact_elements() {
+        let d = doc(
+            TAGGED,
+            1,
+            &[
+                "<< /Type /StructTreeRoot /K [7 0 R 8 0 R] >>",
+                "<< /S /Artifact /Pg 4 0 R /K [0 << /S /P /K 1 >>] >>",
+                "<< /S /P /Pg 4 0 R /K 2 >>",
+            ],
+        );
+        let t = both(&d);
+        let art: Vec<(u32, bool)> = t.pages[0].iter().map(|l| (l.mcid, l.artifact)).collect();
+        assert_eq!(art, vec![(0, true), (1, true), (2, false)]);
+    }
+
+    #[test]
+    fn tree_in_an_object_stream() {
+        let a = "<< /S /Document /K 9 0 R >>";
+        let b = "<< /S /P /Pg 4 0 R /K [0 1] >>";
+        let head = format!("8 0 9 {} ", a.len() + 1);
+        let body = format!("{head}{a} {b}");
+        let stm = format!(
+            "<< /Type /ObjStm /N 2 /First {} /Length {} >>\nstream\n{body}\nendstream",
+            head.len(),
+            body.len()
+        );
+        let mut pdf = make_pdf_cat(
+            TAGGED,
+            &[("", "", "")],
+            &["<< /Type /StructTreeRoot /K 8 0 R >>".into(), stm],
+        );
+        // a broken startxref: the rebuilt cross-reference data finds 8 and 9 in the stream
+        let pos = pdf.windows(9).rposition(|w| w == b"startxref").unwrap();
+        pdf.truncate(pos);
+        pdf.extend_from_slice(b"startxref\n999999\n%%EOF\n");
+        let d = Document::from_bytes(pdf).unwrap();
+        assert!(matches!(d.raw(ObjRef::new(9, 0), &mut None), Raw::Stm(..)));
+        assert_eq!(leaves(&both(&d), 0), vec![(0, 0, 2), (1, 0, 2)]);
+    }
+
+    #[test]
+    fn mark_info_decides_whether_tags_are_used() {
+        let extra = [
+            "<< /Type /StructTreeRoot /K 7 0 R >>",
+            "<< /S /P /Pg 4 0 R /K 0 >>",
+        ];
+        let d = doc(TAGGED, 1, &extra);
+        assert!(d.is_tagged());
+        let d = doc(
+            "/MarkInfo << /Marked true /Suspects true >> /StructTreeRoot 6 0 R",
+            1,
+            &extra,
+        );
+        assert!(!d.is_tagged() && d.structure().is_none());
+        assert_eq!(d.struct_tree().map(|t| t.leaves()), Some(1));
+        let d = doc("/StructTreeRoot 6 0 R", 1, &extra);
+        assert!(!d.is_tagged());
+        assert!(d.struct_tree().is_some_and(|t| !t.marked));
+        let d = doc("", 1, &[]);
+        assert!(d.struct_tree().is_none() && !d.is_tagged());
+    }
+
+    /// The real files of the benchmark: `cargo test --release -p prasasti-pdf -- --ignored structure`
+    /// after `uv run --project bench bench/fetch.py --set all`.
+    #[test]
+    #[ignore = "needs bench/corpus/download"]
+    fn structure_of_the_corpus() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/corpus/download");
+        let want = [
+            ("p17.pdf", 36_670),
+            ("fw9--2024.pdf", 295),
+            ("NIST.CSWP.29.pdf", 677),
+            ("f1040--2024.pdf", 300),
+            ("NIST.SP.800-63-3.pdf", 1_920),
+        ];
+        let mut files: Vec<_> = std::fs::read_dir(&dir)
+            .expect("bench/corpus/download")
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        files.sort();
+        for f in &files {
+            let d = Document::open(f).unwrap();
+            let name = f.file_name().unwrap().to_string_lossy().to_string();
+            // the page tree apart: extraction has it already when the tree is read
+            let _ = d.pages();
+            let mut times: Vec<f64> = (0..5)
+                .map(|_| {
+                    let t0 = std::time::Instant::now();
+                    let _ = read(&d);
+                    t0.elapsed().as_secs_f64() * 1000.0
+                })
+                .collect();
+            times.sort_by(f64::total_cmp);
+            let fast = read(&d);
+            let slow = read_generic(&d);
+            assert_eq!(
+                fast.as_ref().map(seen),
+                slow.as_ref().map(seen),
+                "{name}: the scanner and the generic walk differ"
+            );
+            let n = fast.as_ref().map(|t| t.leaves());
+            println!(
+                "{name}: leaves {n:?}, tagged {}, tree read in {:.1} ms (median of 5)",
+                d.is_tagged(),
+                times[2]
+            );
+            if let Some((_, w)) = want.iter().find(|(f, _)| *f == name) {
+                assert_eq!(n, Some(*w), "{name}");
+            }
+        }
+        // an encrypted copy reads the same as the plain file
+        let p17 = dir.join("p17.pdf");
+        if p17.exists()
+            && std::process::Command::new("qpdf")
+                .arg("--version")
+                .output()
+                .is_ok()
+        {
+            let out =
+                std::env::temp_dir().join(format!("prasasti-structure-{}.pdf", std::process::id()));
+            let ok = std::process::Command::new("qpdf")
+                .args(["--encrypt", "", "owner", "256", "--"])
+                .arg(&p17)
+                .arg(&out)
+                .status()
+                .unwrap();
+            assert!(ok.success());
+            let enc = Document::open(&out).unwrap();
+            assert!(enc.is_encrypted());
+            let plain = Document::open(&p17).unwrap();
+            assert_eq!(
+                read(&enc).as_ref().map(seen),
+                read(&plain).as_ref().map(seen)
+            );
+            println!("p17 encrypted with AES-256: same leaves");
+            let _ = std::fs::remove_file(&out);
+        }
+    }
+}

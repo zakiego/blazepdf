@@ -226,6 +226,18 @@ impl Document {
         }
     }
 
+    /// True when the file is a tagged PDF whose structure tree can be used
+    /// (`/MarkInfo` says it is marked and not suspect). Reads the tree on
+    /// first use. Always false for text files.
+    pub fn is_tagged(&self) -> bool {
+        match &self.inner {
+            #[cfg(feature = "pdf")]
+            Inner::Pdf(d) => d.is_tagged(),
+            #[cfg(feature = "txt")]
+            Inner::Txt(_) => false,
+        }
+    }
+
     /// Document metadata (Title, Author, ...). For text files: the encoding.
     pub fn metadata(&self) -> Vec<(String, String)> {
         match &self.inner {

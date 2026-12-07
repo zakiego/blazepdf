@@ -29,6 +29,7 @@ pub mod layout;
 pub mod lex;
 pub mod object;
 pub mod parser;
+pub mod structure;
 pub mod text;
 #[allow(clippy::all)]
 mod tables;
@@ -102,11 +103,16 @@ mod tests {
     /// pages: (content stream, page dictionary entries, resource entries).
     /// `extra` objects are numbered from `4 + 2 * pages.len()`.
     fn make_pdf_ext(pages: &[(&str, &str, &str)], extra: &[String]) -> Vec<u8> {
+        make_pdf_cat("", pages, extra)
+    }
+
+    /// Like `make_pdf_ext`, with extra catalog entries.
+    pub(crate) fn make_pdf_cat(catalog: &str, pages: &[(&str, &str, &str)], extra: &[String]) -> Vec<u8> {
         let mut out = b"%PDF-1.7\n".to_vec();
         let n = pages.len();
         // 1: catalog, 2: pages, 3: font, then page/content pairs, then `extra`
         let mut objs: Vec<String> = vec![
-            "<< /Type /Catalog /Pages 2 0 R >>".into(),
+            format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
             format!("<< /Type /Pages /Count {} /Kids [{}] >>", n, (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect::<Vec<_>>().join(" ")),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
         ];

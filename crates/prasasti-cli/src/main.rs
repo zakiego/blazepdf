@@ -103,6 +103,7 @@ fn main() -> ExitCode {
                     println!("pages: {}", d.page_count());
                     println!("encrypted: {}", d.is_encrypted());
                     println!("recovered: {}", d.was_recovered());
+                    println!("tagged: {}", d.is_tagged());
                     for (k, v) in d.metadata() {
                         println!("{k}: {v}");
                     }
