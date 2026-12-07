@@ -1,4 +1,4 @@
-{"schema": 1, "pages": 20000, "platform": "macos-aarch64",
+{"schema": 1, "pages": 20000, "platform": "linux-x86_64",
  "families": {
   "prose-columns": {"bad_pages": 300, "breaks": 10704, "missing": 0},
   "cards": {"bad_pages": 2654, "breaks": 25351, "missing": 0},
