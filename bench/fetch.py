@@ -3,6 +3,9 @@
 Usage: uv run --project bench bench/fetch.py [--set all|reading-order]
 
 Exits 1 when any file's hash differs from its pin, after printing every row.
+A download lands under a temporary name and is kept only when its hash
+matches, so a wrong answer (an HTML error page with status 200) is never
+mistaken for the file on the next run.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ import urllib.request
 from pathlib import Path
 
 DOWNLOAD = Path(__file__).resolve().parent / "corpus" / "download"
+TIMEOUT = 60
 
 FILES = {
     "PDF32000_2008.pdf": (
@@ -64,15 +68,32 @@ def main() -> int:
     for name in SETS[args.set]:
         url, sha = FILES[name]
         path = DOWNLOAD / name
-        if not path.exists():
+        if path.exists():
+            got = hashlib.sha256(path.read_bytes()).hexdigest()
+        else:
             print(f"downloading {url}")
             req = urllib.request.Request(url, headers={"User-Agent": "prasasti-bench/0.1"})
-            with urllib.request.urlopen(req) as r:
-                path.write_bytes(r.read())
-        got = hashlib.sha256(path.read_bytes()).hexdigest()
+            try:
+                with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                    data = r.read()
+            except OSError as e:
+                bad += 1
+                print(f"{name:20} FAILED ({e})")
+                continue
+            got = hashlib.sha256(data).hexdigest()
+            if got == sha:
+                tmp = path.with_name(path.name + ".part")
+                tmp.write_bytes(data)
+                tmp.replace(path)
         ok = got == sha
         bad += not ok
-        print(f"{name:20} {'ok' if ok else f'MISMATCH (got {got})'}")
+        if ok:
+            status = "ok"
+        elif path.exists():
+            status = f"MISMATCH (got {got}; delete the file to fetch it again)"
+        else:
+            status = f"MISMATCH (got {got}; not kept)"
+        print(f"{name:20} {status}")
     return 1 if bad else 0
 
 
