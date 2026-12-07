@@ -103,7 +103,7 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: bench/corpus
-          key: corpus-ro-v1-${{ hashFiles('bench/generate.py', 'bench/fetch.py', 'bench/tagged_truth.py') }}
+          key: corpus-ro-v2-${{ hashFiles('bench/generate.py', 'bench/fetch.py', 'bench/tagged_truth.py', 'bench/reading_order.py') }}
       - name: Corpus
         run: |
           mkdir -p bench/corpus/fonts

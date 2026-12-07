@@ -51,7 +51,6 @@ import subprocess
 import sys
 import tempfile
 import unicodedata
-from collections import Counter
 from pathlib import Path
 
 from rapidfuzz.distance import Levenshtein
@@ -72,8 +71,11 @@ BASELINE = BENCH / "reading-order-baseline.json"
 # tan in the generator, atan2 in the layout). Off the baseline's platform a
 # difference there is a warning, everywhere else it fails.
 PLATFORM_ROW = "scan-skew"
-LOWER_IS_BETTER = {"bad_pages", "breaks", "missing", "broken", "order_breaks"}
+LOWER_IS_BETTER = {"bad_pages", "breaks", "missing", "broken", "order_breaks", "repeated"}
 HIGHER_IS_BETTER = {"order", "content"}
+# What a tagged row is measured on. It depends on the truth alone, so it moves
+# only when the truth or the scorer changes, and a move counts as worse.
+EXACT = {"pages", "blocks"}
 TOLERANCE = 1e-9
 SECTIONS = ("families", "files", "tagged")
 # Tagged files and the SHA-256 of their truth (tagged_truth.digest). A different
@@ -102,10 +104,14 @@ class Stop(Exception):
 def prasasti_text(pdf: Path, order: str = "geometry") -> list[str]:
     """Pages of prasasti's text for one file, split on form feed.
 
-    `order` names the reading-order path. Today there is only the geometric
-    one and the argument is ignored.
+    `order` names the reading-order path. Today `prasasti text` has only the
+    geometric one, so any other value is an error. Once the CLI gets a flag to
+    choose (step 2: tags), pass it here explicitly for every order, "geometry"
+    included: the tagged-geometry rows must measure the geometric path even
+    when tags become the default.
     """
-    del order
+    if order != "geometry":
+        raise ValueError(f"prasasti_text: order {order!r} is not available yet; only 'geometry' is")
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out.txt"
         p = subprocess.run([str(CLI), "text", str(pdf), "-o", str(out)], capture_output=True, text=True)
@@ -178,44 +184,65 @@ def squash(text: str) -> str:
     return "".join(c for c in text if c.isalnum()).lower()
 
 
-def page_score(blocks: list[str], out_text: str) -> tuple[int, int, int]:
-    """(scored blocks, broken, order breaks) for one page.
+def scored_blocks(blocks: list[str], artifact: str = "") -> list[tuple[int, str]]:
+    """(index, squashed text) of the blocks of a page that are scored.
 
-    A block is scored when it has 12 letters or more, no other block on the
-    page has the same text, and its text is not twice in the output. Broken:
-    its letters are not one run in the output. Order break: among the blocks
-    found, the next one in the output is not the next one in the truth.
+    Decided from the truth alone, never from the output, so every reader is
+    scored on the same blocks: 12 letters or more, the text is found once in
+    the page's blocks read in the truth's order (not inside another block, not
+    across two neighbours) and not in its running headers and footers
+    (artifacts). Such a text is in a correct output once.
+    """
+    sq = [squash(b) for b in blocks]
+    page = "".join(sq)
+    art = squash(artifact)
+    out = []
+    for i, s in enumerate(sq):
+        if len(s) < MIN_LETTERS or s in art:
+            continue
+        first = page.find(s)
+        if page.find(s, first + 1) >= 0:
+            continue
+        out.append((i, s))
+    return out
+
+
+def page_score(blocks: list[str], out_text: str, artifact: str = "") -> tuple[int, int, int, int]:
+    """(scored blocks, broken, order breaks, repeated) for one page.
+
+    Broken: a block's letters are not one run in the output. Order break:
+    among the blocks found, the next one in the output is not the next one in
+    the truth. Repeated: a block that is in the output more than once.
     """
     out = squash(out_text)
-    sq = [squash(b) for b in blocks]
-    count = Counter(sq)
     scored: list[tuple[int, int | None]] = []
-    for i, s in enumerate(sq):
-        if len(s) < MIN_LETTERS or count[s] > 1:
-            continue
+    repeated = 0
+    for i, s in scored_blocks(blocks, artifact):
         pos = out.find(s)
         if pos >= 0 and out.find(s, pos + 1) >= 0:
-            continue
+            repeated += 1
         scored.append((i, pos if pos >= 0 else None))
     broken = sum(1 for _, p in scored if p is None)
     found = sorted((p, i) for i, p in scored if p is not None)
     nxt = {found[k][1]: found[k + 1][1] for k in range(len(found) - 1)}
     placed = [i for i, p in scored if p is not None]
     breaks = sum(1 for a, b in zip(placed, placed[1:]) if nxt.get(a) != b)
-    return len(scored), broken, breaks
+    return len(scored), broken, breaks, repeated
 
 
-def file_score(pages: list[dict], texts: list[str]) -> dict:
-    tot = {"pages": 0, "bad_pages": 0, "blocks": 0, "broken": 0, "order_breaks": 0}
+def file_score(pages: list[dict], texts: list[str], artifacts: list[str] | None = None) -> dict:
+    tot = {"pages": 0, "bad_pages": 0, "blocks": 0, "broken": 0, "order_breaks": 0, "repeated": 0}
     for i, t in enumerate(pages):
-        n, broken, breaks = page_score(t["blocks"], texts[i] if i < len(texts) else "")
+        artifact = artifacts[i] if artifacts and i < len(artifacts) else ""
+        n, broken, breaks, repeated = page_score(t["blocks"], texts[i] if i < len(texts) else "", artifact)
         if n == 0:
             continue
         tot["pages"] += 1
-        tot["bad_pages"] += broken + breaks > 0
+        tot["bad_pages"] += broken + breaks + repeated > 0
         tot["blocks"] += n
         tot["broken"] += broken
         tot["order_breaks"] += breaks
+        tot["repeated"] += repeated
     return tot
 
 
@@ -234,7 +261,7 @@ def run_tagged() -> dict:
         got = digest(t["pages"])
         if got != want:
             raise Stop(f"truth changed for {name}: digest {got}, pinned {want}")
-        rows[name] = file_score(t["pages"], prasasti_text(pdf, order="geometry"))
+        rows[name] = file_score(t["pages"], prasasti_text(pdf, order="geometry"), t["artifacts"])
     return rows
 
 
@@ -260,9 +287,9 @@ def admit(pdf: Path) -> int:
     readers = {"prasasti": lambda: prasasti_text(pdf), "pdftotext": lambda: pdftotext_pages(pdf), "pdftotext -raw": lambda: pdftotext_pages(pdf, "-raw")}
     raw = None
     for name, get in readers.items():
-        r = file_score(t["pages"], get())
-        per100 = 100 * (r["broken"] + r["order_breaks"]) / r["blocks"] if r["blocks"] else 0.0
-        print(f"{name:15} pages {r['pages']:4} bad {r['bad_pages']:4} blocks {r['blocks']:6} broken {r['broken']:5} order breaks {r['order_breaks']:5} errors per 100 blocks {per100:.2f}")
+        r = file_score(t["pages"], get(), t["artifacts"])
+        per100 = 100 * (r["broken"] + r["order_breaks"] + r["repeated"]) / r["blocks"] if r["blocks"] else 0.0
+        print(f"{name:15} pages {r['pages']:4} bad {r['bad_pages']:4} blocks {r['blocks']:6} broken {r['broken']:5} order breaks {r['order_breaks']:5} repeated {r['repeated']:5} errors per 100 blocks {per100:.2f}")
         if name == "pdftotext -raw":
             raw = per100
     unreached = s["untagged_chars"] + s["orphan_chars"]
@@ -287,9 +314,9 @@ def files_table(files: dict) -> list[str]:
 
 
 def tagged_table(rows: dict) -> list[str]:
-    lines = ["| File | Pages | Bad pages | Blocks | Broken | Order breaks |", "|---|---:|---:|---:|---:|---:|"]
+    lines = ["| File | Pages | Bad pages | Blocks | Broken | Order breaks | Repeated |", "|---|---:|---:|---:|---:|---:|---:|"]
     for name, r in rows.items():
-        lines.append(f"| {name} | {r['pages']} | {r['bad_pages']} | {r['blocks']} | {r['broken']} | {r['order_breaks']} |")
+        lines.append(f"| {name} | {r['pages']} | {r['bad_pages']} | {r['blocks']} | {r['broken']} | {r['order_breaks']} | {r['repeated']} |")
     return lines
 
 
@@ -333,7 +360,7 @@ def baseline_of(result: dict) -> dict:
         "platform": result["platform"],
         "families": {k: {m: f[m] for m in ("bad_pages", "breaks", "missing")} for k, f in result.get("families", {}).items()},
         "files": {k: {m: f[m] for m in ("order", "content")} for k, f in result.get("files", {}).items()},
-        "tagged-geometry": {k: {m: f[m] for m in ("bad_pages", "broken", "order_breaks")} for k, f in result.get("tagged-geometry", {}).items()},
+        "tagged-geometry": {k: {m: f[m] for m in ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated")} for k, f in result.get("tagged-geometry", {}).items()},
     }
 
 
@@ -361,6 +388,10 @@ def compare(base: dict, cur: dict) -> tuple[list[str], list[str], list[str], lis
                 shape.append(f"MISSING {name} {metric}")
                 continue
             old, new = b[metric], c[metric]
+            if metric in EXACT:
+                if new != old:
+                    worse.append(f"WORSE {name} {metric} {old} -> {new} (the scored set changed)")
+                continue
             if metric in HIGHER_IS_BETTER:
                 diff = new - old
                 if abs(diff) <= TOLERANCE:

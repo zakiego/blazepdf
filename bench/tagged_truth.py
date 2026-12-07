@@ -3,13 +3,15 @@
 Usage (needs pdfminer.six, which bench/reading_order.py pins):
   uv run --with pdfminer.six==20260107 bench/tagged_truth.py <in.pdf> [out.json]
 
-truth(pdf) returns {"pages": [{"page": 1, "blocks": ["...", ...]}, ...], "stats": {...}}.
+truth(pdf) returns {"pages": [{"page": 1, "blocks": ["...", ...]}, ...],
+"artifacts": ["...", ...], "stats": {...}}.
 A block is the text of one block element of the tree (a paragraph, heading,
 list item or table cell): the marked-content sequences (MCIDs) under it joined
 in tree order. Inline roles (Span, Link, ...) don't start a block. Blocks are
 listed in the order a depth-first walk of the structure tree reaches them,
 grouped by the page they sit on. Text under /Artifact (running headers and
-footers) is counted but not part of any block.
+footers) is not part of any block; "artifacts" holds it per page, so a scorer
+can tell a block that is also printed in a running header.
 
 A file whose text is not almost all reachable from the tree is refused:
 untagged plus orphan characters must stay within 1% of the tagged ones.
@@ -21,6 +23,7 @@ import hashlib
 import json
 import sys
 from collections import defaultdict
+from importlib.metadata import version
 from pathlib import Path
 
 from pdfminer.pdfdevice import PDFTextDevice
@@ -55,6 +58,7 @@ class McidText(PDFTextDevice):
         self.by_mcid: dict[int, list[str]] = defaultdict(list)
         self.untagged = 0
         self.artifact = 0
+        self.artifact_text: list[str] = []
 
     def begin_tag(self, tag, props=None):
         name = tag.name if isinstance(tag, PSLiteral) else str(tag)
@@ -99,6 +103,7 @@ class McidText(PDFTextDevice):
         where = self._current()
         if where == "artifact":
             self.artifact += len(text.strip())
+            self.artifact_text.append(text)
         elif where is None:
             self.untagged += len(text.strip())
         else:
@@ -168,7 +173,7 @@ def read(pdf: Path) -> dict:
         per_page = []
         for p in pages:
             interp.process_page(p)
-            per_page.append(({k: "".join(v) for k, v in dev.by_mcid.items()}, dev.untagged, dev.artifact))
+            per_page.append(({k: "".join(v) for k, v in dev.by_mcid.items()}, dev.untagged, dev.artifact, " ".join(dev.artifact_text)))
         rolemap = {}
         for k, v in (resolve1(root.get("RoleMap")) or {}).items():
             v = resolve1(v)
@@ -191,12 +196,13 @@ def read(pdf: Path) -> dict:
             blocks[page].append(text)
             last[page] = block
     stats = {"pages": len(pages), "tagged_chars": 0, "untagged_chars": 0, "artifact_chars": 0, "orphan_chars": 0}
-    for i, (by, untagged, artifact) in enumerate(per_page):
+    for i, (by, untagged, artifact, _) in enumerate(per_page):
         stats["tagged_chars"] += sum(len(b.strip()) for b in blocks[i])
         stats["untagged_chars"] += untagged
         stats["artifact_chars"] += artifact
         stats["orphan_chars"] += sum(len(t.strip()) for k, t in by.items() if k not in used[i])
-    return {"pages": [{"page": i + 1, "blocks": b} for i, b in enumerate(blocks)], "stats": stats}
+    pages_out = [{"page": i + 1, "blocks": b} for i, b in enumerate(blocks)]
+    return {"pages": pages_out, "artifacts": [a for *_, a in per_page], "stats": stats}
 
 
 def digest(pages: list) -> str:
@@ -205,13 +211,23 @@ def digest(pages: list) -> str:
     return hashlib.sha256(canon.encode("utf-8")).hexdigest()
 
 
+def made_by() -> dict:
+    """What a cached truth depends on besides the PDF: pdfminer and this file."""
+    return {"pdfminer": version("pdfminer.six"), "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}
+
+
 def truth(pdf: Path) -> dict:
-    """The truth of one file, cached in bench/corpus/truth/<name>.json per PDF hash."""
+    """The truth of one file, cached in bench/corpus/truth/<name>.json.
+
+    The cache is used only when the PDF's hash, the pdfminer version and the
+    hash of this file all match the ones it was made with, so a new pdfminer
+    or a change here recomputes the truth and meets the digest check.
+    """
     sha = hashlib.sha256(pdf.read_bytes()).hexdigest()
     cache = TRUTH_DIR / f"{pdf.name}.json"
     if cache.exists():
         data = json.loads(cache.read_text(encoding="utf-8"))
-        if data.get("source_sha256") == sha:
+        if data.get("source_sha256") == sha and data.get("made_by") == made_by():
             return data
     data = read(pdf)
     s = data["stats"]
@@ -219,6 +235,7 @@ def truth(pdf: Path) -> dict:
     if unreached > MAX_UNREACHED * s["tagged_chars"]:
         raise NotTagged(f"{pdf.name}: {unreached} characters outside the tree, over 1% of {s['tagged_chars']} tagged")
     data["source_sha256"] = sha
+    data["made_by"] = made_by()
     TRUTH_DIR.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     return data
