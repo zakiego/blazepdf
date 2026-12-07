@@ -345,7 +345,8 @@ fn gutter_stray(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], 
 
 /// True when the two sides are the cells of rows, not columns of text: their
 /// lines sit on the same baselines, and one side is sparse (a date next to a
-/// heading) or set flush right (a column of values).
+/// heading), set flush right (a column of values), or the rows are spaced like
+/// a table.
 fn row_anchored(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], rl: &[SideLine], med: f32) -> bool {
     let (mut a, mut b) = (0, 0);
     let mut shared: Vec<f32> = Vec::new(); // y of the lines both sides have text on
@@ -372,6 +373,13 @@ fn row_anchored(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], 
     // values set flush right against left-aligned text
     if flush_right(rl, med) && !flush_right(ll, med) {
         return true;
+    }
+    // table rows: every line shared, spaced wider than text, cells of uneven length
+    if shared.len() as f32 >= 0.8 * nl.max(nr) as f32 && shared.len() >= 2 {
+        let pitch = median(shared.windows(2).map(|w| w[0] - w[1]).collect());
+        if pitch > 1.5 * med && !(filled(ll) && filled(rl)) {
+            return true;
+        }
     }
     false
 }
@@ -409,6 +417,14 @@ fn flush_right(lines: &[SideLine], med: f32) -> bool {
     }
     let most = lines.iter().map(|l| lines.iter().filter(|m| (m.2 - l.2).abs() <= 0.1 * med).count()).max().unwrap_or(0);
     2 * most < lines.len()
+}
+
+/// At least half the lines run close to the right edge, as lines of a
+/// paragraph do.
+fn filled(lines: &[SideLine]) -> bool {
+    let (lo, hi) = lines.iter().fold((f32::MAX, f32::MIN), |(lo, hi), l| (lo.min(l.2), hi.max(l.3)));
+    let full = lines.iter().filter(|l| l.3 >= hi - 0.2 * (hi - lo)).count();
+    2 * full >= lines.len()
 }
 
 fn xy_cut(segs: &[Seg], idx: Vec<usize>, leaves: &mut Vec<Vec<usize>>, bans: &mut Vec<Ban>, depth: u32) {
@@ -759,5 +775,109 @@ mod tests {
         let text = |tag: &str| (0..5).map(|i| format!("{tag}{} aaaa bbbb cccc dddd eeee", i + 1)).collect::<Vec<_>>().join("\n");
         let p = page_of(&[col("A", 40.0), col("B", 220.0), col("C", 400.0)]);
         assert_eq!(layout(&p), format!("{}\n{}\n{}", text("A"), text("B"), text("C")));
+    }
+
+    const TABLE: [(&str, &str); 5] = [
+        ("Requirement description", "Implementation status note"),
+        ("The system shall export all records", "Done"),
+        ("Password reset", "In progress, planned for March"),
+        ("Audit log keeps ninety days of data", "Not started"),
+        ("Fast reports", "Done, measured at 1.4 seconds"),
+    ];
+
+    fn table(top: f32) -> Vec<(String, f32, f32, f32)> {
+        let mut v = Vec::new();
+        for (r, (a, b)) in TABLE.iter().enumerate() {
+            let y = top - 16.0 * r as f32;
+            v.push((a.to_string(), 60.0, y, 10.0));
+            v.push((b.to_string(), 320.0, y, 10.0));
+        }
+        v
+    }
+
+    fn table_text() -> String {
+        TABLE.iter().map(|(a, b)| format!("{a} {b}")).collect::<Vec<_>>().join("\n")
+    }
+
+    /// FAILS on 28579f2: the first column came out whole, then the second.
+    #[test]
+    fn wide_cell_table_reads_row_by_row() {
+        assert_eq!(layout(&page_of(&[table(700.0)])), table_text());
+    }
+
+    /// GUARD: passes on 28579f2 by accident (the paragraphs block every cut), fails
+    /// after work order 2 alone, passes again with work order 3.
+    #[test]
+    fn wide_cell_table_between_paragraphs() {
+        let para = |tag: &str, y: f32| one(&format!("{tag} paragraph line that runs the full width of the page, well past the table columns below."), 60.0, y, 10.0);
+        let p = page_of(&[para("Intro1", 760.0), para("Intro2", 748.0), table(700.0), para("After1", 600.0), para("After2", 588.0)]);
+        let line = |tag: &str| format!("{tag} paragraph line that runs the full width of the page, well past the table columns below.");
+        assert_eq!(layout(&p), format!("{}\n{}\n{}\n{}\n{}", line("Intro1"), line("Intro2"), table_text(), line("After1"), line("After2")));
+    }
+
+    /// FAILS on 28579f2: the last column came out after all the others.
+    #[test]
+    fn three_column_table_with_wide_cells() {
+        let mut items = Vec::new();
+        let ids = ["ID", "R1", "R2", "R3", "R4"];
+        for (r, (a, b)) in TABLE.iter().enumerate() {
+            let y = 700.0 - 16.0 * r as f32;
+            items.push((ids[r], 60.0, y, 10.0));
+            items.push((*a, 100.0, y, 10.0));
+            items.push((*b, 340.0, y, 10.0));
+        }
+        let want = TABLE.iter().enumerate().map(|(r, (a, b))| format!("{} {a} {b}", ids[r])).collect::<Vec<_>>().join("\n");
+        assert_eq!(layout(&sized(&items)), want);
+    }
+
+    /// GUARD: two columns of text set with wide line spacing stay columns.
+    #[test]
+    fn widely_spaced_columns_stay_columns() {
+        let col = |tag: &str, x: f32| -> Vec<(String, f32, f32, f32)> { (0..8).map(|i| (format!("{tag}{} aaaa bbbb cccc dddd eeee ffff gggg hhhh", i + 1), x, 700.0 - 18.0 * i as f32, 10.0)).collect() };
+        let p = page_of(&[col("L", 50.0), col("R", 320.0)]);
+        assert_eq!(layout(&p), format!("{}\n{}", col_text("L", 8), col_text("R", 8)));
+    }
+
+    /// GUARD: a table with empty cells keeps its rows.
+    #[test]
+    fn table_with_missing_cells() {
+        let xs = [60.0, 200.0, 280.0, 380.0];
+        let rows: [[&str; 4]; 5] = [["Item", "Qty", "Price", "Total"], ["Widget", "2", "10.00", "20.00"], ["Gadget", "", "5.50", ""], ["Sprocket", "12", "", "144.00"], ["Subtotal", "", "", "164.00"]];
+        let mut items = Vec::new();
+        for (r, row) in rows.iter().enumerate() {
+            for (c, cell) in row.iter().enumerate() {
+                if !cell.is_empty() {
+                    items.push((*cell, xs[c], 700.0 - 16.0 * r as f32, 10.0));
+                }
+            }
+        }
+        assert_eq!(layout(&sized(&items)), "Item Qty Price Total\nWidget 2 10.00 20.00\nGadget 5.50\nSprocket 12 144.00\nSubtotal 164.00");
+    }
+
+    /// GUARD: numbers set flush right in their columns.
+    #[test]
+    fn right_aligned_number_columns() {
+        let rows = [("Revenue", "1,234,567.00", "89.1%"), ("Cost", "4,567.00", "9.5%"), ("Net", "1,230,000.00", "100.0%")];
+        let mut items = Vec::new();
+        for (r, (a, b, c)) in rows.iter().enumerate() {
+            let y = 700.0 - 16.0 * r as f32;
+            items.push((*a, 60.0, y, 10.0));
+            items.push((*b, 300.0 - b.len() as f32 * 5.0, y, 10.0));
+            items.push((*c, 400.0 - c.len() as f32 * 5.0, y, 10.0));
+        }
+        assert_eq!(layout(&sized(&items)), "Revenue 1,234,567.00 89.1%\nCost 4,567.00 9.5%\nNet 1,230,000.00 100.0%");
+    }
+
+    /// GUARD: a table whose cells were drawn column by column.
+    #[test]
+    fn table_drawn_column_by_column() {
+        let cols = [["Year", "2023", "2024", "2025"], ["Sales", "120", "150", "190"], ["Margin", "12%", "14%", "17%"]];
+        let mut items = Vec::new();
+        for (c, col) in cols.iter().enumerate() {
+            for (r, cell) in col.iter().enumerate() {
+                items.push((*cell, [60.0, 200.0, 340.0][c], 700.0 - 16.0 * r as f32, 10.0));
+            }
+        }
+        assert_eq!(layout(&sized(&items)), "Year Sales Margin\n2023 120 12%\n2024 150 14%\n2025 190 17%");
     }
 }
