@@ -31,6 +31,47 @@ On the three big files (2,000 pages, 60,000 pages and the scans) every engine's 
 
 The test files and the scoring come from [pdf-bench](https://pdf-bench.zakiego.com), which compares 54 PDF libraries across 11 languages.
 
+## Reading order
+
+Each layout family is 20,000 generated pages, and the generator writes down the order a reader expects for each one. A page counts as wrong when any two pieces that belong together come out apart, or when any text is missing. The second column reads the same pages top to bottom, left to right, which is the floor any reader should beat. GitHub Actions, Linux x86_64 ([CI run 47833235560](https://github.com/zakiego/prasasti/actions/runs/47833235560)).
+
+| Layout | What the page looks like | Pages with a mistake | Read top to bottom |
+|---|---|---|---|
+| Prose in columns | Two or three columns with a caption, heading, equation, list or footnote in one of them | 1.5% | 100% |
+| Cards | Columns of short cards, one to four lines each | 13.3% | 100% |
+| Skewed scan | The text layer of a scan tilted up to three degrees, one or two columns | 8.2% | 94.4% |
+| CV with a sidebar | Dated entries beside a sidebar at the left or right | 42.6% | 100% |
+| Letter | Two letterhead blocks side by side over a body and a table of items | 29.2% | 100% |
+| Form | Pairs of a label and a value, one or two to a row, or a label over each value | 75.2% | 0.5% |
+| Newsletter | Two or three columns, a headline across them, pull quotes, a sidebar, a footer | 39.5% | 100% |
+| Paper | First page: title, a grid of author blocks, an abstract, one or two columns | 5.4% | 93.4% |
+| Slides | Bullets, two columns, text beside a figure, three cards | 11.3% | 61.1% |
+| Receipt | Items with prices at the right edge, totals, a centred header and footer | 0% | 0% |
+| Invoice | A name line, letterhead blocks that don't line up, billing and shipping blocks, a table | 38.0% | 94.2% |
+| Contract | Numbered clauses, two columns or line numbers, definitions, signature blocks | 22.6% | 50.3% |
+| Bank statement | Letterhead, an address beside an account summary, a table of transactions | 57.7% | 98.0% |
+| Government form | Boxes with a small label over each value, check boxes, numbered lines, instructions | 100% | 100% |
+| Poster | Three or four columns of headed boxes under a centred title | 70.2% | 100% |
+| Resume | A name banner, dated entries, a sidebar at the right off the main grid | 48.7% | 100% |
+| CV | One column of dated entries and a skills block in two columns | 32.1% | 67.3% |
+
+Real files with tags, where the author's own order is stored in the file. A block is a paragraph, heading or cell. It's broken when its text doesn't come out in one piece, and it's an order break when the next block in the output isn't the next one in the tags.
+
+| File | Pages | Blocks | Broken blocks | Order breaks |
+|---|---|---|---|---|
+| IRS Publication 17 (2025) | 132 | 6,111 | 453 | 332 |
+| IRS Form W-9 (2024) | 6 | 242 | 12 | 34 |
+| IRS Form 1040 (2024) | 2 | 127 | 19 | 16 |
+| NIST CSWP 29 | 32 | 364 | 24 | 5 |
+
+Three things to keep in mind when reading these numbers:
+
+- The generated pages are synthetic and weight every variant of a layout equally, so a percentage is not how often real documents go wrong.
+- Where two orders are both fine, both are accepted. A row of boxes with a label over each value can be read box by box, or as all the labels, then all the values.
+- Tags place a table or figure where the text mentions it, not where it sits on the page, so a reader that follows the page pays a few order breaks per table.
+
+These numbers come from `uv run bench/reading_order.py`. CI fails when any row gets worse, and asks for the committed numbers to be updated when one gets better.
+
 ## Run it yourself
 
 The comparison lives in `bench/` in the repository and needs [uv](https://docs.astral.sh/uv/) and a Rust toolchain.

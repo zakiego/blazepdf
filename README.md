@@ -94,6 +94,8 @@ The Python binding runs within 5% of the Rust numbers. Every engine's output on 
 
 The comparison runs in CI on every push (`bench/compare.py`, job "Accuracy and speed vs other libraries") against PyMuPDF, pypdfium2, Poppler, pypdf, pdfminer.six, oxidize-pdf, pdf_oxide and lopdf. It uses the corpus and scoring from [pdf-bench](https://github.com/zakiego/pdf-bench): accuracy is token edit similarity against known text, and speed is the median of repeated runs in a fresh process.
 
+Reading order is measured on its own, on 17 families of generated pages and four real tagged files, and CI fails when any of them gets worse. The numbers are on the [benchmarks page](https://prasasti.zakiego.com/docs/benchmarks#reading-order) and come from `uv run bench/reading_order.py`.
+
 Run it yourself:
 
 ```bash
