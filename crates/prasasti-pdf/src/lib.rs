@@ -243,6 +243,30 @@ mod tests {
         );
     }
 
+    /// Dates beside their entries stay on their rows when a two-column skills
+    /// block follows on the same page.
+    #[test]
+    fn e2e_dated_entries_and_a_two_column_block() {
+        let mut c = String::from("BT /F1 12 Tf 1 0 0 1 51 730 Tm (Studies) Tj /F1 10 Tf ");
+        let mut want = vec!["Studies".to_string()];
+        let mut y = 712;
+        for (name, date) in [("Northfield Institute", "Feb 2021 - Present"), ("Eastbrook Academy", "Sep 2015 - Jun 2019"), ("Four Partner Schools", "Apr 2018 - Oct 2018")] {
+            c.push_str(&format!("1 0 0 1 51 {y} Tm ({name}) Tj 1 0 0 1 470 {y} Tm ({date}) Tj "));
+            c.push_str(&format!("1 0 0 1 51 {} Tm (- Grade: A in every course) Tj 1 0 0 1 51 {} Tm (- Focus: number theory) Tj ", y - 13, y - 26));
+            want.extend([format!("{name} {date}"), "- Grade: A in every course".into(), "- Focus: number theory".into()]);
+            y -= 45;
+        }
+        c.push_str("/F1 12 Tf 1 0 0 1 51 560 Tm (Skills) Tj /F1 10 Tf ");
+        want.push("Skills".into());
+        for i in 0..5 {
+            c.push_str(&format!("1 0 0 1 51 {y} Tm (- left skill number {n} with detail) Tj 1 0 0 1 310 {y} Tm (- right skill number {n} with detail) Tj ", y = 542 - 13 * i, n = i + 1));
+        }
+        c.push_str("ET");
+        want.extend((1..=5).map(|n| format!("- left skill number {n} with detail")));
+        want.extend((1..=5).map(|n| format!("- right skill number {n} with detail")));
+        assert_eq!(page_text(&c), want.join("\n"));
+    }
+
     /// Used to fail: the columns came out interleaved.
     #[test]
     fn e2e_columns_between_header_and_footer() {

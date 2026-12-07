@@ -390,10 +390,7 @@ fn valid_columns(segs: &[Seg], idx: &[usize], cut: f32, med: f32) -> Verdict {
     if gutter_stray(segs, &left, &right, &ll, &rl) {
         return Verdict::Neither;
     }
-    if row_anchored(segs, &left, &right, &ll, &rl, med) {
-        return Verdict::Rows;
-    }
-    Verdict::Columns
+    row_anchored(segs, &left, &right, &ll, &rl, med)
 }
 
 /// The lines a side has text on: (line, top to bottom position, left edge, right edge).
@@ -442,11 +439,11 @@ fn gutter_stray(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], 
     stray(&cand, &|i| segs[i].x1 <= reach)
 }
 
-/// True when the two sides are the cells of rows, not columns of text: their
+/// `Rows` when the two sides are the cells of rows, not columns of text: their
 /// lines sit on the same baselines, and one side is sparse (a date next to a
 /// heading), set flush right (a column of values), or the rows are spaced like
-/// a table.
-fn row_anchored(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], rl: &[SideLine], med: f32) -> bool {
+/// a table. `Neither` when one side has both lone values and a block of lines.
+fn row_anchored(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], rl: &[SideLine], med: f32) -> Verdict {
     let (mut a, mut b) = (0, 0);
     let mut shared: Vec<f32> = Vec::new(); // y of the lines both sides have text on
     while a < ll.len() && b < rl.len() {
@@ -462,25 +459,35 @@ fn row_anchored(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], 
     }
     let (nl, nr) = (ll.len(), rl.len());
     if (shared.len() as f32) < 0.8 * nl.min(nr) as f32 {
-        return false;
-    }
-    // a side whose lines do not stack is not a column
-    let small = if nr <= nl { right } else { left };
-    if stacked(segs, small) < 0.5 {
-        return true;
-    }
-    // values set flush right against left-aligned text
-    if flush_right(rl, med) && !flush_right(ll, med) {
-        return true;
+        return Verdict::Columns;
     }
     // table rows: every line shared, spaced wider than text, cells of uneven length
     if shared.len() as f32 >= 0.8 * nl.max(nr) as f32 && shared.len() >= 2 {
         let pitch = median(shared.windows(2).map(|w| w[0] - w[1]).collect());
         if pitch > 1.5 * med && !(filled(ll) && filled(rl)) {
-            return true;
+            return Verdict::Rows;
         }
     }
-    false
+    let (small, other) = if nr <= nl { (right, ll) } else { (left, rl) };
+    // the same side holds a block of lines and lone values on the other side's
+    // rows (dated entries above a two-column block): no single verdict fits,
+    // so leave it to smaller bands. A value is a few characters wide, so a
+    // bullet or a mark does not count.
+    let blocks = blocks(segs, small);
+    let value = |i: usize| segs[i].x1 - segs[i].x0 >= 3.0 * segs[i].size;
+    let on_rows = |i: usize| other.binary_search_by_key(&segs[i].line, |l| l.0).is_ok();
+    if blocks.iter().any(|b| b.1 >= 3) && blocks.iter().any(|&(i, n)| n == 1 && value(i) && on_rows(i)) {
+        return Verdict::Neither;
+    }
+    // a side whose lines do not stack is not a column
+    if stacked(segs, small) < 0.5 {
+        return Verdict::Rows;
+    }
+    // values set flush right against left-aligned text
+    if flush_right(rl, med) && !flush_right(ll, med) {
+        return Verdict::Rows;
+    }
+    Verdict::Columns
 }
 
 /// Share of a side's segments that have another line of the side right above
@@ -503,6 +510,33 @@ fn stacked(segs: &[Seg], side: &[usize]) -> f32 {
         }
     }
     hit.iter().filter(|&&h| h).count() as f32 / v.len() as f32
+}
+
+/// A side split into blocks at vertical gaps wider than 2.5 em: for each
+/// segment, the number of lines in its block.
+fn blocks(segs: &[Seg], side: &[usize]) -> Vec<(usize, usize)> {
+    let mut v: Vec<usize> = side.to_vec();
+    v.sort_by(|&a, &b| segs[b].y.total_cmp(&segs[a].y).then(segs[a].line.cmp(&segs[b].line)));
+    let mut out = Vec::with_capacity(v.len());
+    let mut start = 0;
+    for k in 1..=v.len() {
+        if k < v.len() {
+            let (p, q) = (&segs[v[k - 1]], &segs[v[k]]);
+            if p.y - q.y <= 2.5 * p.size.max(q.size) {
+                continue;
+            }
+        }
+        let block = &v[start..k];
+        let mut lines = 1;
+        for w in block.windows(2) {
+            if segs[w[0]].line != segs[w[1]].line {
+                lines += 1;
+            }
+        }
+        out.extend(block.iter().map(|&i| (i, lines)));
+        start = k;
+    }
+    out
 }
 
 /// Lines end at one right edge while their left edges differ.
@@ -795,6 +829,54 @@ mod tests {
              Apr 2018 - Oct 2018 Summer Programme\n\
              detail line 1 of this entry goes here"
         );
+    }
+
+    /// Dated entries (`n` of them), then a two-column skills block of `rows`
+    /// rows, as on a CV page. Dates are right-aligned at x 561.
+    fn entries_and_skills(summary: bool, n: usize, rows: usize) -> (PageRuns, String) {
+        let names = ["Northfield Institute", "Eastbrook Academy", "Four Partner Schools", "Lakeside Evening College"];
+        let dates = ["Feb 2021 - Present", "Sep 2015 - Jun 2019", "Apr 2018 - Oct 2018", "Jan 2012 - Dec 2014"];
+        let summary_line = "Summary: engineer with ten years of experience across infrastructure, data platforms and developer tools.";
+        let mut p = PageRuns::default();
+        let mut want: Vec<String> = Vec::new();
+        let mut add = |p: &mut PageRuns, t: &str, x: f32, y: f32, size: f32| push(p, t, x, y, x + t.len() as f32 * size * 0.5, y, size);
+        if summary {
+            add(&mut p, summary_line, 51.0, 760.0, 10.0);
+            want.push(summary_line.into());
+        }
+        add(&mut p, "Studies", 51.0, 730.0, 12.0);
+        want.push("Studies".into());
+        let mut y = 712.0;
+        for i in 0..n {
+            add(&mut p, names[i], 51.0, y, 10.0);
+            add(&mut p, dates[i], 561.0 - dates[i].len() as f32 * 5.0, y, 10.0);
+            add(&mut p, "- Grade: A in every course", 51.0, y - 13.0, 10.0);
+            add(&mut p, "- Focus: number theory", 51.0, y - 26.0, 10.0);
+            want.push(format!("{} {}", names[i], dates[i]));
+            want.push("- Grade: A in every course".into());
+            want.push("- Focus: number theory".into());
+            y -= 45.0;
+        }
+        let top = y - 17.0;
+        add(&mut p, "Skills", 51.0, top, 12.0);
+        want.push("Skills".into());
+        for i in 0..rows {
+            add(&mut p, &format!("- left skill number {} with detail", i + 1), 51.0, top - 18.0 - 13.0 * i as f32, 10.0);
+            add(&mut p, &format!("- right skill number {} with detail", i + 1), 310.0, top - 18.0 - 13.0 * i as f32, 10.0);
+        }
+        want.extend((0..rows).map(|i| format!("- left skill number {} with detail", i + 1)));
+        want.extend((0..rows).map(|i| format!("- right skill number {} with detail", i + 1)));
+        (p, want.join("\n"))
+    }
+
+    /// Dates beside their entries stay on their rows when the same page also
+    /// has a two-column block, and the block still reads column by column.
+    #[test]
+    fn dated_entries_beside_a_two_column_block() {
+        for (summary, n, rows) in [(true, 3, 5), (false, 3, 5), (false, 4, 3)] {
+            let (p, want) = entries_and_skills(summary, n, rows);
+            assert_eq!(layout(&p), want, "summary {summary}, {n} entries, {rows} skill rows");
+        }
     }
 
     /// Guard: two columns of short ragged entries on one baseline grid (a book
