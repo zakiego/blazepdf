@@ -18,9 +18,23 @@ Letters that share a baseline form a line. Within a line, a gap wider than about
 
 Segments are then ordered by cutting the page into regions. A vertical cut is only taken where both sides look like real columns: wide segments, stacked over several lines. So a two-column article reads the whole left column, then the whole right one.
 
+## Headers, footers and page numbers
+
+A title, a running header or a footer that runs across both columns doesn't stop the columns from being found. prasasti looks for the band of the page that holds the columns, even when there's a full-width line above it and another below. The header comes first, then the left column, then the right column, then the footer. A page number centred in the gutter between the columns belongs to neither of them, so it comes after both.
+
 ## Tables
 
-The same rule keeps tables together. Table cells are narrow and sit side by side, so they don't look like columns and no vertical cut goes through them. Each row comes back as one line, with its cells in order from left to right.
+Table cells with short values (names, numbers, prices) are narrow, so they never look like columns and no vertical cut goes through them. Each row comes back as one line, with its cells in order from left to right.
+
+Cells that hold whole sentences are wide enough to look like columns. Those still read row by row when the cells on each row share a baseline and the rows are spaced further apart than lines of text, the way most tables are set.
+
+## A date beside a heading
+
+A CV or a report often has a date or a value at the right end of a row, set apart by a wide gap: an employer on the left, the years on the right. The two sides share their baselines and the right side has one entry per heading, so prasasti reads them as rows, not as a second column. The date stays on the line of the heading it belongs to. The same goes for dates on the left of each entry and for a column of values set flush right.
+
+## Superscripts and subscripts
+
+A superscript or a footnote marker sits higher than the text around it, and a subscript sits lower. prasasti puts each one back on the line of the text it touches, so `E = mc2` comes out as one line instead of a `2` on a line of its own.
 
 ## Text stored out of order
 
@@ -29,6 +43,21 @@ Some files write the bottom of the page first, or draw each line in a shuffled o
 ## Words without spaces
 
 Some programs place every word on its own and never write a space character. prasasti puts the spaces back by comparing the gap between two words with the width of a space in that font.
+
+## Scanned pages
+
+The text layer of a scanned page is rarely straight. When the lines lean by a few degrees, prasasti turns the page back by the typical angle of its text before it forms lines, so the lines keep their order and the words of each line stay together. Text turned on its side or upside down is read on its own, after the upright text.
+
+## Limits
+
+Some layouts can't be told apart from the position of the text alone, so they don't come out the way a person would read them.
+
+- A footer split into a left piece and a right piece under two columns: each piece comes out after the column above it.
+- A table whose rows are as close as lines of text, or whose cells all fill their column, can read column by column.
+- A narrow table or a figure beside a column of text: the table rows and the text lines are interleaved.
+- A cell centred vertically beside a cell of two lines comes out between those two lines.
+- A drop cap comes out on the line that shares its baseline, not at the start of the paragraph.
+- Text turned on its side, such as a stamp in the margin, comes after all the upright text instead of where it sits on the page.
 
 ## How well it works
 

@@ -1,13 +1,19 @@
 //! Reading order: turns positioned runs into plain text.
 //!
-//! 1. Runs are grouped by writing direction and rotated so text is horizontal.
-//! 2. Runs on the same baseline form a line; a line is split into segments at
-//!    gaps wider than about one em (column gutters, table cells).
+//! 1. Runs are grouped by writing direction and turned so text is horizontal.
+//!    Runs within a few degrees of a direction join it, and the group is
+//!    turned by its typical skew, so a slightly skewed scan reads straight.
+//! 2. Runs on the same baseline form a line. Superscripts and subscripts are
+//!    moved onto the baseline of the text they touch. A line is split into
+//!    segments at gaps wider than about one em (column gutters, table cells).
 //! 3. Segments are ordered by a restricted XY-cut: a vertical cut is taken only
 //!    where the text on both sides looks like real columns (wide segments on
-//!    several lines), so tables stay row by row while columns read one after
-//!    the other. Horizontal cuts are taken only when they unlock a column cut
-//!    (a full-width title above two columns, for example).
+//!    several lines). When the two sides share their baselines like the cells
+//!    of rows (a date beside a heading, a table with wide cells), the gap is
+//!    banned for the whole region, so those rows stay together. Horizontal
+//!    cuts are taken only when they unlock a column cut, and every run of
+//!    bands is tried, so columns between a full-width header and footer are
+//!    found too.
 
 use crate::text::{PageRuns, Run};
 
