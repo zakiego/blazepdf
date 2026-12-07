@@ -64,6 +64,9 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
     let top = y;
     let bottom = 90.0f32;
     let rows = ((top - bottom) / pitch) as usize;
+    // the footnote of the left column is pushed after both columns: read
+    // between them it would split the text that runs on into the right column
+    let mut footnote_at = None;
     if two_col {
         let xs = [50.0f32, 320.0];
         for c in 0..2 {
@@ -91,10 +94,13 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
                 k += 1;
             }
             if fn_rows > 0 {
-                let fy = top - pitch * (rows - 2) as f32;
-                l(&mut g.p, "fn0 aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj", xs[0], fy, 8.0);
-                l(&mut g.p, "fn1 aaaa bbbb cccc dddd eeee", xs[0], fy - 9.5, 8.0);
+                footnote_at = Some(top - pitch * (rows - 2) as f32);
             }
+        }
+        if let Some(fy) = footnote_at {
+            let fc = g.chain();
+            g.l(fc, "FN0", 54, xs[0], fy, 8.0, false);
+            g.l(fc, "FN1", 28, xs[0], fy - 9.5, 8.0, false);
         }
     } else {
         let mut k = 0usize;
@@ -112,11 +118,13 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
             k += 1;
         }
         if footnote {
-            l(&mut g.p, "fn0 aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm", 110.0, bottom - 10.0, 8.0);
+            let fc = g.chain();
+            g.l(fc, "FN0", 69, 110.0, bottom - 10.0, 8.0, false);
         }
     }
     if page_no {
-        l(&mut g.p, "1", 303.0, 50.0, 10.0);
+        let pg = g.chain();
+        g.l(pg, "PG1", 0, 303.0, 50.0, 10.0, false);
     }
     // the title, then the authors row by row and left to right, then the body
     let mut prev = g.last(tc);
@@ -127,5 +135,10 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
     }
     let body_start = g.chains[0][0].0.trim_end_matches('_').to_string();
     g.order(&prev, &body_start);
+    // a footnote after the body
+    if g.chains.iter().flatten().any(|(k, _)| k == "FN0_") {
+        let body_end = g.last(0);
+        g.order(&body_end, "FN0");
+    }
     g
 }

@@ -89,7 +89,7 @@ impl Tally {
         if s.total() > 0 {
             self.bad_pages += 1;
         }
-        self.breaks += s.breaks + s.extra;
+        self.breaks += s.breaks + s.extra + s.repeated;
         self.missing += s.missing;
         if panicked {
             self.panics += 1;
@@ -106,7 +106,7 @@ struct FamilyResult {
 /// Every scored key of the page, as if the reader had lost all of them.
 fn all_missing(p: &Page) -> Score {
     let keys = p.truths.iter().map(|t| t.chains.iter().map(Vec::len).sum::<usize>()).min().unwrap_or(1);
-    Score { breaks: 0, extra: 0, missing: keys.max(1) }
+    Score { missing: keys.max(1), ..Score::default() }
 }
 
 fn read(p: &Page, reader: Reader) -> Option<String> {
@@ -167,7 +167,7 @@ fn run_family(f: &Family, a: &Args) -> FamilyResult {
 }
 
 fn show(buf: &mut String, f: &Family, p: &Page, out: Option<&str>, s: Score) {
-    let _ = writeln!(buf, "---- {} (probe {}) [{}] breaks {} extra {} missing {}", f.id, f.probe_name, p.cluster, s.breaks, s.extra, s.missing);
+    let _ = writeln!(buf, "---- {} (probe {}) [{}] breaks {} extra {} missing {} repeated {}", f.id, f.probe_name, p.cluster, s.breaks, s.extra, s.missing, s.repeated);
     let _ = writeln!(buf, "{}", p.desc);
     let _ = writeln!(buf, "-- output\n{}", out.unwrap_or("(layout panicked)"));
     let _ = writeln!(buf, "-- expected");

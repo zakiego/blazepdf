@@ -16,6 +16,8 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
     g.cluster = format!("{} title={} footer={}", names[mode], if title_chars as f32 * 14.0 > 330.0 { "long" } else { "short" }, ["none", "three-pieces", "number-only"][footer]);
     g.desc = format!("mode {} title_chars {title_chars} footer {footer}", names[mode]);
     g.l(0, "TI", title_chars, 40.0, 350.0, 28.0, false);
+    // the axis labels of a figure, free to go anywhere
+    let mut ticks = Vec::new();
     let top = 290.0f32;
     match mode {
         0 => {
@@ -63,10 +65,12 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
                 g.l(0, &format!("B{i}"), 14 + rng.below(18), 40.0, y, 18.0, false);
                 y -= 27.0;
             }
-            // figure at the right: axis ticks (not scored) and a caption
+            // figure at the right: axis labels, in any order, and a caption
             for i in 0..5 {
-                l(&mut g.p, &format!("{}", i * 25), 400.0, 120.0 + 36.0 * i as f32, 9.0);
-                l(&mut g.p, &format!("Q{}", i + 1), 430.0 + 50.0 * i as f32, 104.0, 9.0);
+                let (yt, xt) = (g.chain(), g.chain());
+                ticks.extend([yt, xt]);
+                g.l(yt, &format!("YT{i}"), 0, 400.0, 120.0 + 36.0 * i as f32, 9.0, false);
+                g.l(xt, &format!("XT{i}"), 0, 430.0 + 50.0 * i as f32, 104.0, 9.0, false);
             }
             let cap = g.chain();
             g.l(cap, "CP", 30 + rng.below(16), 400.0, 84.0, 12.0, false);
@@ -92,23 +96,26 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
         }
     }
     // the title before everything
-    for c in 1..g.chains.len() {
+    for c in (1..g.chains.len()).filter(|c| !ticks.contains(c)) {
         let first = g.chains[c][0].0.trim_end_matches('_').to_string();
         g.order("TI", &first);
     }
     match footer {
         1 => {
             // the footer after every other block
-            for c in 0..g.chains.len() {
+            for c in (0..g.chains.len()).filter(|c| !ticks.contains(c)) {
                 let end = g.last(c);
                 g.order(&end, "FL");
             }
             let f = g.chain();
             g.l(f, "FL", 20, 40.0, 20.0, 10.0, false);
             g.c(f, "FC", 24, 360.0, 20.0, 10.0, true);
-            r(&mut g.p, "12", 680.0, 20.0, 10.0);
+            g.r(f, "PG12", 0, 680.0, 20.0, 10.0, true);
         }
-        2 => r(&mut g.p, "12", 680.0, 20.0, 10.0),
+        2 => {
+            let pg = g.chain();
+            g.r(pg, "PG12", 0, 680.0, 20.0, 10.0, false);
+        }
         _ => {}
     }
     g

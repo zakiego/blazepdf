@@ -3,46 +3,60 @@
 use crate::page::*;
 use crate::rng::Rng;
 
-/// Keys are the literal strings. One chain per entry (name, then its date on
-/// the same line), one per place row (role, then place on the same line), the
-/// entries in order, and the skills block read column by column: reading its
-/// rows across is a mistake (reading-order docs, Limits).
+/// Keys are the literal strings. The summary is one chain. The experience
+/// section is one chain: its heading, then per entry the name and its date on
+/// the same line, the role and its place on the same line, and the bullets.
+/// The skills block is read column by column, its heading before the left
+/// column: reading its rows across is a mistake (reading-order docs, Limits).
 pub fn generate(rng: &mut Rng) -> Page {
     let cv = make_cv(rng);
     let mut t = Truth::default();
-    let mut entry_order = Vec::new();
-    for (i, (name, date, place)) in cv.entries.iter().enumerate() {
-        t.chains.push(vec![(name.clone(), false), (date.clone(), true)]);
-        entry_order.push(name.clone());
-        if let Some(pl) = place {
-            let role = format!("Role title number {}", i + 1);
-            t.chains.push(vec![(role.clone(), false), (pl.clone(), true)]);
-            entry_order.push(role);
+    let mut experience = vec![("Experience".to_string(), false)];
+    for e in &cv.entries {
+        experience.push((e.name.clone(), false));
+        experience.push((e.date.clone(), true));
+        if let Some((role, place)) = &e.place {
+            experience.push((role.clone(), false));
+            experience.push((place.clone(), true));
         }
+        experience.extend(e.bullets.iter().map(|b| (b.clone(), false)));
     }
-    let experience_end = entry_order.last().cloned();
-    let experience_start = entry_order.first().cloned();
-    if entry_order.len() > 1 {
-        t.ordered.push(entry_order);
-    }
-    if let (Some(first_left), Some(last_left)) = (cv.skills_left.first(), cv.skills_left.last()) {
-        t.chains.push(cv.skills_left.iter().map(|k| (k.clone(), false)).collect());
+    let experience_end = experience.last().map(|(k, _)| k.clone()).unwrap_or_default();
+    // the first key after the summary
+    let mut after_summary = "Experience".to_string();
+    if let (Some(last_left), Some(first_right), Some(last_right)) = (cv.skills_left.last(), cv.skills_right.first(), cv.skills_right.last()) {
+        let mut left = vec![("Skills".to_string(), false)];
+        left.extend(cv.skills_left.iter().map(|k| (k.clone(), false)));
+        t.chains.push(left);
         t.chains.push(cv.skills_right.iter().map(|k| (k.clone(), false)).collect());
-        let (first_right, last_right) = (&cv.skills_right[0], &cv.skills_right[cv.skills_right.len() - 1]);
         t.ordered.push(vec![last_left.clone(), first_right.clone()]);
-        match (cv.skills_first, experience_start, experience_end) {
-            (true, Some(start), _) => t.ordered.push(vec![last_right.clone(), start]),
-            (false, _, Some(end)) => t.ordered.push(vec![end, first_left.clone()]),
-            _ => {}
+        if cv.skills_first {
+            t.ordered.push(vec![last_right.clone(), "Experience".to_string()]);
+            after_summary = "Skills".to_string();
+        } else {
+            t.ordered.push(vec![experience_end, "Skills".to_string()]);
         }
+    }
+    t.chains.push(experience);
+    if let Some(last_summary) = cv.summary.last() {
+        t.chains.push(cv.summary.iter().map(|k| (k.clone(), false)).collect());
+        t.ordered.push(vec![last_summary.clone(), after_summary]);
     }
     Page { runs: cv.page, truths: vec![t], cluster: String::new(), desc: cv.desc }
 }
 
+struct Entry {
+    name: String,
+    date: String,
+    /// (role, place) when the entry has a place row
+    place: Option<(String, String)>,
+    bullets: Vec<String>,
+}
+
 struct Cv {
     page: PageRuns,
-    /// (entry name, date, optional place)
-    entries: Vec<(String, String, Option<String>)>,
+    summary: Vec<String>,
+    entries: Vec<Entry>,
     skills_left: Vec<String>,
     skills_right: Vec<String>,
     skills_first: bool,
@@ -68,8 +82,11 @@ fn make_cv(rng: &mut Rng) -> Cv {
     let desc = format!(
         "size {size} pitch {pitch} entries {n_entries} align {align} place {place} bullets<= {bullets_max} skills_rows {skills_rows} skills_first {skills_first} summary {summary} long_bullets {long_bullets} months {months} heading {heading_size} name {name_size}"
     );
+    let mut summary_lines = Vec::new();
     for i in 0..summary {
-        l(&mut p, &words("Sum", i, 100), 51.0, y, size);
+        let t = words("Sum", i, 100);
+        l(&mut p, &t, 51.0, y, size);
+        summary_lines.push(t);
         y -= pitch;
     }
     if summary > 0 {
@@ -119,26 +136,30 @@ fn make_cv(rng: &mut Rng) -> Cv {
         let mut pl = None;
         y -= pitch;
         if place {
-            l(&mut p, &format!("Role title number {}", i + 1), 51.0, y, size);
+            let role = format!("Role title number {}", i + 1);
+            l(&mut p, &role, 51.0, y, size);
             match align {
                 1 => l(&mut p, places[i], 430.0, y, size),
                 _ => r(&mut p, places[i], 561.0, y, size),
             }
-            pl = Some(places[i].to_string());
+            pl = Some((role, places[i].to_string()));
             y -= pitch;
         }
-        entries.push((orgs[i].to_string(), date.to_string(), pl));
         let nb = if bullets_max == 0 { 0 } else { 1 + rng.below(bullets_max) };
+        let mut bullets = Vec::new();
         for b in 0..nb {
             let chars = if long_bullets { 60 + rng.below(30) } else { 20 + rng.below(30) };
-            l(&mut p, &format!("- {}", words("b", i * 10 + b, chars)), 51.0, y, size);
+            let t = format!("- {}", words("b", i * 10 + b, chars));
+            l(&mut p, &t, 51.0, y, size);
+            bullets.push(t);
             y -= pitch;
         }
+        entries.push(Entry { name: orgs[i].to_string(), date: date.to_string(), place: pl, bullets });
         y -= pitch * [0.0f32, 0.4, 1.0][rng.below(3)];
     }
     if !skills_first {
         y -= pitch * 0.5;
         skills(&mut p, &mut y);
     }
-    Cv { page: p, entries, skills_left, skills_right, skills_first, desc }
+    Cv { page: p, summary: summary_lines, entries, skills_left, skills_right, skills_first, desc }
 }

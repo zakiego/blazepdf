@@ -24,9 +24,9 @@ fn gen_news(rng: &mut Rng) -> GenPage {
     let colw = chars as f32 * size * 0.5;
     g.c(0, "MT", 22 + rng.below(10), 306.0, 760.0, 24.0, false);
     if dateline {
-        // not scored: two pieces on one line
-        l(&mut g.p, "Volume 12, issue 3", x0s[0], 738.0, 9.0);
-        r(&mut g.p, "March 2024", x0s[ncols - 1] + colw, 738.0, 9.0);
+        // volume and date: two pieces on one line under the masthead
+        g.l(0, "DA", 18, x0s[0], 738.0, 9.0, false);
+        g.r(0, "DB", 10, x0s[ncols - 1] + colw, 738.0, 9.0, true);
     }
     let main_cols = if sidebar { ncols - 1 } else { ncols };
     let tags = ["A", "B", "C"];
@@ -110,7 +110,8 @@ fn gen_news(rng: &mut Rng) -> GenPage {
             let side_end = g.last(1);
             g.order(&side_end, "FT");
         }
-        l(&mut g.p, "4", 303.0, low - pitch * 2.5 - 20.0, size);
+        let pg = g.chain();
+        g.l(pg, "PG4", 0, 303.0, low - pitch * 2.5 - 20.0, size, false);
     }
     g
 }

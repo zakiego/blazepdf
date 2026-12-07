@@ -29,18 +29,26 @@ fn gen_receipt(rng: &mut Rng) -> GenPage {
     g.l(0, "DT", 16, x0, y, size, false);
     g.r(0, "NO", 8, x1, y, size, true);
     y -= pitch;
-    let rule = |g: &mut GenPage, y: &mut f32| {
+    // a dashed rule, its key in front of the dashes
+    let mut n_rule = 0;
+    let mut rule = |g: &mut GenPage, y: &mut f32| {
         if rules {
-            l(&mut g.p, &"-".repeat(((x1 - x0) / (size * 0.5)) as usize), x0, *y, size);
+            let key = format!("RL{n_rule}_");
+            n_rule += 1;
+            let dashes = ((x1 - x0) / (size * 0.5)) as usize - key.len();
+            l(&mut g.p, &format!("{key}{}", "-".repeat(dashes)), x0, *y, size);
+            g.chains[0].push((key, false));
             *y -= pitch;
         }
     };
     rule(&mut g, &mut y);
     for i in 0..3 + rng.below(13) {
         if qty_col {
-            l(&mut g.p, &format!("{}", 1 + rng.below(9)), x0, y, size);
+            // the quantity: its key only, the digit it stood for is still drawn
+            let _ = rng.below(9);
+            g.l(0, &format!("Q{i}"), 0, x0, y, size, false);
         }
-        g.l(0, &format!("I{i}"), 6 + rng.below(if qty_col { 18 } else { 24 }), if qty_col { x0 + 20.0 } else { x0 }, y, size, false);
+        g.l(0, &format!("I{i}"), 6 + rng.below(if qty_col { 18 } else { 24 }), if qty_col { x0 + 20.0 } else { x0 }, y, size, qty_col);
         g.r(0, &format!("P{i}"), 6 + rng.below(2), x1, y, size, true);
         y -= pitch;
         if detail && rng.below(3) == 0 {

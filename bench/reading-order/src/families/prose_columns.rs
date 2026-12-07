@@ -81,8 +81,8 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
                         let cc = 10 + rng.below(8);
                         let w = cc as f32 * size * 0.5;
                         g.l(0, &key, cc, x0s[c] + (colw - w) / 2.0, grid(k), size, false);
-                        // equation number, not scored
-                        r(&mut g.p, "(3)", x0s[c] + colw, grid(k), size);
+                        // equation number, on the line of the equation
+                        g.r(0, "EQ", 3, x0s[c] + colw, grid(k), size, true);
                         i += 1;
                         k += pick(rng, &[2.0f32, 2.5, 3.0]);
                         k = k.ceil();
@@ -148,7 +148,8 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
         g.l(0, "F0", 100, 50.0, bottom, size, false);
     }
     if page_no {
-        l(&mut g.p, "17", 300.0, bottom - 24.0, size);
+        let pg = g.chain();
+        g.l(pg, "PG17", 0, 300.0, bottom - 24.0, size, false);
     }
     g
 }

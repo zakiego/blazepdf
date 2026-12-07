@@ -12,11 +12,13 @@ pub struct Score {
     pub extra: usize,
     /// Scored keys that are not in the output.
     pub missing: usize,
+    /// Scored keys that are in the output more than once.
+    pub repeated: usize,
 }
 
 impl Score {
     pub fn total(&self) -> usize {
-        self.breaks + self.extra + self.missing
+        self.breaks + self.extra + self.missing + self.repeated
     }
 }
 
@@ -58,10 +60,14 @@ pub fn order_score(out: &str, chains: &[Vec<(String, bool)>]) -> (usize, usize) 
 pub fn score(out: &str, t: &Truth) -> Score {
     let (breaks, missing) = order_score(out, &t.chains);
     let mut pos: Vec<(usize, &str)> = Vec::new();
+    let mut repeated = 0;
     for c in &t.chains {
         for (k, _) in c {
             if let Some(i) = out.find(k.as_str()) {
                 pos.push((i, k.as_str()));
+                if out[i + k.len()..].contains(k.as_str()) {
+                    repeated += 1;
+                }
             }
         }
     }
@@ -87,7 +93,7 @@ pub fn score(out: &str, t: &Truth) -> Score {
             }
         }
     }
-    Score { breaks, extra, missing }
+    Score { breaks, extra, missing, repeated }
 }
 
 /// The best score over every accepted truth.

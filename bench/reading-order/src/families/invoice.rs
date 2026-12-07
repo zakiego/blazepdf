@@ -75,8 +75,9 @@ fn gen_invoice2(rng: &mut Rng) -> GenPage {
     }
     if rows > 0 {
         g.l(rest, "Hd", 12, 50.0, y, size, false);
-        for (t, xr) in [("Qty", 380.0f32), ("Price", 470.0), ("Amount", 561.0)] {
-            r(&mut g.p, t, xr, y, size);
+        // the column heads Qty, Price, Amount
+        for (k, chars, xr) in [("Hq", 3, 380.0f32), ("Hp", 5, 470.0), ("Ha", 6, 561.0)] {
+            g.r(rest, k, chars, xr, y, size, true);
         }
         y -= row_pitch;
         for i in 0..rows {

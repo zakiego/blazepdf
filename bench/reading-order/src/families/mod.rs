@@ -145,6 +145,29 @@ mod tests {
         });
     }
 
+    /// Every run starts with a key, so a lost run (a page number, a figure
+    /// label) costs a missing key and printing it twice costs a repeat.
+    #[test]
+    fn every_run_has_a_key() {
+        every_family(|_, p| match key_runs(p).1.first() {
+            Some(&i) => Err(format!("run {:?} has no key", run_text(p, i))),
+            None => Ok(()),
+        });
+    }
+
+    /// The whole page printed twice is wrong.
+    #[test]
+    fn page_printed_twice_scores_above_zero() {
+        every_family(|_, p| {
+            let reference = p.reference();
+            if crate::score_page(p, &format!("{reference}\n{reference}")).total() > 0 {
+                Ok(())
+            } else {
+                Err("the page printed twice scores zero".to_string())
+            }
+        });
+    }
+
     /// The text of run `i`.
     fn run_text(p: &Page, i: usize) -> &str {
         let r = &p.runs.runs[i];
@@ -198,6 +221,11 @@ mod tests {
         }
     }
 
+    /// Blocks that may go anywhere on the page: a page number (PG) and the
+    /// axis labels of a figure (XT, YT). Losing one or printing it twice is
+    /// what costs.
+    const ANYWHERE: &[&str] = &["PG", "XT", "YT"];
+
     /// Blocks a family allows to move as a whole: (to the front of the page,
     /// to the end of the page). Every other move of a whole chain is wrong.
     fn free_moves(id: &str) -> (&'static [&'static str], &'static [&'static str]) {
@@ -216,7 +244,8 @@ mod tests {
     }
 
     /// Moving one whole chain to the front or to the end of the page is wrong,
-    /// unless the family names that block in `free_moves`.
+    /// unless the family names that block in `free_moves`. Blocks that may go
+    /// anywhere stay at the end and don't move.
     #[test]
     fn moving_a_chain_scores_above_zero() {
         every_family(|f, p| {
@@ -224,7 +253,9 @@ mod tests {
             let (map, _) = key_runs(p);
             let mut base: Vec<usize> = (0..t.chains.len()).filter(|&c| !t.chains[c].is_empty()).collect();
             base.sort_by_key(|&c| map[t.chains[c][0].0.as_str()]);
-            if crate::score_page(p, &render(p, &base)).total() > 0 {
+            let (anywhere, base): (Vec<usize>, Vec<usize>) = base.into_iter().partition(|&c| ANYWHERE.contains(&block_name(&t.chains[c][0].0).as_str()));
+            let render = |order: &[usize]| render(p, &[order, &anywhere].concat());
+            if crate::score_page(p, &render(&base)).total() > 0 {
                 return Err("the chains in reading order don't score zero".to_string());
             }
             let (front, end) = free_moves(f.id);
@@ -233,13 +264,13 @@ mod tests {
                 let rest: Vec<usize> = base.iter().copied().filter(|&x| x != c).collect();
                 if i > 0 && !front.contains(&name.as_str()) {
                     let order: Vec<usize> = std::iter::once(c).chain(rest.iter().copied()).collect();
-                    if crate::score_page(p, &render(p, &order)).total() == 0 {
+                    if crate::score_page(p, &render(&order)).total() == 0 {
                         return Err(format!("block {name} moved to the front scores zero"));
                     }
                 }
                 if i + 1 < base.len() && !end.contains(&name.as_str()) {
                     let order: Vec<usize> = rest.iter().copied().chain(std::iter::once(c)).collect();
-                    if crate::score_page(p, &render(p, &order)).total() == 0 {
+                    if crate::score_page(p, &render(&order)).total() == 0 {
                         return Err(format!("block {name} moved to the end scores zero"));
                     }
                 }
