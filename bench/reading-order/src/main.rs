@@ -21,7 +21,7 @@ use page::Page;
 use prasasti_pdf::layout::layout;
 use prasasti_pdf::text::PageRuns;
 use rng::Rng;
-use score::Score;
+use score::{all_missing, score_page, Score, Tally};
 
 struct Args {
     pages: usize,
@@ -82,49 +82,12 @@ fn parse_args() -> Result<Args, String> {
     Ok(a)
 }
 
-#[derive(Default, Clone, Copy)]
-struct Tally {
-    pages: usize,
-    bad_pages: usize,
-    breaks: usize,
-    missing: usize,
-    panics: usize,
-}
-
-impl Tally {
-    fn add(&mut self, s: Score, panicked: bool) {
-        self.pages += 1;
-        if s.total() > 0 {
-            self.bad_pages += 1;
-        }
-        self.breaks += s.breaks + s.extra + s.repeated;
-        self.missing += s.missing;
-        if panicked {
-            self.panics += 1;
-        }
-    }
-}
-
 struct FamilyResult {
     total: Tally,
     /// A hash of every page and its truths: what the numbers were measured on.
     fingerprint: page::Fnv,
     clusters: BTreeMap<String, Tally>,
     shown: String,
-}
-
-/// Every scored key of the page, as if the reader had lost all of them.
-fn all_missing(p: &Page) -> Score {
-    let keys = p
-        .truths
-        .iter()
-        .map(|t| t.chains.iter().map(Vec::len).sum::<usize>())
-        .min()
-        .unwrap_or(1);
-    Score {
-        missing: keys.max(1),
-        ..Score::default()
-    }
 }
 
 fn read(p: &Page, reader: Reader) -> Option<String> {
@@ -159,14 +122,6 @@ fn raster(p: &PageRuns) -> String {
         last_y = r.y0;
     }
     out
-}
-
-/// The best score over the page's truths, with every run whose text (without
-/// whitespace) is not in the output (without whitespace) counted as missing.
-fn score_page(p: &Page, out: &str) -> Score {
-    let mut s = score::best(out, &p.truths);
-    s.missing += score::lost_runs(&p.runs, out);
-    s
 }
 
 fn run_family(f: &Family, a: &Args) -> FamilyResult {
@@ -265,9 +220,10 @@ fn to_json(a: &Args, results: &[(&Family, FamilyResult)]) -> String {
     let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
     let _ = write!(
         s,
-        "{{\"schema\": 1, \"pages\": {}, \"platform\": {},\n \"families\": {{",
+        "{{\"schema\": 1, \"pages\": {}, \"platform\": {}, \"scorer\": \"{:016x}\",\n \"families\": {{",
         a.pages,
-        json_str(&platform)
+        json_str(&platform),
+        score::fingerprint()
     );
     for (i, (f, r)) in results.iter().enumerate() {
         let t = r.total;

@@ -337,6 +337,32 @@ mod tests {
         });
     }
 
+    /// A run whose words are cut after its key (key kept, text gone) is
+    /// wrong: lost text costs even when every key is there. Ten runs a page,
+    /// in the order they were drawn; cv's keys are the whole run, so it has
+    /// none to cut.
+    #[test]
+    fn cutting_words_after_a_key_scores_above_zero() {
+        every_family(|_, p| {
+            let reference = p.reference();
+            let (map, _) = key_runs(p);
+            let mut keyed: Vec<(&str, usize)> = map.into_iter().collect();
+            keyed.sort_by_key(|&(_, r)| r);
+            let cut = keyed
+                .into_iter()
+                .filter(|&(k, r)| run_text(p, r).trim_end().len() > k.len())
+                .take(10);
+            for (k, r) in cut {
+                let text = run_text(p, r);
+                let out = reference.replacen(text, k, 1);
+                if crate::score_page(p, &out).total() == 0 {
+                    return Err(format!("{text:?} cut to {k:?} scores zero"));
+                }
+            }
+            Ok(())
+        });
+    }
+
     /// The whole page printed twice is wrong.
     #[test]
     fn page_printed_twice_scores_above_zero() {

@@ -1,8 +1,23 @@
-//! Scoring an output against a page's truth.
+//! Scoring an output against a page's truth, and adding page scores up.
+//!
+//! Everything that turns an output into a family's numbers lives in this
+//! file, and the results carry a hash of it (`fingerprint`): a change here
+//! that moves a row is named in --relabel, the same as a change to the pages.
 
 use std::collections::HashMap;
 
-use crate::page::{Join, PageRuns, Truth};
+use crate::page::{Fnv, Join, Page, PageRuns, Truth};
+
+/// A hash of this file, carriage returns left out: what the numbers are
+/// scored with.
+pub fn fingerprint() -> u64 {
+    let mut h = Fnv::default();
+    let source = include_str!("score.rs");
+    for b in source.bytes().filter(|&b| b != b'\r') {
+        h.write(&[b]);
+    }
+    h.0
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Score {
@@ -147,4 +162,49 @@ pub fn lost_runs(p: &PageRuns, out: &str) -> usize {
             !squashed.contains(&t)
         })
         .count()
+}
+
+#[derive(Default, Clone, Copy)]
+pub struct Tally {
+    pub pages: usize,
+    pub bad_pages: usize,
+    pub breaks: usize,
+    pub missing: usize,
+    pub panics: usize,
+}
+
+impl Tally {
+    pub fn add(&mut self, s: Score, panicked: bool) {
+        self.pages += 1;
+        if s.total() > 0 {
+            self.bad_pages += 1;
+        }
+        self.breaks += s.breaks + s.extra + s.repeated;
+        self.missing += s.missing;
+        if panicked {
+            self.panics += 1;
+        }
+    }
+}
+
+/// Every scored key of the page, as if the reader had lost all of them.
+pub fn all_missing(p: &Page) -> Score {
+    let keys = p
+        .truths
+        .iter()
+        .map(|t| t.chains.iter().map(Vec::len).sum::<usize>())
+        .min()
+        .unwrap_or(1);
+    Score {
+        missing: keys.max(1),
+        ..Score::default()
+    }
+}
+
+/// The best score over the page's truths, with every run whose text (without
+/// whitespace) is not in the output (without whitespace) counted as missing.
+pub fn score_page(p: &Page, out: &str) -> Score {
+    let mut s = best(out, &p.truths);
+    s.missing += lost_runs(&p.runs, out);
+    s
 }
