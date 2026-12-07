@@ -9,6 +9,7 @@ mod families;
 mod page;
 mod rng;
 mod score;
+mod trig;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;

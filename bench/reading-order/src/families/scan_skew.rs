@@ -18,7 +18,7 @@ fn gen_ocr(rng: &mut Rng) -> GenPage {
     let flat_rule = rng.below(4) != 0; // most OCR engines; else every line leans
     g.cluster = format!("cols={} skew={} flat_short_lines={flat_rule}", if two { 2 } else { 1 }, if deg.abs() < 0.6 { "<0.6" } else if deg.abs() < 1.5 { "0.6-1.5" } else { "1.5-3" });
     g.desc = format!("two {two} deg {deg:.2} size {size} pitch {pitch} lines {lines}");
-    let (s, c) = deg.to_radians().sin_cos();
+    let (s, c) = crate::trig::sin_cos(deg.to_radians());
     let cols: Vec<f32> = if two { vec![60.0, 330.0] } else { vec![60.0] };
     for (ci, &cx) in cols.iter().enumerate() {
         let n = if ci == 1 { lines - rng.below(lines / 3) } else { lines };
@@ -36,7 +36,7 @@ fn gen_ocr(rng: &mut Rng) -> GenPage {
                 lx += wd + 0.3 * size;
             }
             let width = lx - cx;
-            let flat = flat_rule && width * deg.to_radians().tan().abs() < 2.0;
+            let flat = flat_rule && width * crate::trig::tan(deg.to_radians()).abs() < 2.0;
             let mid = cx + width / 2.0;
             for (w, (t, lx, wd)) in words.into_iter().enumerate() {
                 let (px, py) = (lx * c - y * s, lx * s + y * c);

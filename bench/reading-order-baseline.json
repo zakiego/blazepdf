@@ -2,7 +2,7 @@
  "families": {
   "prose-columns": {"bad_pages": 1143, "breaks": 11547, "missing": 0, "fingerprint": "d452a368f83d5902", "raster_bad_pages": 20000, "raster_breaks": 1095739},
   "cards": {"bad_pages": 2654, "breaks": 25351, "missing": 0, "fingerprint": "3609292b24cbd487", "raster_bad_pages": 20000, "raster_breaks": 584257},
-  "scan-skew": {"bad_pages": 1636, "breaks": 19245, "missing": 0, "fingerprint": "658b2657be18de90", "raster_bad_pages": 18889, "raster_breaks": 3492162},
+  "scan-skew": {"bad_pages": 1636, "breaks": 19245, "missing": 0, "fingerprint": "6b89ede547ffdcb4", "raster_bad_pages": 18889, "raster_breaks": 3492162},
   "cv-sidebar": {"bad_pages": 8523, "breaks": 77617, "missing": 0, "fingerprint": "4607108a447db342", "raster_bad_pages": 20000, "raster_breaks": 350547},
   "letter": {"bad_pages": 5841, "breaks": 18554, "missing": 0, "fingerprint": "b661b4c7cb088826", "raster_bad_pages": 20000, "raster_breaks": 82662},
   "form": {"bad_pages": 16505, "breaks": 315284, "missing": 0, "fingerprint": "019154b86d0f3c7c", "raster_bad_pages": 0, "raster_breaks": 0},

@@ -40,13 +40,15 @@ def result(platform: str = "linux-x86_64") -> dict:
 class Ratchet(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.saved = (ro.ROOT, ro.BASELINE)
+        self.saved = (ro.ROOT, ro.BASELINE, ro.in_ci)
+        # the same results locally and in CI, where check refuses an off-platform run outright
+        ro.in_ci = lambda: False
         ro.ROOT = Path(self.tmp.name)
         ro.BASELINE = ro.ROOT / "baseline.json"
         ro.BASELINE.write_text(ro.dump_baseline(ro.baseline_of(result())))
 
     def tearDown(self):
-        ro.ROOT, ro.BASELINE = self.saved
+        ro.ROOT, ro.BASELINE, ro.in_ci = self.saved
         self.tmp.cleanup()
 
     def base(self) -> dict:
@@ -110,11 +112,31 @@ class Ratchet(unittest.TestCase):
         self.assertEqual(self.run_quiet(ro.check, self.base(), r)[0], 1)
         self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), set())[0], 1)
 
-    def test_off_platform_relabel_of_the_platform_row_is_refused(self):
+    def test_platform_row_fingerprint_is_enforced_off_platform(self):
         r = result("macos-aarch64")
         r["families"]["scan-skew"]["fingerprint"] = "00000000000000dd"
+        code, out = self.run_quiet(ro.check, self.base(), r)
+        self.assertEqual(code, 1)
+        self.assertIn("LABELS scan-skew fingerprint", out)
+
+    def test_off_platform_relabel_of_the_platform_row_needs_equal_counts(self):
+        r = result("macos-aarch64")
+        r["families"]["scan-skew"]["fingerprint"] = "00000000000000dd"
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), set())[0], 1)
+        r["families"]["scan-skew"]["breaks"] = 91
+        self.assertEqual(self.run_quiet(ro.update, self.base(), r, {"scan-skew"}, {"scan-skew"})[0], 1)
+        r["families"]["scan-skew"]["breaks"] = 90
         code, out = self.run_quiet(ro.update, self.base(), r, set(), {"scan-skew"})
-        self.assertEqual(code, 1, out)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.base()["platform"], "linux-x86_64")
+        self.assertEqual(self.base()["families"]["scan-skew"]["fingerprint"], "00000000000000dd")
+
+    def test_off_platform_count_change_of_the_platform_row_only_warns_in_check(self):
+        r = result("macos-aarch64")
+        r["families"]["scan-skew"]["breaks"] = 91
+        code, out = self.run_quiet(ro.check, self.base(), r)
+        self.assertEqual(code, 0, out)
+        self.assertIn("warning: scan-skew breaks", out)
 
     def test_off_platform_adds_a_missing_fingerprint_with_a_warning(self):
         base = self.base()

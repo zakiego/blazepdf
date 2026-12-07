@@ -34,11 +34,14 @@ changed, not the library. --check fails on it, and --update takes it only when
 way. So every change to bench/ that moves a number is named in the command,
 the commit and the PR.
 
-The baseline names the platform its numbers come from (CI's). scan-skew is the
-one row that can differ between platforms: a local --check on another platform
-only warns about it, while --check in CI fails when the baseline's platform
-isn't the run's. --update keeps the baseline's platform and refuses a scan-skew
-change from another platform; take that row from CI with --from.
+The baseline names the platform its numbers come from (CI's). scan-skew's
+counts are the one place that can differ between platforms (the layout's
+atan2): a local --check on another platform only warns about them, while
+--check in CI fails when the baseline's platform isn't the run's. --update
+keeps the baseline's platform and refuses a scan-skew count change from
+another platform; take that row from CI with --from. What every row is
+measured on (fingerprint, top-to-bottom numbers) is the same on every
+platform, scan-skew's included, and is enforced everywhere.
 
 --admit scores one tagged file with prasasti, pdftotext and pdftotext -raw
 (content order). A file is admitted when content order has at most 1 error per
@@ -86,9 +89,10 @@ CLI = ROOT / "target" / "release" / "prasasti"
 FAMILIES_BIN = ROOT / "target" / "release" / "reading-order-bench"
 DEFAULT_JSON = BENCH / "results" / "reading-order.json"
 BASELINE = BENCH / "reading-order-baseline.json"
-# The one family whose numbers depend on the platform's math library (sin, cos,
-# tan in the generator, atan2 in the layout). In a local run off the baseline's
-# platform a difference there is a warning; in CI, and everywhere else, it fails.
+# The one family whose counts depend on the platform's math library (atan2 and
+# sin_cos in the layout; its generator uses bench/reading-order/src/trig.rs,
+# the same bits everywhere). In a local run off the baseline's platform a
+# count difference there is a warning; in CI, and everywhere else, it fails.
 PLATFORM_ROW = "scan-skew"
 LOWER_IS_BETTER = {"bad_pages", "breaks", "missing", "broken", "order_breaks", "repeated"}
 HIGHER_IS_BETTER = {"order", "content"}
@@ -432,11 +436,7 @@ def compare(base: dict, cur: dict) -> tuple[list[str], list[str], list[str], lis
             if metric in LABEL_METRICS:
                 if new == old:
                     continue
-                line = f"{name} {metric} {old} -> {new}"
-                if name == PLATFORM_ROW and off_platform:
-                    warn.append(f"warning: {line} (baseline is {base['platform']}, this run is {cur['platform']}; not enforced here)")
-                else:
-                    labels.append(f"LABELS {line}: the benchmark changed, not the layout (--update --relabel {name}, and say why)")
+                labels.append(f"LABELS {name} {metric} {old} -> {new}: the benchmark changed, not the layout (--update --relabel {name}, and say why)")
                 continue
             if metric in EXACT:
                 if new != old:
@@ -547,7 +547,8 @@ def update(base: dict | None, result: dict, accept: set[str], relabel: set[str] 
             print(f"RELABELED {name}: its numbers are now measured on a changed benchmark")
         if cur["platform"] != base["platform"]:
             b_row, c_row = rows(base).get(PLATFORM_ROW, {}), rows(cur).get(PLATFORM_ROW, {})
-            if any(b_row[m] != c_row.get(m) for m in b_row) or PLATFORM_ROW in relabel:
+            # the counts come from the layout and may differ; what the row is measured on doesn't
+            if any(b_row[m] != c_row.get(m) for m in b_row if m not in LABEL_METRICS):
                 print(f"refusing to update: {PLATFORM_ROW} differs and this run is {cur['platform']}, the baseline {base['platform']}; take that row from a {base['platform']} run (--from its results file)", file=sys.stderr)
                 return 1
             added = sorted(c_row.keys() - b_row.keys())

@@ -102,7 +102,7 @@ pub fn r(p: &mut PageRuns, t: &str, xr: f32, y: f32, size: f32) {
 /// a run whose baseline is turned by `deg` degrees
 pub fn turned(p: &mut PageRuns, t: &str, x: f32, y: f32, size: f32, deg: f32) {
     let w = t.chars().count() as f32 * size * 0.5;
-    let (s, c) = deg.to_radians().sin_cos();
+    let (s, c) = crate::trig::sin_cos(deg.to_radians());
     push(p, t, x, y, x + w * c, y + w * s, size);
 }
 
