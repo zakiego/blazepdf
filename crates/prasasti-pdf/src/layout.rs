@@ -300,7 +300,9 @@ fn snap_scripts(items: &mut [Item], lines: &[(usize, usize)]) -> bool {
 /// Move the scripts of line `from` onto their base in line `to`. A script is
 /// not moved where it would cover, by more than about a character, other text
 /// of that line that sits a full line away from it (two small lines stacked
-/// beside large text). A superscript over a subscript is closer than that.
+/// beside large text). A superscript over a subscript is closer than that,
+/// and covers a character or two, so where the cover runs over 2 em, 0.9 em
+/// apart is already a line away (small lines at tight leading).
 fn snap_line(items: &mut [Item], from: (usize, usize), to: (usize, usize), landed: &mut Landed) -> bool {
     let mut moved = false;
     // `to` is sorted by left edge: only runs starting in a window around the
@@ -325,7 +327,10 @@ fn snap_line(items: &mut [Item], from: (usize, usize), to: (usize, usize), lande
                 && rise >= -(0.6 * size).min(0.4 * b.size)
                 && ((x0 - b.x1).abs() <= 0.5 * size || (b.x0 - x1).abs() <= 0.5 * size)
         });
-        let cover = |o: &Item| x1.min(o.x1) - x0.max(o.x0) > 0.6 * size && (o.y - y).abs() >= 1.15 * size.max(o.size);
+        let cover = |o: &Item| {
+            let (over, apart, em) = (x1.min(o.x1) - x0.max(o.x0), (o.y - y).abs(), size.max(o.size));
+            over > 0.6 * size && (apart >= 1.15 * em || (over > 2.0 * em && apart >= 0.9 * em))
+        };
         let blocked = || (first..last.max(first)).any(|m| Some(m) != base && cover(&items[m])) || landed.near(to.0, x0, x1).any(cover);
         if let Some(k) = base.filter(|_| !blocked()) {
             landed.add(to.0, Item { run: 0, x0, x1, y, size, drawn_y: y });
@@ -1512,6 +1517,19 @@ mod tests {
         let text = layout(&p);
         assert_eq!(text.matches("xyz").count(), 2, "{text:?}");
         assert!(text.contains("zz"), "{text:?}");
+    }
+
+    /// Two small lines stacked beside large text at tight leading (under 1.15
+    /// em) stay two lines, while a superscript right over a subscript on one
+    /// base still joins its line.
+    #[test]
+    fn tightly_stacked_small_lines_beside_large_text_stay_apart() {
+        for pitch in [9.0, 8.8] {
+            let p = sized(&[("97%", 72.0, 700.0, 20.0), ("uptime in", 104.0, 696.4 + pitch, 8.0), ("the last year", 104.0, 696.4, 8.0)]);
+            assert_eq!(layout(&p), "uptime in\n97%the last year", "leading {pitch}pt");
+        }
+        let p = sized(&[("value x", 72.0, 700.0, 10.0), ("2", 107.5, 703.6, 7.0), ("i", 107.5, 697.5, 7.0), ("is small", 116.0, 700.0, 10.0)]);
+        assert_eq!(layout(&p), "value x2i is small");
     }
 
     /// Guard: lines after a drop cap are not pulled onto the cap's baseline.
