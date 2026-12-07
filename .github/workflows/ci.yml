@@ -120,6 +120,18 @@ jobs:
         run: cargo build --release -p prasasti-cli -p reading-order-bench
       - name: Check against the baseline
         run: uv run bench/reading_order.py --no-build --check
+      # every baseline row that is worse, relabeled or gone against the base,
+      # into the step summary: a report for review, it never fails the job
+      - name: Baseline against the base branch
+        if: always()
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.base_ref) || github.event.before }}
+        run: |
+          if [ -n "$BASE" ] && git fetch --depth=1 origin "$BASE"; then
+            uv run bench/reading_order.py --diff-baseline FETCH_HEAD
+          else
+            echo "no base to compare the baseline with"
+          fi
       - uses: actions/upload-artifact@v7
         if: always()
         with:

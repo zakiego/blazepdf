@@ -9,6 +9,7 @@ Usage:
   uv run bench/reading_order.py --check
   uv run bench/reading_order.py --update [--accept-worse row,row] [--relabel row,row [--library-changed]] [--from results.json]
   uv run bench/reading_order.py --init [--from results.json]
+  uv run bench/reading_order.py --diff-baseline <git ref>
   uv run bench/reading_order.py --admit <pdf>
 
 Sections:
@@ -23,7 +24,13 @@ baseline from a run of all three sections, refusing a worse number, or a row
 the run doesn't have, unless --accept-worse names its row (a family id,
 files:<name> or tagged-geometry:<file>). --from takes the numbers from a
 results file instead of running, for copying the Linux numbers from the CI
-artifact. --init writes the baseline when there is none.
+artifact. --init writes the baseline when there is none, and refuses when git
+has it at HEAD.
+
+--diff-baseline lists every row of the baseline that differs from the one at a
+git ref (worse, relabeled, gone, new, better) and a changed library or scorer.
+CI runs it against the base branch and writes the list into the step summary,
+so a review reads one list however the baseline was written. It never fails.
 
 The baseline also keeps what each row was measured on, none of it from the
 library. A family row: a fingerprint of its generated pages and their truths,
@@ -665,6 +672,70 @@ def update(base: dict | None, result: dict, accept: set[str], relabel: set[str] 
     return 0
 
 
+def baseline_in_git() -> bool:
+    """Whether git has the baseline at HEAD: --init then refuses, so the file is
+    only ever rewritten by --update and its flags."""
+    checkout = BENCH.parent
+    try:
+        rel = BASELINE.resolve().relative_to(checkout.resolve()).as_posix()
+    except ValueError:
+        return False
+    p = subprocess.run(["git", "-C", str(checkout), "cat-file", "-e", f"HEAD:{rel}"], capture_output=True)
+    return p.returncode == 0
+
+
+def init(result: dict) -> int:
+    if baseline_in_git():
+        print(f"refusing to init: git has {BASELINE.relative_to(ROOT)} at HEAD; restore it and --update (worse rows need --accept-worse, changed ones --relabel)", file=sys.stderr)
+        return 1
+    return update(None, result, set())
+
+
+def baseline_diff(old: dict, new: dict) -> list[str]:
+    """Every row of baseline `new` that differs from baseline `old`: worse
+    (accepted with --accept-worse), relabeled (LABELS), gone (MISSING), new
+    (EXTRA) or better, and a changed library or scorer. However `new` was
+    written (--update and its flags, --init, a hand edit), this is the list."""
+    lines = []
+    if old.get("library") != new.get("library"):
+        lines.append(f"LIBRARY {old.get('library')} -> {new.get('library')}")
+    for key in sorted(old.get("scorers", {}).keys() | new.get("scorers", {}).keys()):
+        a, b = old.get("scorers", {}).get(key), new.get("scorers", {}).get(key)
+        if a != b:
+            lines.append(f"SCORER {key} {a} -> {b}")
+    if old.get("platform") != new.get("platform"):
+        lines.append(f"PLATFORM {old.get('platform')} -> {new.get('platform')}")
+    if old.get("pages") != new.get("pages"):
+        lines.append(f"PAGES {old.get('pages')} -> {new.get('pages')}")
+        return lines
+    d = compare({**old, "platform": new["platform"]}, new)
+    # the advice after ": " is for a run, not for a committed baseline
+    for line in d.worse + d.labels + d.lost + d.shape + d.better:
+        lines.append(line.split(": ")[0])
+    return lines
+
+
+def diff_against(ref: str) -> int:
+    """Print baseline_diff of the baseline at git `ref` and the one here, and
+    add it to the CI step summary. A report for review: it never fails."""
+    rel = BASELINE.relative_to(BENCH.parent).as_posix()
+    p = subprocess.run(["git", "-C", str(BENCH.parent), "show", f"{ref}:{rel}"], capture_output=True, text=True)
+    if p.returncode != 0:
+        lines = [f"no baseline at {ref}: every row is new"]
+    else:
+        lines = baseline_diff(json.loads(p.stdout), json.loads(BASELINE.read_text())) or ["no row changed"]
+    title = f"Reading-order baseline against {ref}"
+    print(title)
+    for line in lines:
+        print(f"  {line}")
+    step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if step_summary:
+        with open(step_summary, "a") as f:
+            f.write(f"### {title}\n\nWORSE: accepted worse. LABELS: relabeled. MISSING: gone. EXTRA: new.\n\n")
+            f.write("\n".join(f"- `{line}`" for line in lines) + "\n\n")
+    return 0
+
+
 def run(args, only: list[str]) -> dict:
     if not args.no_build:
         need = (["reading-order-bench"] if "families" in only else []) + (["prasasti-cli"] if {"files", "tagged"} & set(only) else [])
@@ -697,6 +768,7 @@ def main() -> int:
     mode.add_argument("--check", action="store_true", help="compare with the committed baseline")
     mode.add_argument("--update", action="store_true", help="rewrite the baseline from this run")
     mode.add_argument("--init", action="store_true", help="write the baseline from nothing")
+    mode.add_argument("--diff-baseline", metavar="REF", help="list every baseline row that differs from the baseline at git REF, then exit")
     mode.add_argument("--admit", metavar="PDF", help="score one tagged file with prasasti and pdftotext, then exit")
     ap.add_argument("--accept-worse", default="", metavar="ROWS", help="with --update: rows allowed to get worse")
     ap.add_argument("--relabel", default="", metavar="ROWS", help="with --update: rows whose pages, labels, probe numbers or scorer changed")
@@ -711,6 +783,8 @@ def main() -> int:
         except Stop as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
+    if args.diff_baseline:
+        return diff_against(args.diff_baseline)
     if args.library_changed and not args.update:
         print("error: --library-changed needs --update", file=sys.stderr)
         return 2
@@ -754,7 +828,7 @@ def main() -> int:
     if args.update:
         return update(base, result, {r for r in args.accept_worse.split(",") if r}, {r for r in args.relabel.split(",") if r}, args.library_changed)
     if args.init:
-        return update(None, result, set())
+        return init(result)
     return 0
 
 

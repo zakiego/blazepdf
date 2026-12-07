@@ -302,6 +302,38 @@ class Ratchet(unittest.TestCase):
         code, out = self.run_quiet(ro.update, self.base(), r, set(), {"tagged-geometry:p17.pdf"})
         self.assertEqual(code, 1, out)
 
+    # the baseline against the base branch's: what a review reads, however the file was written
+
+    def test_baseline_diff_lists_worse_relabeled_and_gone_rows(self):
+        old = self.base()
+        r = result()
+        r["library"] = "2222222222222222"
+        r["families"]["invoice"]["bad_pages"] = 90
+        r["families"]["scan-skew"].update(fingerprint="00000000000000cc", bad_pages=4)
+        del r["files"]["prose"]
+        lines = ro.baseline_diff(old, ro.baseline_of(r))
+        text = "\n".join(lines)
+        self.assertIn("WORSE invoice bad_pages 60 -> 90", text)
+        self.assertIn("LABELS scan-skew fingerprint", text)
+        self.assertIn("MISSING files:prose", text)
+        self.assertIn("LIBRARY 1111111111111111 -> 2222222222222222", text)
+
+    def test_baseline_diff_of_the_same_baseline_is_empty(self):
+        self.assertEqual(ro.baseline_diff(self.base(), self.base()), [])
+
+    def test_init_refuses_when_git_has_the_baseline(self):
+        saved = ro.baseline_in_git
+        ro.baseline_in_git = lambda: True
+        try:
+            ro.BASELINE.unlink()
+            code, out = self.run_quiet(ro.init, result())
+            self.assertEqual(code, 1, out)
+            self.assertFalse(ro.BASELINE.exists())
+            ro.baseline_in_git = lambda: False
+            self.assertEqual(self.run_quiet(ro.init, result())[0], 0)
+        finally:
+            ro.baseline_in_git = saved
+
     def test_run_without_library_or_scorers_is_refused(self):
         for key in ("library", "scorers"):
             r = result()
