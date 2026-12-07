@@ -92,6 +92,7 @@ Five things to keep in mind when reading these numbers:
 - Where two orders are both fine, both are accepted. A row of boxes with a label over each value can be read box by box, or as all the labels, then all the values. A grid of short items, like cards or a block of skills, is the exception: it's scored column by column, because the [reading order](/docs/reading-order) page lists reading it across as a mistake.
 - Tags place a table or figure where the text mentions it, not where it sits on the page, so a reader that follows the page pays a few order breaks per table.
 - On the first four tagged files the record is the tags themselves, so following them scores perfectly by construction. Those rows guard the check and where untagged text goes. The last three are the ones a tag reader can lose on.
+- The tagged scores ignore spacing and line breaks, so a word cut into one piece per line scores as a whole word. On the last three files the record inside a block is the order the page draws its text, which in a formula isn't the printed order, so the NIST FIPS 203 row says little about its math. CI also counts, per file and per order, lines of one or two characters and accents with no letter before them, and fails when either rises.
 
 These numbers come from `uv run bench/reading_order.py`. CI fails when any row gets worse, and asks for the committed numbers to be updated when one gets better. A change to the pages or the scoring has to be named as one, so it can't pass for an improvement.
 
