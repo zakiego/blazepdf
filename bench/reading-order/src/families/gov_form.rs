@@ -250,7 +250,13 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
         }
         instructions_end = Some(g.g.last(ic));
     }
-    if footer {
+    // the footer sits at 36: a page whose rows reach down to 48 has no room
+    // for it, so it goes without (rows of boxes and numbered lines have no floor)
+    let lowest = g.g.p.runs.iter().map(|r| r.y0).fold(f32::MAX, f32::min);
+    if footer && lowest < 48.0 {
+        g.g.desc.push_str(" (no room for the footer)");
+    }
+    if footer && lowest >= 48.0 {
         let f = g.g.chain();
         g.g.l(f, "FA", 52, 40.0, 36.0, 7.0, false);
         g.g.c(f, "FB", 15, 330.0, 36.0, 7.0, true);

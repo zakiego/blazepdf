@@ -375,6 +375,104 @@ mod tests {
         assert!(failures.is_empty(), "\n{}", failures.join("\n"));
     }
 
+    /// The blocks of each family's footer, page numbers under it included.
+    const FOOTERS: &[(&str, &[&str])] = &[
+        ("prose-columns", &["F", "PG"]),
+        ("form", &["FL", "FR"]),
+        ("newsletter", &["FT", "PG"]),
+        ("slides", &["FL", "FC", "PG"]),
+        ("contract", &["FL", "FM", "FR", "PG"]),
+        ("bank-statement", &["FT"]),
+        ("gov-form", &["FA", "FB", "FC"]),
+        ("poster", &["FT"]),
+    ];
+
+    /// Nothing runs into the footer: every other run sits at least half a
+    /// line above the footer's top baseline, so "the footer after the last
+    /// line" can be read. Every page of each family, not 300: a few in ten
+    /// thousand is enough to matter.
+    #[test]
+    fn nothing_runs_into_the_footer() {
+        let mut failures = Vec::new();
+        for &(id, blocks) in FOOTERS {
+            let f = FAMILIES.iter().find(|f| f.id == id).expect("family");
+            let mut rng = Rng(f.seed);
+            let (mut with_footer, mut bad, mut first) = (0, 0, None);
+            for i in 0..20_000 {
+                let p = (f.generate)(&mut rng);
+                let is_footer = |r: usize| blocks.contains(&block_name(run_text(&p, r)).as_str());
+                let runs = &p.runs.runs;
+                let Some(top) = (0..runs.len())
+                    .filter(|&r| is_footer(r))
+                    .map(|r| runs[r].y0)
+                    .max_by(f32::total_cmp)
+                else {
+                    continue;
+                };
+                with_footer += 1;
+                let low = (0..runs.len())
+                    .filter(|&r| !is_footer(r))
+                    .find(|&r| runs[r].y0 - top < 0.5 * runs[r].size);
+                if let Some(r) = low {
+                    bad += 1;
+                    first.get_or_insert(format!(
+                        "page {i} ({}): {:?} at y {} over the footer at y {top}",
+                        p.desc,
+                        run_text(&p, r),
+                        runs[r].y0
+                    ));
+                }
+            }
+            if with_footer == 0 || bad > 0 {
+                failures.push(format!(
+                    "{id}: {bad} of {with_footer} pages with a footer, first {}",
+                    first.unwrap_or_default()
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+
+    /// No pair that must sit on two lines (a new-line key of a chain and the
+    /// key before it, an `apart` pair) shares a baseline: a reader that keeps
+    /// the page's lines could never get it right. Every page of every family.
+    #[test]
+    fn line_rules_never_split_one_baseline() {
+        let mut failures = Vec::new();
+        for f in FAMILIES {
+            let mut rng = Rng(f.seed);
+            let (mut bad, mut first) = (0, None);
+            for i in 0..20_000 {
+                let p = (f.generate)(&mut rng);
+                let (map, _) = key_runs(&p);
+                let y = |k: &str| map.get(k).map(|&r| p.runs.runs[r].y0);
+                let one_line =
+                    |a: &str, b: &str| y(a).zip(y(b)).is_some_and(|(ya, yb)| (ya - yb).abs() < 0.5);
+                let found = p.truths.iter().find_map(|t| {
+                    let chained = t.chains.iter().flat_map(|c| {
+                        c.windows(2)
+                            .filter(|w| w[1].1 == Join::NewLine)
+                            .map(|w| (w[0].0.as_str(), w[1].0.as_str()))
+                    });
+                    let apart = t.apart.iter().map(|(a, b)| (a.as_str(), b.as_str()));
+                    chained.chain(apart).find(|&(a, b)| one_line(a, b))
+                });
+                if let Some((a, b)) = found {
+                    bad += 1;
+                    first.get_or_insert(format!("page {i} ({}): {a} / {b}", p.desc));
+                }
+            }
+            if bad > 0 {
+                failures.push(format!(
+                    "{}: {bad} pages, first {}",
+                    f.id,
+                    first.unwrap_or_default()
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+
     /// Keys that stand in for a short text: a page number, an axis label, a
     /// quantity. The layout reads geometry, so such a run must be drawn in the
     /// box of the text it replaces (one to three characters), not as wide as
