@@ -120,7 +120,14 @@ fn gen_resume(rng: &mut Rng) -> Gen5 {
     let body_start = g.g.chains[body][0].0.trim_end_matches('_').to_string();
     g.order("TG", &body_start);
     if let Some(c) = contact_end {
-        g.order(&c, &body_start);
+        if summary {
+            // a full-width summary runs under the banner: the contact lines before it
+            g.order(&c, &body_start);
+        } else {
+            // the contact lines sit above the sidebar: before it, and the main
+            // column may come first (column first, as in invoice and bank-statement)
+            g.order(&c, "S0");
+        }
     }
     g
 }

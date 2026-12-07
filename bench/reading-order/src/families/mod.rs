@@ -333,17 +333,30 @@ mod tests {
     }
 
     /// Readings that are as right as the reference: each (family, blocks moved,
-    /// key they go before) must score zero wherever the page has them.
+    /// key they go before, blocks that rule it out) must score zero wherever
+    /// the page has them.
     #[test]
     fn other_right_readings_score_zero() {
-        let cases: &[(&str, &[&str], &str)] = &[
+        let cases: &[(&str, &[&str], &str, &[&str])] = &[
             // the footnote at the foot of the left column, read where it sits
-            ("paper", &["FN"], "R1_"),
+            ("paper", &["FN"], "R1_", &[]),
+            // a block at the top left and one at the top right, a block under
+            // each: column first (the left blocks, then the right ones) is as
+            // right as row first, the same in all three families
+            ("invoice", &["R"], "SH0_", &[]),
+            ("bank-statement", &["ST", "SP"], "SM_", &[]),
+            ("bank-statement", &["ST", "SP"], "SL0_", &["SM"]),
+            // without a full-width summary under the banner: the main column,
+            // then the contact lines and the sidebar under them
+            ("resume", &["C"], "S0_", &["SU"]),
         ];
         let mut failures = Vec::new();
-        for &(id, moved, before) in cases {
+        for &(id, moved, before, unless) in cases {
             let (mut tried, mut bad) = (0, 0);
             for p in pages_of(id) {
+                if p.keys().iter().any(|k| unless.contains(&block_name(k).as_str())) {
+                    continue;
+                }
                 let Some(out) = reference_moved(&p, moved, before) else { continue };
                 tried += 1;
                 if crate::score_page(&p, &out).total() > 0 {

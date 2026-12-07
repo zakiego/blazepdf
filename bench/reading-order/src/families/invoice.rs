@@ -46,8 +46,11 @@ fn gen_invoice2(rng: &mut Rng) -> GenPage {
     }
     y = (first - pitch * n1 as f32).min(ry - pitch * n2 as f32) - pitch * rng.range(1.0, 4.0);
     if parties {
-        // the parties after the name, the address and the letterhead block at the right
-        let head_ends = [g.last(0), g.last(right)];
+        // the parties after the name and the address; Ship to, which sits
+        // under the letterhead block at the right, after that block too.
+        // Bill to may come before the right block (column first), as in
+        // bank-statement and resume
+        let (left_end, right_end) = (g.last(0), g.last(right));
         let (a, b) = (g.chain(), g.chain());
         let (na, nb) = (2 + rng.below(4), 2 + rng.below(4));
         for i in 0..na {
@@ -56,10 +59,9 @@ fn gen_invoice2(rng: &mut Rng) -> GenPage {
         for i in 0..nb {
             g.l(b, &format!("SH{i}"), if i == 0 { 8 } else { 14 + rng.below(18) }, 320.0, y - pitch * i as f32, size, NL);
         }
-        for end in &head_ends {
-            g.order(end, "BT0");
-            g.order(end, "SH0");
-        }
+        g.order(&left_end, "BT0");
+        g.order(&left_end, "SH0");
+        g.order(&right_end, "SH0");
         y -= pitch * (na.max(nb) as f32 + rng.range(1.0, 3.0));
     }
     let rest = g.chain();
