@@ -143,6 +143,13 @@ struct Walk<'d> {
     role_ids: HashMap<Vec<u8>, u16>,
     page_of: HashMap<u32, u32>,
     blocks: u32,
+    /// Leaves read so far, counted as they are read: past `MAX_LEAVES` the
+    /// walk stops, before a huge /K array is held in memory.
+    leaves: usize,
+    /// Whether a leaf read now is the next one in tree order: no reference
+    /// came before it among the kids being read, so it goes straight into
+    /// the tree instead of onto the stack.
+    direct: bool,
 }
 
 fn walk(doc: &Document, fast: bool) -> Option<StructTree> {
@@ -182,6 +189,8 @@ fn walk(doc: &Document, fast: bool) -> Option<StructTree> {
         role_ids: HashMap::from([(Vec::new(), 0)]),
         page_of,
         blocks: 0,
+        leaves: 0,
+        direct: true,
     };
     let mut seen = vec![false; doc.xref_len() + 1];
     let mut seen_past = std::collections::HashSet::new();
@@ -204,22 +213,19 @@ fn walk(doc: &Document, fast: bool) -> Option<StructTree> {
     }
     let mut scratch = Vec::with_capacity(256);
     let mut last: Option<(u32, Arc<ObjStm>)> = None;
-    let (mut nodes, mut leaves, mut capped) = (0usize, 0usize, false);
+    let mut nodes = 0usize;
+    let mut capped = w.leaves > MAX_LEAVES;
     while let Some(e) = stack.pop() {
+        if capped {
+            break;
+        }
         nodes += 1;
         if nodes > MAX_NODES {
             capped = true;
             break;
         }
         match e {
-            Entry::Leaf(leaf, page) => {
-                leaves += 1;
-                if leaves > MAX_LEAVES {
-                    capped = true;
-                    break;
-                }
-                w.tree.pages[page as usize].push(leaf);
-            }
+            Entry::Leaf(leaf, page) => w.tree.pages[page as usize].push(leaf),
             Entry::Ref(num, ctx, depth) => {
                 if depth > MAX_DEPTH {
                     continue;
@@ -234,6 +240,8 @@ fn walk(doc: &Document, fast: bool) -> Option<StructTree> {
                 }
                 let r = ObjRef::new(num, 0);
                 scratch.clear();
+                // the kids of this element are the next entries in tree order
+                w.direct = true;
                 let raw = if fast {
                     doc.raw(r, &mut last)
                 } else {
@@ -264,6 +272,7 @@ fn walk(doc: &Document, fast: bool) -> Option<StructTree> {
                     }
                 }
                 stack.extend(kids.drain(..).rev());
+                capped = w.leaves > MAX_LEAVES;
             }
         }
     }
@@ -330,16 +339,14 @@ impl Walk<'_> {
             b"MCR" => {
                 if let Some(m) = mcid {
                     if page != NONE && ctx.block != 0 && (0..MAX_MCID).contains(&m) {
-                        out.push(Entry::Leaf(
-                            Leaf {
-                                mcid: m as u32,
-                                scope: stm,
-                                block: ctx.block,
-                                role: ctx.role,
-                                artifact: ctx.artifact,
-                            },
-                            page,
-                        ));
+                        let leaf = Leaf {
+                            mcid: m as u32,
+                            scope: stm,
+                            block: ctx.block,
+                            role: ctx.role,
+                            artifact: ctx.artifact,
+                        };
+                        self.push_leaf(leaf, page, out);
                     }
                 }
                 return None;
@@ -368,28 +375,53 @@ impl Walk<'_> {
         })
     }
 
-    fn leaf(&self, n: i64, ctx: Ctx, out: &mut Vec<Entry>) {
+    fn leaf(&mut self, n: i64, ctx: Ctx, out: &mut Vec<Entry>) {
         if ctx.page != NONE && ctx.block != 0 && (0..MAX_MCID).contains(&n) {
-            out.push(Entry::Leaf(
-                Leaf {
-                    mcid: n as u32,
-                    scope: 0,
-                    block: ctx.block,
-                    role: ctx.role,
-                    artifact: ctx.artifact,
-                },
-                ctx.page,
-            ));
+            let leaf = Leaf {
+                mcid: n as u32,
+                scope: 0,
+                block: ctx.block,
+                role: ctx.role,
+                artifact: ctx.artifact,
+            };
+            self.push_leaf(leaf, ctx.page, out);
         }
+    }
+
+    /// A leaf in tree order: into the tree when it is the next one, else
+    /// after the references before it.
+    fn push_leaf(&mut self, leaf: Leaf, page: u32, out: &mut Vec<Entry>) {
+        self.leaves += 1;
+        if self.leaves > MAX_LEAVES {
+            return;
+        }
+        if self.direct {
+            self.tree.pages[page as usize].push(leaf);
+        } else {
+            out.push(Entry::Leaf(leaf, page));
+        }
+    }
+
+    fn push_ref(&mut self, num: u32, ctx: Ctx, depth: u16, out: &mut Vec<Entry>) {
+        self.direct = false;
+        out.push(Entry::Ref(num, ctx, depth));
+    }
+
+    /// Past the leaf cap: stop reading.
+    fn full(&self) -> bool {
+        self.leaves > MAX_LEAVES
     }
 
     /// A parsed value of the tree: a content id, a reference, a list of kids or a dictionary.
     fn object(&mut self, o: &Object, ctx: Ctx, depth: u16, out: &mut Vec<Entry>, inline: u32) {
         match o {
             Object::Int(n) => self.leaf(*n, ctx, out),
-            Object::Ref(r) => out.push(Entry::Ref(r.num, ctx, depth + 1)),
+            Object::Ref(r) => self.push_ref(r.num, ctx, depth + 1, out),
             Object::Array(a) if inline <= MAX_INLINE => {
                 for k in a.iter() {
+                    if self.full() {
+                        break;
+                    }
                     self.object(k, ctx, depth, out, inline + 1);
                 }
             }
@@ -427,12 +459,12 @@ impl Walk<'_> {
     ) {
         match read_value(d, pos, scratch) {
             Val::Int(n) => self.leaf(n, ctx, out),
-            Val::Ref(n) => out.push(Entry::Ref(n, ctx, depth + 1)),
+            Val::Ref(n) => self.push_ref(n, ctx, depth + 1, out),
             Val::Array(start) if inline <= MAX_INLINE => {
                 let mut p = start;
                 loop {
                     skip_ws(d, &mut p);
-                    if at_end(d, p) {
+                    if at_end(d, p) || self.full() {
                         break;
                     }
                     match d.get(p) {
@@ -1132,6 +1164,24 @@ mod tests {
         assert_eq!(t.role(&p[u16::MAX as usize - 2]), format!("R{}", u16::MAX - 2).as_bytes());
         // past the cap: no role
         assert_eq!(t.role(&p[n - 1]), b"");
+    }
+
+    // review-2-1 finding 7: leaves counted as they are read
+
+    #[test]
+    fn leaves_before_and_after_references_keep_tree_order() {
+        let d = doc(
+            TAGGED,
+            1,
+            &[
+                "<< /Type /StructTreeRoot /K 7 0 R >>",
+                "<< /S /Div /Pg 4 0 R /K [0 << /S /P /K [1 8 0 R 4] >> 5 9 0 R 7] >>",
+                "<< /S /Span /K [2 3] >>",
+                "<< /S /P /Pg 4 0 R /K 6 >>",
+            ],
+        );
+        let mcids: Vec<u32> = leaves(&both(&d), 0).iter().map(|l| l.0).collect();
+        assert_eq!(mcids, (0..8).collect::<Vec<_>>());
     }
 
     #[test]
