@@ -391,8 +391,11 @@ def compare(base: dict, cur: dict) -> tuple[list[str], list[str], list[str], lis
     for name in sorted(b_rows.keys() & c_rows.keys(), key=list(b_rows).index):
         b, c = b_rows[name], c_rows[name]
         for metric in sorted(b.keys() | c.keys()):
-            if metric not in b or metric not in c:
-                shape.append(f"MISSING {name} {metric}")
+            if metric not in c:
+                shape.append(f"MISSING {name} {metric}: in the baseline, not in this run")
+                continue
+            if metric not in b:
+                shape.append(f"EXTRA {name} {metric}: in this run, not in the baseline (run --update and commit)")
                 continue
             old, new = b[metric], c[metric]
             if metric in EXACT:
