@@ -41,10 +41,34 @@ pub struct Run {
     pub space: f32,
 }
 
+/// Text in no marked-content sequence with an MCID.
+pub const NO_TAG: u32 = u32::MAX;
+/// Text inside an `/Artifact` marked-content sequence.
+pub const ARTIFACT: u32 = u32::MAX - 1;
+
+/// The marked-content sequence that the page text belongs to from byte `at`
+/// on, until the next mark. On a page with text the first mark is at 0.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    pub at: u32,
+    /// Baseline start of the text at `at`.
+    pub x: f32,
+    pub y: f32,
+    /// The MCID, or [`NO_TAG`] or [`ARTIFACT`].
+    pub mcid: u32,
+    /// 0: the page's content stream. Else the object number of the form
+    /// XObject whose own marked content this is (the `/Stm` of a marked-content
+    /// reference). Always 0 with `NO_TAG` and `ARTIFACT`.
+    pub scope: u32,
+}
+
 #[derive(Default)]
 pub struct PageRuns {
     pub text: String,
     pub runs: Vec<Run>,
+    /// Where the marked-content sequence changes, in text order. Runs are
+    /// merged across sequences, so a mark can fall inside a run.
+    pub marks: Vec<Mark>,
 }
 
 #[derive(Clone)]
@@ -83,7 +107,20 @@ struct Interp<'d> {
     out: PageRuns,
     fallback: Arc<Font>,
     forms: Vec<ObjRef>,
+    /// The tag under each open marked-content sequence.
+    mc: Vec<u32>,
+    /// The effective tag: the innermost MCID or artifact, else `NO_TAG`.
+    cur: u32,
+    /// The scope of MCIDs met now (see `Mark::scope`).
+    scope: u32,
+    /// (mcid, scope) of the last mark.
+    last: (u32, u32),
 }
+
+/// Open marked-content sequences kept at most; deeper ones inherit the tag.
+const MAX_MARKED: usize = 4096;
+/// MCIDs at or above this are ignored (they would collide with the sentinels).
+const MAX_MCID: f64 = 4.0e9;
 
 /// Extract positioned text runs from a page.
 pub fn page_runs(doc: &Document, page: &PageInfo) -> PageRuns {
@@ -94,9 +131,13 @@ pub fn page_runs(doc: &Document, page: &PageInfo) -> PageRuns {
         stack: Vec::new(),
         tm: IDENTITY,
         tlm: IDENTITY,
-        out: PageRuns { text: String::with_capacity(content.len() / 2), runs: Vec::with_capacity(64) },
+        out: PageRuns { text: String::with_capacity(content.len() / 2), runs: Vec::with_capacity(64), marks: Vec::new() },
         fallback: Arc::new(Font::fallback()),
         forms: Vec::new(),
+        mc: Vec::new(),
+        cur: NO_TAG,
+        scope: 0,
+        last: (NO_TAG, 0),
     };
     let empty = Dict::new();
     let res = page.resources.as_ref().unwrap_or(&empty);
@@ -106,13 +147,16 @@ pub fn page_runs(doc: &Document, page: &PageInfo) -> PageRuns {
 
 struct ResCache {
     fonts: HashMap<Vec<u8>, Arc<Font>>,
+    /// MCID of a named property list (`NO_TAG` when it has none).
+    props: HashMap<Vec<u8>, u32>,
 }
 
 impl<'d> Interp<'d> {
     fn run(&mut self, content: &[u8], resources: &Dict, depth: u32) {
         let mut lx = ContentLexer::new(content);
-        let mut cache = ResCache { fonts: HashMap::new() };
+        let mut cache = ResCache { fonts: HashMap::new(), props: HashMap::new() };
         let base_stack = self.stack.len();
+        let base_mc = self.mc.len();
         loop {
             lx.reset();
             let op = match lx.next_op() {
@@ -242,9 +286,71 @@ impl<'d> Interp<'d> {
                         }
                     }
                 }
+                b"BMC" | b"BDC" => {
+                    let mut tag = self.cur;
+                    if let Some(Operand::Name(a, b)) = ops.first() {
+                        if lx.bytes(*a, *b) == b"Artifact" {
+                            tag = ARTIFACT;
+                        } else if op == b"BDC" {
+                            match ops.get(1) {
+                                // a named property list in the resources
+                                Some(Operand::Name(a, b)) => {
+                                    let key = lx.bytes(*a, *b);
+                                    let v = match cache.props.get(key) {
+                                        Some(v) => *v,
+                                        None => {
+                                            let v = self.lookup_mcid(resources, key);
+                                            cache.props.insert(key.to_vec(), v);
+                                            v
+                                        }
+                                    };
+                                    if v != NO_TAG {
+                                        tag = v;
+                                    }
+                                }
+                                // an inline dictionary: /MCID at its top level
+                                Some(Operand::DictStart) => {
+                                    let mut level = 0i32;
+                                    for k in 1..ops.len() {
+                                        match ops[k] {
+                                            Operand::DictStart | Operand::ArrayStart => level += 1,
+                                            Operand::DictEnd | Operand::ArrayEnd => level -= 1,
+                                            Operand::Name(a, b) if level == 1 && lx.bytes(a, b) == b"MCID" => {
+                                                if let Some(Operand::Num(v)) = ops.get(k + 1) {
+                                                    if (0.0..MAX_MCID).contains(v) {
+                                                        tag = *v as u32;
+                                                    }
+                                                }
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    if self.mc.len() < MAX_MARKED {
+                        self.mc.push(self.cur);
+                        self.cur = tag;
+                    }
+                }
+                b"EMC" => {
+                    if self.mc.len() > base_mc {
+                        if let Some(t) = self.mc.pop() {
+                            self.cur = t;
+                        }
+                    }
+                }
                 b"BI" => {}
                 b"ID" => lx.skip_inline_image(),
                 _ => {}
+            }
+        }
+        // sequences left open by this stream end with it
+        while self.mc.len() > base_mc {
+            if let Some(t) = self.mc.pop() {
+                self.cur = t;
             }
         }
         // unbalanced q inside a form or page: restore
@@ -269,6 +375,18 @@ impl<'d> Interp<'d> {
         match fd.get(name) {
             Some(o) => load_font(self.doc, o),
             None => self.fallback.clone(),
+        }
+    }
+
+    /// The MCID of the property list `name` in the resources' `/Properties`.
+    fn lookup_mcid(&self, resources: &Dict, name: &[u8]) -> u32 {
+        let Some(props) = self.doc.dict_get(resources, b"Properties") else { return NO_TAG };
+        let Some(pd) = props.as_dict() else { return NO_TAG };
+        let Some(entry) = pd.get(name) else { return NO_TAG };
+        let o = self.doc.resolve(entry);
+        match o.as_dict().and_then(|d| self.doc.dict_get(d, b"MCID")).and_then(|v| v.as_f64()) {
+            Some(v) if (0.0..MAX_MCID).contains(&v) && v.fract() == 0.0 => v as u32,
+            _ => NO_TAG,
         }
     }
 
@@ -319,6 +437,11 @@ impl<'d> Interp<'d> {
         let text_end = self.out.text.len();
         if text_end == text_start {
             return;
+        }
+        let scope = if self.cur == NO_TAG || self.cur == ARTIFACT { 0 } else { self.scope };
+        if self.last != (self.cur, scope) || self.out.marks.is_empty() {
+            self.last = (self.cur, scope);
+            self.out.marks.push(Mark { at: text_start as u32, x: x0 as f32, y: y0 as f32, mcid: self.cur, scope });
         }
         let (x1, y1) = if vertical {
             (x0 - advance * m[2], y0 - advance * m[3])
@@ -386,6 +509,15 @@ impl<'d> Interp<'d> {
         let form_res = stream.dict.get(b"Resources").map(|o| self.doc.resolve(o)).and_then(|o| o.as_dict().cloned());
         let saved = self.gs.clone();
         let saved_tm = (self.tm, self.tlm);
+        // A form painted inside an MCID or an artifact belongs to it. One
+        // painted outside has marked content of its own, which the structure
+        // tree reaches through /Stm with the form's object number.
+        let saved_scope = self.scope;
+        if self.cur == NO_TAG {
+            if let Some(r) = r {
+                self.scope = r.num;
+            }
+        }
         self.gs.ctm = mul(&matrix, &self.gs.ctm);
         if let Some(r) = r {
             self.forms.push(r);
@@ -397,6 +529,7 @@ impl<'d> Interp<'d> {
         if r.is_some() {
             self.forms.pop();
         }
+        self.scope = saved_scope;
         self.gs = saved;
         self.tm = saved_tm.0;
         self.tlm = saved_tm.1;

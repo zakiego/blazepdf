@@ -11,7 +11,7 @@
 
 #![allow(clippy::too_many_arguments)]
 
-pub use prasasti_pdf::text::{PageRuns, Run};
+pub use prasasti_pdf::text::{Mark, PageRuns, Run};
 
 use crate::rng::Rng;
 
@@ -335,7 +335,7 @@ impl Page {
             cluster,
             desc,
         } = self;
-        let PageRuns { text, runs } = runs;
+        let PageRuns { text, runs, marks } = runs;
         s.clear();
         let _ = write!(s, "{cluster}\n{desc}\n{text}\n");
         for r in runs {
@@ -353,6 +353,18 @@ impl Page {
                 s,
                 "{start} {end} {x0:?} {y0:?} {x1:?} {y1:?} {size:?} {space:?}"
             );
+        }
+        // marked content: only when a page has it, so pages without any
+        // keep the fingerprint they had before marks existed
+        for m in marks {
+            let Mark {
+                at,
+                x,
+                y,
+                mcid,
+                scope,
+            } = m;
+            let _ = writeln!(s, "mark {at} {x:?} {y:?} {mcid} {scope}");
         }
         let _ = write!(s, "{truths:?}");
     }
@@ -442,7 +454,11 @@ impl Page {
     pub fn derive_line_rules(&mut self) {
         use std::collections::{HashMap, HashSet};
         let Page { runs, truths, .. } = self;
-        let PageRuns { text, runs } = &*runs;
+        let PageRuns {
+            text,
+            runs,
+            marks: _,
+        } = &*runs;
         let longest = truths
             .iter()
             .flat_map(|t| t.chains.iter().flatten())

@@ -413,4 +413,118 @@ mod tests {
         c.push_str("BT /F1 10 Tf 72 500 Td (after restore) Tj ET BT /F1 10 Tf 72 450 Td (last line) Tj ET");
         assert_eq!(page_text(&c), "after restore\nlast line\ndeep text");
     }
+
+    // ---- marked content (PageRuns::marks) ----
+
+    use crate::text::{ARTIFACT, NO_TAG};
+
+    fn runs_of(content: &str, resources: &str, extra: &[String]) -> text::PageRuns {
+        let doc = Document::from_bytes(make_pdf_ext(&[(content, "", resources)], extra)).unwrap();
+        text::page_runs(&doc, &doc.pages()[0])
+    }
+
+    /// (text from the mark to the next one, mcid, scope) per mark.
+    fn marked(p: &text::PageRuns) -> Vec<(String, u32, u32)> {
+        let m = &p.marks;
+        (0..m.len())
+            .map(|i| {
+                let end = m.get(i + 1).map_or(p.text.len(), |n| n.at as usize);
+                (p.text[m[i].at as usize..end].to_string(), m[i].mcid, m[i].scope)
+            })
+            .collect()
+    }
+
+    fn line(y: u32, t: &str) -> String {
+        format!("BT /F1 10 Tf 72 {y} Td ({t}) Tj ET")
+    }
+
+    #[test]
+    fn marks_inline_mcid() {
+        let c = format!("/P <</MCID 3>> BDC {} EMC {}", line(700, "tagged"), line(680, "plain"));
+        let p = runs_of(&c, "", &[]);
+        assert_eq!(marked(&p), vec![("tagged".into(), 3, 0), ("plain".into(), NO_TAG, 0)]);
+        assert_eq!((p.marks[0].x, p.marks[0].y), (72.0, 700.0));
+    }
+
+    #[test]
+    fn marks_named_property_list() {
+        let c = format!("/P /MC0 BDC {} EMC /P /MC1 BDC {} EMC", line(700, "first"), line(680, "second"));
+        let p = runs_of(&c, "/Properties << /MC0 << /MCID 5 >> /MC1 6 0 R >>", &["<< /MCID 9 >>".into()]);
+        assert_eq!(marked(&p), vec![("first".into(), 5, 0), ("second".into(), 9, 0)]);
+    }
+
+    #[test]
+    fn marks_artifacts() {
+        let c = format!(
+            "/Artifact BMC {} EMC /Artifact <</Type /Pagination /Subtype /Footer>> BDC {} EMC {}",
+            line(760, "header"),
+            line(40, "footer"),
+            line(700, "body")
+        );
+        let p = runs_of(&c, "", &[]);
+        assert_eq!(marked(&p), vec![("headerfooter".into(), ARTIFACT, 0), ("body".into(), NO_TAG, 0)]);
+    }
+
+    #[test]
+    fn marks_nested_sequences_innermost_wins() {
+        let c = format!(
+            "/Artifact BMC /P <</MCID 1>> BDC {} EMC EMC /P <</MCID 2>> BDC /Artifact BMC {} EMC /Span BMC {} EMC {} EMC",
+            line(700, "a"),
+            line(680, "b"),
+            line(660, "c"),
+            line(640, "d")
+        );
+        let p = runs_of(&c, "", &[]);
+        assert_eq!(marked(&p), vec![("a".into(), 1, 0), ("b".into(), ARTIFACT, 0), ("cd".into(), 2, 0)]);
+    }
+
+    #[test]
+    fn marks_unbalanced_emc_is_ignored() {
+        let c = format!("EMC EMC /P <</MCID 4>> BDC {} EMC EMC {}", line(700, "in"), line(680, "out"));
+        let p = runs_of(&c, "", &[]);
+        assert_eq!(marked(&p), vec![("in".into(), 4, 0), ("out".into(), NO_TAG, 0)]);
+    }
+
+    #[test]
+    fn marks_sequence_left_open_in_a_form_is_closed_after_it() {
+        // the form opens MCID 1 and never closes it, then EMCs more than it opened
+        let c = format!("/P <</MCID 7>> BDC /Fm1 Do {} EMC {}", line(680, "page"), line(660, "after"));
+        let f = form_xobject(&format!("EMC /P <</MCID 1>> BDC {}", line(700, "form")), "/StructParents 3");
+        let p = runs_of(&c, "/XObject << /Fm1 6 0 R >>", &[f]);
+        assert_eq!(marked(&p), vec![("form".into(), 1, 0), ("page".into(), 7, 0), ("after".into(), NO_TAG, 0)]);
+    }
+
+    #[test]
+    fn marks_form_inside_an_mcid_belongs_to_it() {
+        let c = "/P <</MCID 2>> BDC /Fm1 Do EMC";
+        let f = form_xobject(&line(700, "form text"), "");
+        let p = runs_of(c, "/XObject << /Fm1 6 0 R >>", &[f]);
+        assert_eq!(marked(&p), vec![("form text".into(), 2, 0)]);
+    }
+
+    #[test]
+    fn marks_form_with_its_own_mcids_has_its_own_scope() {
+        let c = format!("/P <</MCID 0>> BDC {} EMC /Fm1 Do", line(700, "page"));
+        let f = form_xobject(&format!("/P <</MCID 0>> BDC {} EMC {}", line(680, "form"), line(660, "loose")), "/StructParents 1");
+        let p = runs_of(&c, "/XObject << /Fm1 6 0 R >>", &[f]);
+        assert_eq!(marked(&p), vec![("page".into(), 0, 0), ("form".into(), 0, 6), ("loose".into(), NO_TAG, 0)]);
+    }
+
+    #[test]
+    fn marks_two_sequences_merged_into_one_run() {
+        let c = "BT /F1 10 Tf 72 700 Td /Span <</MCID 0>> BDC (Hello ) Tj EMC /Span <</MCID 1>> BDC (world) Tj EMC ET";
+        let p = runs_of(c, "", &[]);
+        assert_eq!(p.runs.len(), 1);
+        assert_eq!(marked(&p), vec![("Hello ".into(), 0, 0), ("world".into(), 1, 0)]);
+        // Helvetica "Hello ": H .722, e .556, l .222, l .222, o .556, space .278 = 2.556 em
+        assert!((p.marks[1].x - (72.0 + 25.56)).abs() < 0.01, "{}", p.marks[1].x);
+        assert_eq!(p.marks[1].y, 700.0);
+    }
+
+    #[test]
+    fn marks_do_not_change_the_text() {
+        let tagged = format!("/P <</MCID 0>> BDC {} EMC /Artifact BMC {} EMC", line(700, "body"), line(40, "footer"));
+        let plain = format!("{} {}", line(700, "body"), line(40, "footer"));
+        assert_eq!(page_text(&tagged), page_text(&plain));
+    }
 }
