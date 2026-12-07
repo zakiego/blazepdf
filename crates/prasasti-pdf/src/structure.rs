@@ -630,7 +630,8 @@ fn read_value(d: &[u8], pos: &mut usize, scratch: &mut Vec<u8>) -> Val {
 /// `stream`, `endstream`): a damaged element whose array or dictionary never
 /// closes is read up to there and not into the objects after it.
 fn at_end(d: &[u8], pos: usize) -> bool {
-    if !d.get(pos).is_some_and(u8::is_ascii_alphabetic) {
+    // every reference ends in `R`: look at the first letter before lexing
+    if !matches!(d.get(pos), Some(b'e' | b'o' | b's')) {
         return false;
     }
     let mut p = pos;
