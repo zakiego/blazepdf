@@ -1,22 +1,22 @@
-{"schema": 1, "pages": 20000, "platform": "linux-x86_64",
+{"schema": 1, "pages": 20000, "platform": "linux-x86_64", "library": "0fc37da38a648b3f", "scorers": {"tagged": "e31c84eccadd77fb", "families": "abf96a158c42716a"},
  "families": {
-  "prose-columns": {"bad_pages": 1143, "breaks": 11547, "missing": 0, "fingerprint": "d452a368f83d5902", "raster_bad_pages": 20000, "raster_breaks": 1095739},
+  "prose-columns": {"bad_pages": 1143, "breaks": 11547, "missing": 0, "fingerprint": "94a99a6f59697806", "raster_bad_pages": 20000, "raster_breaks": 1095739},
   "cards": {"bad_pages": 2654, "breaks": 25351, "missing": 0, "fingerprint": "3609292b24cbd487", "raster_bad_pages": 20000, "raster_breaks": 584257},
   "scan-skew": {"bad_pages": 1636, "breaks": 19245, "missing": 0, "fingerprint": "6b89ede547ffdcb4", "raster_bad_pages": 18889, "raster_breaks": 3492162},
   "cv-sidebar": {"bad_pages": 8523, "breaks": 77617, "missing": 0, "fingerprint": "4607108a447db342", "raster_bad_pages": 20000, "raster_breaks": 350547},
-  "letter": {"bad_pages": 5841, "breaks": 18554, "missing": 0, "fingerprint": "b661b4c7cb088826", "raster_bad_pages": 20000, "raster_breaks": 82662},
-  "form": {"bad_pages": 16505, "breaks": 315284, "missing": 0, "fingerprint": "019154b86d0f3c7c", "raster_bad_pages": 0, "raster_breaks": 0},
-  "newsletter": {"bad_pages": 13785, "breaks": 51422, "missing": 0, "fingerprint": "ea9dcf2cf725e804", "raster_bad_pages": 20000, "raster_breaks": 1158746},
-  "paper": {"bad_pages": 6089, "breaks": 10271, "missing": 0, "fingerprint": "3fc5e24fc063bb32", "raster_bad_pages": 18689, "raster_breaks": 910016},
-  "slides": {"bad_pages": 6177, "breaks": 22176, "missing": 0, "fingerprint": "6f359425662717a2", "raster_bad_pages": 16016, "raster_breaks": 106956},
+  "letter": {"bad_pages": 5841, "breaks": 18554, "missing": 0, "fingerprint": "09bcac090133ea69", "raster_bad_pages": 20000, "raster_breaks": 82662},
+  "form": {"bad_pages": 16505, "breaks": 315284, "missing": 0, "fingerprint": "d2d1c22de93d7a68", "raster_bad_pages": 0, "raster_breaks": 0},
+  "newsletter": {"bad_pages": 13785, "breaks": 51422, "missing": 0, "fingerprint": "7626ace3aa189338", "raster_bad_pages": 20000, "raster_breaks": 1158746},
+  "paper": {"bad_pages": 6089, "breaks": 10271, "missing": 0, "fingerprint": "ee8a1e4aab4894bf", "raster_bad_pages": 18689, "raster_breaks": 910016},
+  "slides": {"bad_pages": 6177, "breaks": 22176, "missing": 0, "fingerprint": "b7bbab4c1dd4867d", "raster_bad_pages": 16016, "raster_breaks": 106956},
   "receipt": {"bad_pages": 0, "breaks": 0, "missing": 0, "fingerprint": "5e765ea9aece2393", "raster_bad_pages": 0, "raster_breaks": 0},
-  "invoice": {"bad_pages": 8462, "breaks": 24489, "missing": 0, "fingerprint": "d8fde4f3858562f1", "raster_bad_pages": 18832, "raster_breaks": 100248},
-  "contract": {"bad_pages": 4432, "breaks": 20860, "missing": 0, "fingerprint": "cf682cb555756593", "raster_bad_pages": 10021, "raster_breaks": 276339},
-  "bank-statement": {"bad_pages": 11544, "breaks": 62814, "missing": 0, "fingerprint": "695dd52620ca9f13", "raster_bad_pages": 19610, "raster_breaks": 97787},
-  "gov-form": {"bad_pages": 20000, "breaks": 172903, "missing": 0, "fingerprint": "25e8f75ebe81c03c", "raster_bad_pages": 20000, "raster_breaks": 222437},
-  "poster": {"bad_pages": 14037, "breaks": 39876, "missing": 0, "fingerprint": "2623991740431bfc", "raster_bad_pages": 20000, "raster_breaks": 1890258},
-  "resume": {"bad_pages": 4005, "breaks": 47909, "missing": 0, "fingerprint": "779e0f3713803fb3", "raster_bad_pages": 20000, "raster_breaks": 548735},
-  "cv": {"bad_pages": 6484, "breaks": 48939, "missing": 0, "fingerprint": "46969ae6a535508c", "raster_bad_pages": 13455, "raster_breaks": 108255}
+  "invoice": {"bad_pages": 8462, "breaks": 24489, "missing": 0, "fingerprint": "03d4f29cd4f26fca", "raster_bad_pages": 18832, "raster_breaks": 100248},
+  "contract": {"bad_pages": 4432, "breaks": 20860, "missing": 0, "fingerprint": "ce94d2bc9d73e8e5", "raster_bad_pages": 10021, "raster_breaks": 276339},
+  "bank-statement": {"bad_pages": 11544, "breaks": 62814, "missing": 0, "fingerprint": "89f5934208e33d46", "raster_bad_pages": 19610, "raster_breaks": 97787},
+  "gov-form": {"bad_pages": 20000, "breaks": 172671, "missing": 0, "fingerprint": "3923e9ee5fe8bd72", "raster_bad_pages": 20000, "raster_breaks": 222321},
+  "poster": {"bad_pages": 14037, "breaks": 39876, "missing": 0, "fingerprint": "841b92e4fad270f2", "raster_bad_pages": 20000, "raster_breaks": 1890258},
+  "resume": {"bad_pages": 4005, "breaks": 47909, "missing": 0, "fingerprint": "8e6c90c14ed27f42", "raster_bad_pages": 20000, "raster_breaks": 548735},
+  "cv": {"bad_pages": 6484, "breaks": 48939, "missing": 0, "fingerprint": "3e9b702dfca647f6", "raster_bad_pages": 13455, "raster_breaks": 108255}
  },
  "files": {
   "prose": {"order": 1.0, "content": 1.0},
@@ -27,8 +27,8 @@
   "shuffled": {"order": 1.0, "content": 1.0}
  },
  "tagged-geometry": {
-  "p17.pdf": {"pages": 132, "blocks": 6093, "bad_pages": 103, "broken": 448, "order_breaks": 315, "repeated": 0},
-  "fw9--2024.pdf": {"pages": 6, "blocks": 242, "bad_pages": 4, "broken": 12, "order_breaks": 34, "repeated": 0},
-  "f1040--2024.pdf": {"pages": 2, "blocks": 124, "bad_pages": 2, "broken": 19, "order_breaks": 16, "repeated": 0},
-  "NIST.CSWP.29.pdf": {"pages": 32, "blocks": 364, "bad_pages": 6, "broken": 24, "order_breaks": 5, "repeated": 0}
+  "p17.pdf": {"pages": 132, "blocks": 6093, "bad_pages": 103, "broken": 448, "order_breaks": 315, "repeated": 0, "reversed_bad_pages": 131, "reversed_order_breaks": 5961},
+  "fw9--2024.pdf": {"pages": 6, "blocks": 242, "bad_pages": 4, "broken": 12, "order_breaks": 34, "repeated": 0, "reversed_bad_pages": 6, "reversed_order_breaks": 236},
+  "f1040--2024.pdf": {"pages": 2, "blocks": 124, "bad_pages": 2, "broken": 19, "order_breaks": 16, "repeated": 0, "reversed_bad_pages": 2, "reversed_order_breaks": 122},
+  "NIST.CSWP.29.pdf": {"pages": 32, "blocks": 364, "bad_pages": 6, "broken": 24, "order_breaks": 5, "repeated": 0, "reversed_bad_pages": 32, "reversed_order_breaks": 332}
  }}
