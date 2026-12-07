@@ -39,34 +39,41 @@ pub fn layout(page: &PageRuns) -> String {
         return String::new();
     }
     // group by direction, upright first
-    let mut groups: Vec<(i32, Vec<Item>)> = Vec::new();
+    let mut groups: Vec<(i32, Vec<(usize, f32)>)> = Vec::new();
     for (i, r) in runs.iter().enumerate() {
-        let dx = (r.x1 - r.x0) as f64;
-        let dy = (r.y1 - r.y0) as f64;
-        let angle = if dx.abs() < 1e-6 && dy.abs() < 1e-6 {
-            0
-        } else if dy.abs() <= 0.02 * dx.abs() && dx > 0.0 {
-            0
-        } else {
-            (dy.atan2(dx).to_degrees().round() as i32).rem_euclid(360)
-        };
-        let item = if angle == 0 {
-            Item { run: i, x0: r.x0, x1: r.x1.max(r.x0), y: r.y0, size: r.size }
-        } else {
-            let (s, c) = (-(angle as f64).to_radians()).sin_cos();
-            let rot = |x: f32, y: f32| -> (f32, f32) {
-                let (x, y) = (x as f64, y as f64);
-                ((x * c - y * s) as f32, (x * s + y * c) as f32)
-            };
-            let (ax, ay) = rot(r.x0, r.y0);
-            let (bx, _) = rot(r.x1, r.y1);
-            Item { run: i, x0: ax.min(bx), x1: ax.max(bx), y: ay, size: r.size }
-        };
-        match groups.iter_mut().find(|(a, _)| *a == angle) {
-            Some((_, v)) => v.push(item),
-            None => groups.push((angle, vec![item])),
+        let (key, skew) = direction(r);
+        match groups.iter_mut().find(|(a, _)| *a == key) {
+            Some((_, v)) => v.push((i, skew)),
+            None => groups.push((key, vec![(i, skew)])),
         }
     }
+    let groups: Vec<(i32, Vec<Item>)> = groups
+        .into_iter()
+        .map(|(key, members)| {
+            // a scanned page is rarely straight: turn the group by its typical skew
+            let skew = if members.iter().any(|m| m.1 != 0.0) { median(members.iter().map(|m| m.1).collect()) } else { 0.0 };
+            let turn = key as f64 + skew as f64;
+            let items = members
+                .iter()
+                .map(|&(i, _)| {
+                    let r = &runs[i];
+                    if turn == 0.0 {
+                        return Item { run: i, x0: r.x0, x1: r.x1.max(r.x0), y: r.y0, size: r.size };
+                    }
+                    let (s, c) = (-turn.to_radians()).sin_cos();
+                    let rot = |x: f32, y: f32| -> (f32, f32) {
+                        let (x, y) = (x as f64, y as f64);
+                        ((x * c - y * s) as f32, (x * s + y * c) as f32)
+                    };
+                    let (ax, ay) = rot(r.x0, r.y0);
+                    let (bx, _) = rot(r.x1, r.y1);
+                    Item { run: i, x0: ax.min(bx), x1: ax.max(bx), y: ay, size: r.size }
+                })
+                .collect();
+            (key, items)
+        })
+        .collect();
+    let mut groups = groups;
     groups.sort_by_key(|(a, _)| if *a == 0 { -1 } else { *a });
     let mut out = String::with_capacity(page.text.len() + page.text.len() / 8);
     for (_, items) in groups {
@@ -79,6 +86,30 @@ pub fn layout(page: &PageRuns) -> String {
         out.pop();
     }
     out
+}
+
+/// Largest skew that still counts as one of the four writing directions.
+const MAX_SKEW: f64 = 10.0;
+
+/// Writing direction of a run: the group it belongs to (0, 90, 180 or 270 for
+/// text near one of the four directions, else its angle in whole degrees) and
+/// how far it is turned away from that direction.
+fn direction(r: &Run) -> (i32, f32) {
+    let dx = (r.x1 - r.x0) as f64;
+    let dy = (r.y1 - r.y0) as f64;
+    if dy == 0.0 && dx >= 0.0 {
+        return (0, 0.0);
+    }
+    if !dx.is_finite() || !dy.is_finite() {
+        return (0, 0.0);
+    }
+    let angle = dy.atan2(dx).to_degrees();
+    let quadrant = (angle / 90.0).round() * 90.0;
+    if (angle - quadrant).abs() <= MAX_SKEW {
+        ((quadrant as i32).rem_euclid(360), (angle - quadrant) as f32)
+    } else {
+        ((angle.round() as i32).rem_euclid(360), 0.0)
+    }
 }
 
 fn median(mut v: Vec<f32>) -> f32 {
@@ -594,6 +625,13 @@ mod tests {
         p.runs.push(Run { start, end: p.text.len() as u32, x0, y0, x1, y1, size, space: size * 0.25 });
     }
 
+    /// A run drawn at an angle (degrees, counter-clockwise).
+    fn turned(p: &mut PageRuns, t: &str, x: f32, y: f32, size: f32, deg: f32) {
+        let w = t.chars().count() as f32 * size * 0.5;
+        let (s, c) = deg.to_radians().sin_cos();
+        push(p, t, x, y, x + w * c, y + w * s, size);
+    }
+
     /// `n` lines of 10pt body text, 12pt apart: "{tag}1 aaaa aaaa ...", 200pt wide.
     fn column(tag: &str, x: f32, top: f32, n: usize) -> Vec<(String, f32, f32, f32)> {
         (0..n).map(|i| (format!("{tag}{} aaaa bbbb cccc dddd eeee ffff gggg hhhh", i + 1), x, top - 12.0 * i as f32, 10.0)).collect()
@@ -977,5 +1015,69 @@ mod tests {
             ("then full width line four", 72.0, 664.0, 10.0),
         ]);
         assert_eq!(layout(&p), "he first line of the chapter\ncontinues on the second line\nT and the third line here\nthen full width line four");
+    }
+
+    /// FAILS on 28579f2: lines came out grouped by their angle (1, 6, 2, 4, 8, 3, 5, 9, 7).
+    #[test]
+    fn lines_of_a_skewed_scan_keep_their_order() {
+        let mut p = PageRuns::default();
+        let degrees = [0.8, 1.3, 1.6, 1.2, 2.2, 0.4, -1.3, 1.49, 1.51];
+        for (i, d) in degrees.iter().enumerate() {
+            turned(&mut p, &format!("ocr line {} of the scanned page text", i + 1), 72.0, 700.0 - 14.0 * i as f32, 10.0, *d);
+        }
+        let want = (1..=9).map(|i| format!("ocr line {i} of the scanned page text")).collect::<Vec<_>>().join("\n");
+        assert_eq!(layout(&p), want);
+    }
+
+    /// FAILS on 28579f2: each line came out as "w1x4 .. w1x8" then "w1x1 w1x2 w1x3".
+    #[test]
+    fn words_of_a_skewed_scan_form_lines() {
+        let mut p = PageRuns::default();
+        let (s, c) = 1.0f32.to_radians().sin_cos();
+        for line in 0..4 {
+            for w in 0..8 {
+                let (x, y) = (72.0 + 55.0 * w as f32, 700.0 - 12.0 * line as f32);
+                turned(&mut p, &format!("w{}x{}", line + 1, w + 1), x * c - y * s, x * s + y * c, 10.0, 1.0);
+            }
+        }
+        let want = (1..=4).map(|l| (1..=8).map(|w| format!("w{l}x{w}")).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n");
+        assert_eq!(layout(&p), want);
+    }
+
+    /// GUARD: a label turned 90 degrees comes after the upright text.
+    #[test]
+    fn sideways_label_follows_the_body() {
+        let mut p = page_of(&[column("B", 72.0, 700.0, 3)]);
+        turned(&mut p, "arXiv:0000.00000v1 [cs.CL] 2 Aug 2023", 30.0, 200.0, 20.0, 90.0);
+        assert_eq!(layout(&p), format!("{}\narXiv:0000.00000v1 [cs.CL] 2 Aug 2023", col_text("B", 3)));
+    }
+
+    /// GUARD: a page drawn sideways (every run at 90 degrees) reads line by line.
+    #[test]
+    fn sideways_page_reads_in_order() {
+        let mut p = PageRuns::default();
+        for i in 0..4 {
+            turned(&mut p, &format!("landscape line {}", i + 1), 100.0 + 14.0 * i as f32, 100.0, 10.0, 90.0);
+        }
+        assert_eq!(layout(&p), "landscape line 1\nlandscape line 2\nlandscape line 3\nlandscape line 4");
+    }
+
+    /// GUARD: vertical writing, columns right to left.
+    #[test]
+    fn vertical_columns_read_right_to_left() {
+        let mut p = PageRuns::default();
+        push(&mut p, "縦書き一", 500.0, 700.0, 500.0, 660.0, 10.0);
+        push(&mut p, "縦書き二", 480.0, 700.0, 480.0, 660.0, 10.0);
+        push(&mut p, "縦書き三", 460.0, 700.0, 460.0, 660.0, 10.0);
+        assert_eq!(layout(&p), "縦書き一\n縦書き二\n縦書き三");
+    }
+
+    /// GUARD: upside-down text comes after the upright text, in its own order.
+    #[test]
+    fn upside_down_text_follows_the_body() {
+        let mut p = page_of(&[column("B", 72.0, 700.0, 3)]);
+        turned(&mut p, "upside down one", 400.0, 100.0, 10.0, 180.0);
+        turned(&mut p, "upside down two", 400.0, 112.0, 10.0, 180.0);
+        assert_eq!(layout(&p), format!("{}\nupside down one\nupside down two", col_text("B", 3)));
     }
 }

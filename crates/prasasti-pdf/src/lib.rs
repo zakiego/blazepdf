@@ -254,4 +254,20 @@ mod tests {
         let c = "BT /F1 10 Tf 72 700 Td (E = mc) Tj 4 Ts /F1 7 Tf (2) Tj 0 Ts /F1 10 Tf ( is famous) Tj 0 -12 Td (H) Tj -2.5 Ts /F1 7 Tf (2) Tj 0 Ts /F1 10 Tf (O is water) Tj 0 -12 Td (plain line) Tj ET";
         assert_eq!(page_text(c), "E = mc2 is famous\nH2O is water\nplain line");
     }
+
+    /// FAILS on 28579f2 (work order 5): every line came out as its right part, then its left part.
+    #[test]
+    fn e2e_skewed_scan_with_one_run_per_word() {
+        let mut c = String::from("BT /F1 10 Tf ");
+        let (s, co) = (1.0f64.to_radians().sin(), 1.0f64.to_radians().cos());
+        for line in 0..4 {
+            for w in 0..8 {
+                let (x, y) = (72.0 + 55.0 * w as f64, 700.0 - 12.0 * line as f64);
+                c.push_str(&format!("{co:.5} {s:.5} {:.5} {co:.5} {:.2} {:.2} Tm (w{}x{}) Tj ", -s, x * co - y * s, x * s + y * co, line + 1, w + 1));
+            }
+        }
+        c.push_str("ET");
+        let want = (1..=4).map(|l| (1..=8).map(|w| format!("w{l}x{w}")).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>().join("\n");
+        assert_eq!(page_text(&c), want);
+    }
 }
