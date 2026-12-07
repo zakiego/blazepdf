@@ -80,11 +80,11 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            let pages = match (order, threads) {
-                (Some(o), Some(t)) if t != 1 => doc.extract_text_parallel_with(t, &TextOptions::with_order(o)),
-                (Some(o), _) => doc.extract_text_with(&TextOptions::with_order(o)),
-                (None, Some(t)) if t != 1 => doc.extract_text_parallel(t),
-                (None, _) => doc.extract_text(),
+            // no flag: the library's default, auto
+            let opts = TextOptions::with_order(order.unwrap_or_default());
+            let pages = match threads {
+                Some(t) if t != 1 => doc.extract_text_parallel_with(t, &opts),
+                _ => doc.extract_text_with(&opts),
             };
             let text = pages.join("\x0c");
             match out {

@@ -9,8 +9,17 @@ fn to_err(e: prasasti::Error) -> Error {
     Error::from_reason(e.to_string())
 }
 
-fn extract_all(doc: &prasasti::Document, threads: u32) -> Vec<String> {
-    if threads == 1 { doc.extract_text() } else { doc.extract_text_parallel(threads as usize) }
+/// "auto" (the default), "geometry" or "tags"; anything else is an error.
+fn options(order: Option<String>) -> Result<prasasti::TextOptions> {
+    let order = match order {
+        Some(o) => o.parse::<prasasti::Order>().map_err(|e| Error::from_reason(e.to_string()))?,
+        None => prasasti::Order::Auto,
+    };
+    Ok(prasasti::TextOptions::with_order(order))
+}
+
+fn extract_all(doc: &prasasti::Document, threads: u32, opts: &prasasti::TextOptions) -> Vec<String> {
+    if threads == 1 { doc.extract_text_with(opts) } else { doc.extract_text_parallel_with(threads as usize, opts) }
 }
 
 /// An open document (PDF or plain text, detected from the content).
@@ -58,6 +67,12 @@ impl Document {
         self.inner.was_recovered()
     }
 
+    /// True if the file is a tagged PDF whose structure tree can be used.
+    #[napi(getter)]
+    pub fn is_tagged(&self) -> bool {
+        self.inner.is_tagged()
+    }
+
     /// Document information (Title, Author, ...).
     #[napi]
     pub fn metadata(&self) -> HashMap<String, String> {
@@ -65,30 +80,37 @@ impl Document {
     }
 
     /// Text of every page, in reading order. `threads = 0` uses every core.
+    /// `order`: "auto" (tag order on pages whose tags can be trusted,
+    /// positions elsewhere), "geometry" (positions only) or "tags" (tag order
+    /// wherever there are tags).
     #[napi]
-    pub fn extract_text(&self, threads: Option<u32>) -> Vec<String> {
-        extract_all(&self.inner, threads.unwrap_or(1))
+    pub fn extract_text(&self, threads: Option<u32>, order: Option<String>) -> Result<Vec<String>> {
+        let opts = options(order)?;
+        Ok(extract_all(&self.inner, threads.unwrap_or(1), &opts))
     }
 
     /// Text of all pages joined by form feeds.
     #[napi]
-    pub fn text(&self, threads: Option<u32>) -> String {
-        extract_all(&self.inner, threads.unwrap_or(1)).join("\x0c")
+    pub fn text(&self, threads: Option<u32>, order: Option<String>) -> Result<String> {
+        let opts = options(order)?;
+        Ok(extract_all(&self.inner, threads.unwrap_or(1), &opts).join("\x0c"))
     }
 
     /// Text of one page (0-based).
     #[napi]
-    pub fn page_text(&self, index: u32) -> Result<String> {
-        self.inner.page_text(index as usize).map_err(to_err)
+    pub fn page_text(&self, index: u32, order: Option<String>) -> Result<String> {
+        let opts = options(order)?;
+        self.inner.page_text_with(index as usize, &opts).map_err(to_err)
     }
 }
 
 /// Extract all text from a file, pages joined by form feeds.
 #[napi]
-pub fn extract_text(path: String, password: Option<String>, threads: Option<u32>) -> Result<String> {
+pub fn extract_text(path: String, password: Option<String>, threads: Option<u32>, order: Option<String>) -> Result<String> {
+    let opts = options(order)?;
     let pw = password.unwrap_or_default();
     let doc = prasasti::Document::open_with_password(&path, pw.as_bytes()).map_err(to_err)?;
-    Ok(extract_all(&doc, threads.unwrap_or(1)).join("\x0c"))
+    Ok(extract_all(&doc, threads.unwrap_or(1), &opts).join("\x0c"))
 }
 
 /// Count pages without extracting anything.

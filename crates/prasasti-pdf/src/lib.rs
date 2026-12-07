@@ -133,8 +133,9 @@ fn extract_page(doc: &Document, index: usize, opts: &TextOptions) -> String {
     std::panic::catch_unwind(run).unwrap_or_default()
 }
 
-/// The order of `page_text`, `extract_text` and `extract_text_parallel`.
-const DEFAULT_ORDER: Order = Order::Geometry;
+/// The order of `page_text`, `extract_text` and `extract_text_parallel`:
+/// tag order on pages whose tags can be trusted, positions elsewhere.
+const DEFAULT_ORDER: Order = Order::Auto;
 
 impl Document {
     /// Text of one page (0-based), in reading order.
@@ -643,7 +644,8 @@ mod tests {
         let d = Document::from_bytes(make_pdf_cat(catalog, &[(content, "", resources)], extra)).unwrap();
         let t = |o| d.page_text_with(0, &TextOptions::with_order(o)).unwrap();
         let geometry = t(Order::Geometry);
-        assert_eq!(geometry, d.page_text(0).unwrap(), "the default is geometry in this commit");
+        assert_eq!(d.page_text(0).unwrap(), t(Order::Auto), "the default is auto");
+        assert_eq!(d.extract_text()[0], t(Order::Auto));
         let all = d.extract_text_with(&TextOptions::with_order(Order::Auto));
         assert_eq!(all[0], t(Order::Auto));
         (t(Order::Auto), geometry, t(Order::Tags))

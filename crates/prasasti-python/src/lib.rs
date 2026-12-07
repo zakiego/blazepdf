@@ -27,8 +27,14 @@ fn open_source(py: Python<'_>, source: &Bound<'_, PyAny>, password: Option<&str>
     Err(PyTypeError::new_err("expected a file path or bytes"))
 }
 
-fn extract_all(doc: &prasasti::Document, threads: usize) -> Vec<String> {
-    if threads == 1 { doc.extract_text() } else { doc.extract_text_parallel(threads) }
+/// "auto", "geometry" or "tags"; anything else is a ValueError.
+fn options(order: &str) -> PyResult<prasasti::TextOptions> {
+    let order: prasasti::Order = order.parse().map_err(|e: prasasti::UnknownOrder| PyValueError::new_err(e.to_string()))?;
+    Ok(prasasti::TextOptions::with_order(order))
+}
+
+fn extract_all(doc: &prasasti::Document, threads: usize, opts: &prasasti::TextOptions) -> Vec<String> {
+    if threads == 1 { doc.extract_text_with(opts) } else { doc.extract_text_parallel_with(threads, opts) }
 }
 
 /// An open document (PDF or plain text, detected from the content).
@@ -77,6 +83,13 @@ impl Document {
         self.inner.was_recovered()
     }
 
+    /// True if the file is a tagged PDF whose structure tree can be used.
+    #[getter]
+    fn is_tagged(&self, py: Python<'_>) -> bool {
+        let doc = &self.inner;
+        py.detach(move || doc.is_tagged())
+    }
+
     /// Document information (Title, Author, ...).
     #[getter]
     fn metadata(&self) -> HashMap<String, String> {
@@ -84,24 +97,31 @@ impl Document {
     }
 
     /// Text of every page as a list of strings, in reading order.
-    /// `threads=0` uses every core; the default is one thread.
-    #[pyo3(signature = (threads = 1))]
-    fn extract_text(&self, py: Python<'_>, threads: usize) -> Vec<String> {
+    /// `threads=0` uses every core; the default is one thread. `order`:
+    /// "auto" (tag order on pages whose tags can be trusted, positions
+    /// elsewhere), "geometry" (positions only) or "tags" (tag order wherever
+    /// there are tags).
+    #[pyo3(signature = (threads = 1, order = "auto"))]
+    fn extract_text(&self, py: Python<'_>, threads: usize, order: &str) -> PyResult<Vec<String>> {
+        let opts = options(order)?;
         let doc = &self.inner;
-        py.detach(move || extract_all(doc, threads))
+        Ok(py.detach(move || extract_all(doc, threads, &opts)))
     }
 
     /// Text of all pages joined by form feeds.
-    #[pyo3(signature = (threads = 1))]
-    fn text(&self, py: Python<'_>, threads: usize) -> String {
+    #[pyo3(signature = (threads = 1, order = "auto"))]
+    fn text(&self, py: Python<'_>, threads: usize, order: &str) -> PyResult<String> {
+        let opts = options(order)?;
         let doc = &self.inner;
-        py.detach(move || extract_all(doc, threads).join("\x0c"))
+        Ok(py.detach(move || extract_all(doc, threads, &opts).join("\x0c")))
     }
 
     /// Text of one page (0-based).
-    fn page_text(&self, py: Python<'_>, index: usize) -> PyResult<String> {
+    #[pyo3(signature = (index, order = "auto"))]
+    fn page_text(&self, py: Python<'_>, index: usize, order: &str) -> PyResult<String> {
+        let opts = options(order)?;
         let doc = &self.inner;
-        py.detach(move || doc.page_text(index)).map_err(to_py_err)
+        py.detach(move || doc.page_text_with(index, &opts)).map_err(to_py_err)
     }
 
     fn __repr__(&self) -> String {
@@ -111,10 +131,11 @@ impl Document {
 
 /// Extract all text from a path or bytes, pages joined by form feeds.
 #[pyfunction]
-#[pyo3(signature = (source, password = None, threads = 1))]
-fn extract_text(py: Python<'_>, source: &Bound<'_, PyAny>, password: Option<&str>, threads: usize) -> PyResult<String> {
+#[pyo3(signature = (source, password = None, threads = 1, order = "auto"))]
+fn extract_text(py: Python<'_>, source: &Bound<'_, PyAny>, password: Option<&str>, threads: usize, order: &str) -> PyResult<String> {
+    let opts = options(order)?;
     let doc = open_source(py, source, password)?;
-    Ok(py.detach(move || extract_all(&doc, threads).join("\x0c")))
+    Ok(py.detach(move || extract_all(&doc, threads, &opts).join("\x0c")))
 }
 
 /// Count pages without extracting anything.
