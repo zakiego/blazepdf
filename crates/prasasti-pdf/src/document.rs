@@ -299,8 +299,12 @@ impl Document {
     }
 
     /// Forget every decoded object stream but `keep`.
-    pub(crate) fn objstm_retain(&self, keep: &[u32]) {
-        self.objstms.lock().unwrap().retain(|k, _| keep.contains(k));
+    /// Forget the decoded object streams `nums`.
+    pub(crate) fn objstm_forget(&self, nums: &[u32]) {
+        let mut m = self.objstms.lock().unwrap();
+        for n in nums {
+            m.remove(n);
+        }
     }
 
     /// The structure tree, read once on first use: `None` when there is

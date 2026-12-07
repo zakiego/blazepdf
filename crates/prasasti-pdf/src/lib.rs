@@ -115,8 +115,21 @@ impl TextOptions {
 }
 
 fn extract_page(doc: &Document, index: usize, opts: &TextOptions) -> String {
+    match page_runs(doc, index) {
+        Some(runs) => finish_page(doc, index, runs, opts),
+        None => String::new(),
+    }
+}
+
+/// The runs of a page; `None` when reading it panicked.
+fn page_runs(doc: &Document, index: usize) -> Option<text::PageRuns> {
+    let run = std::panic::AssertUnwindSafe(|| text::page_runs(doc, &doc.pages()[index]));
+    std::panic::catch_unwind(run).ok()
+}
+
+/// The text of a page from its runs, in the order `opts` asks for.
+fn finish_page(doc: &Document, index: usize, mut runs: text::PageRuns, opts: &TextOptions) -> String {
     let run = std::panic::AssertUnwindSafe(|| {
-        let mut runs = text::page_runs(doc, &doc.pages()[index]);
         let tree = match opts.order {
             Order::Geometry => None,
             Order::Auto => doc.structure(),
@@ -132,6 +145,11 @@ fn extract_page(doc: &Document, index: usize, opts: &TextOptions) -> String {
     });
     std::panic::catch_unwind(run).unwrap_or_default()
 }
+
+/// Pages whose runs are read while the structure tree is walked, at most:
+/// their runs are held until the tree is there.
+#[cfg(feature = "parallel")]
+const OVERLAP_PAGES: usize = 1024;
 
 /// The order of `page_text`, `extract_text` and `extract_text_parallel`:
 /// tag order on pages whose tags can be trusted, positions elsewhere.
@@ -175,7 +193,27 @@ impl Document {
     pub fn extract_text_parallel_with(&self, threads: usize, opts: &TextOptions) -> Vec<String> {
         use rayon::prelude::*;
         let n = self.pages().len();
-        let run = || (0..n).into_par_iter().map(|i| extract_page(self, i, opts)).collect::<Vec<String>>();
+        let tagged = opts.order != Order::Geometry && self.catalog().is_some_and(|c| c.get(b"StructTreeRoot").is_some());
+        let run = || {
+            if !tagged {
+                return (0..n).into_par_iter().map(|i| extract_page(self, i, opts)).collect::<Vec<String>>();
+            }
+            // The tree walk is one thread's work, and every page waits for it:
+            // read the runs of the first pages on the other threads meanwhile.
+            let m = n.min(OVERLAP_PAGES);
+            let ((), runs) = rayon::join(
+                || {
+                    self.struct_tree();
+                },
+                || (0..m).into_par_iter().map(|i| page_runs(self, i)).collect::<Vec<_>>(),
+            );
+            let first = runs.into_par_iter().enumerate().map(|(i, r)| match r {
+                Some(r) => finish_page(self, i, r, opts),
+                None => String::new(),
+            });
+            let rest = (m..n).into_par_iter().map(|i| extract_page(self, i, opts));
+            first.chain(rest).collect::<Vec<String>>()
+        };
         if threads == 0 {
             return run();
         }
@@ -663,6 +701,11 @@ mod tests {
         assert_eq!(d.extract_text()[0], t(Order::Auto));
         let all = d.extract_text_with(&TextOptions::with_order(Order::Auto));
         assert_eq!(all[0], t(Order::Auto));
+        // the parallel path walks the tree while it reads the pages
+        #[cfg(feature = "parallel")]
+        for o in [Order::Auto, Order::Geometry, Order::Tags] {
+            assert_eq!(d.extract_text_parallel_with(2, &TextOptions::with_order(o))[0], t(o));
+        }
         (t(Order::Auto), geometry, t(Order::Tags))
     }
 

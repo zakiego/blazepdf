@@ -213,6 +213,8 @@ fn walk(doc: &Document, fast: bool) -> Option<StructTree> {
     }
     let mut scratch = Vec::with_capacity(256);
     let mut last: Option<(u32, Arc<ObjStm>)> = None;
+    // the object streams the walk read elements from
+    let mut used: Vec<u32> = Vec::new();
     let mut nodes = 0usize;
     let mut capped = w.leaves > MAX_LEAVES;
     while let Some(e) = stack.pop() {
@@ -247,6 +249,11 @@ fn walk(doc: &Document, fast: bool) -> Option<StructTree> {
                 } else {
                     Raw::None
                 };
+                if let Some((n, _)) = &last {
+                    if used.last() != Some(n) && !used.contains(n) {
+                        used.push(*n);
+                    }
+                }
                 match raw {
                     Raw::Stm(s, off, end) => w.raw_value(
                         &s.data[..end],
@@ -277,8 +284,10 @@ fn walk(doc: &Document, fast: bool) -> Option<StructTree> {
         }
     }
     drop(last);
-    // object streams decoded only for the walk aren't kept
-    doc.objstm_retain(&keep);
+    // object streams decoded only for the walk aren't kept. Only the ones it
+    // read from: pages read on other threads meanwhile keep theirs.
+    used.retain(|n| !keep.contains(n));
+    doc.objstm_forget(&used);
     (!capped).then_some(w.tree)
 }
 
