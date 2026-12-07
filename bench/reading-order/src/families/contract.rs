@@ -190,6 +190,7 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
     }
     // signature blocks
     let mut sig_ends = Vec::new();
+    let mut lowest = y;
     if sign > 0 {
         y -= pitch * rng.range(1.0, 3.0);
         if rng.below(2) == 0 {
@@ -205,6 +206,7 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
             let ch = g.g.chain();
             for i in 0..n {
                 let yy = y - pitch * i as f32 - if i >= 2 { space } else { 0.0 };
+                lowest = lowest.min(yy);
                 g.g.l(ch, &format!("{tag}{i}"), if i == 0 { 20 + rng.below(12) } else { 8 + rng.below(22) }, x, yy, size, false);
             }
             g.order(&last_body, &format!("{tag}0"));
@@ -214,6 +216,8 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
             g.order(&format!("SA{}", n - 1), "SB0");
         }
     }
+    // a signature block that reaches the footer at 40 leaves no room for it
+    let footer = if lowest < 40.0 + pitch { 2 } else { footer };
     match footer {
         0 => {
             let pg = g.g.chain();

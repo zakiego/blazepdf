@@ -42,7 +42,13 @@ fn gen_form(rng: &mut Rng) -> Page {
     // the keys of the line above: a heading, a row of boxes, the signature
     // and the footer start on a new line
     let mut prev_line: Vec<String> = Vec::new();
+    // rows stop above this line, leaving room for the signature row and the
+    // footer at 40: nothing runs past the footer
+    let floor = 40.0 + 3.0 * pitch + 2.5 * size;
     for s in 0..sections {
+        if y < floor + pitch {
+            break;
+        }
         let hc = g.chain();
         g.l(hc, &format!("SH{s}"), 14 + rng.below(16), 50.0, y, size + 1.0, false);
         g.order(&prev, &format!("SH{s}"));
@@ -57,6 +63,9 @@ fn gen_form(rng: &mut Rng) -> Page {
             0 | 3 => {
                 let tab = pick(rng, &[190.0f32, 230.0, 280.0]);
                 for _ in 0..rows {
+                    if y < floor {
+                        break;
+                    }
                     n += 1;
                     let lc = 6 + rng.below(18);
                     if mode == 0 {
@@ -80,6 +89,9 @@ fn gen_form(rng: &mut Rng) -> Page {
             }
             1 => {
                 for _ in 0..rows {
+                    if y < floor {
+                        break;
+                    }
                     for (k, (lx, vx)) in [(50.0f32, 150.0f32), (320.0, 420.0)].iter().enumerate() {
                         if k == 1 && rng.below(5) == 0 {
                             continue;
@@ -98,6 +110,9 @@ fn gen_form(rng: &mut Rng) -> Page {
                 let ncol = 2 + rng.below(2);
                 let xs: Vec<f32> = if ncol == 2 { vec![50.0, 320.0] } else { vec![50.0, 230.0, 410.0] };
                 for _ in 0..rows.div_ceil(2) {
+                    if y - size * 1.25 < floor {
+                        break;
+                    }
                     let mut row = Vec::new();
                     for &x in &xs {
                         n += 1;

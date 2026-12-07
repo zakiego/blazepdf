@@ -219,6 +219,40 @@ mod tests {
         });
     }
 
+    /// Single-column pages, where reading top to bottom is right by
+    /// construction: (family, cluster prefixes, cluster parts that rule a
+    /// page out). Signature blocks side by side are read across.
+    const SINGLE_COLUMN: &[(&str, &[&str], &[&str])] = &[
+        ("slides", &["bullets"], &[]),
+        ("form", &[""], &[]),
+        ("contract", &["margin-numbers", "inline-numbers", "line-numbers"], &["sign=two-blocks"]),
+    ];
+
+    /// On single-column pages the plain top-to-bottom reader scores zero, so
+    /// every page can be won: nothing runs past the footer.
+    #[test]
+    fn top_to_bottom_wins_single_column_pages() {
+        let mut failures = Vec::new();
+        for &(id, clusters, unless) in SINGLE_COLUMN {
+            let (mut tried, mut bad, mut first) = (0, 0, None);
+            for (i, p) in pages_of(id).enumerate() {
+                if !clusters.iter().any(|c| p.cluster.starts_with(c)) || unless.iter().any(|u| p.cluster.contains(u)) {
+                    continue;
+                }
+                tried += 1;
+                let s = crate::score_page(&p, &crate::raster(&p.runs));
+                if s.total() > 0 {
+                    bad += 1;
+                    first.get_or_insert(format!("page {i} [{}] {}: {s:?}", p.cluster, p.desc));
+                }
+            }
+            if tried == 0 || bad > 0 {
+                failures.push(format!("{id}: {bad} of {tried} pages, first {}", first.unwrap_or_default()));
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+
     /// Keys that stand in for a short text: a page number, an axis label, a
     /// quantity. The layout reads geometry, so such a run must be drawn in the
     /// box of the text it replaces (one to three characters), not as wide as

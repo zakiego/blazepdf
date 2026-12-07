@@ -19,15 +19,23 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
     // the axis labels of a figure, free to go anywhere
     let mut ticks = Vec::new();
     let top = 290.0f32;
+    // the lowest baseline a line may have: the footer sits at 20
+    let floor = 50.0f32;
     match mode {
         0 => {
             let mut y = top;
             for i in 0..3 + rng.below(4) {
+                if y < floor {
+                    break;
+                }
                 // every bullet on a new line
                 g.l(0, &format!("B{i}"), 20 + rng.below(40), 40.0, y, 20.0, NL);
                 y -= 30.0;
                 if rng.below(3) == 0 {
                     for s in 0..1 + rng.below(2) {
+                        if y < floor {
+                            break;
+                        }
                         g.l(0, &format!("B{i}s{s}"), 16 + rng.below(40), 70.0, y, 16.0, NL);
                         y -= 24.0;
                     }
@@ -48,11 +56,14 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
                     y -= pitch * 1.3;
                 }
                 for _ in 0..2 + rng.below(4) {
+                    if y < floor {
+                        break;
+                    }
                     k += 1;
                     // an item on a new line, its wrapped line anywhere
                     g.l(0, &format!("{tag}{k}"), maxc * 2 / 3 + rng.below(maxc / 3), x, y, size, NL);
                     y -= pitch;
-                    if wrap && rng.below(2) == 0 {
+                    if wrap && rng.below(2) == 0 && y >= floor {
                         k += 1;
                         g.l(0, &format!("{tag}{k}"), 6 + rng.below(maxc / 2), x + 14.0, y, size, false);
                         y -= pitch;
