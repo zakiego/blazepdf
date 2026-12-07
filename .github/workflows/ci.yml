@@ -27,8 +27,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test -p prasasti -p prasasti-pdf -p prasasti-txt -p prasasti-cli
-      - run: cargo clippy -p prasasti -p prasasti-pdf -p prasasti-txt -p prasasti-cli --all-targets
+      - run: cargo test -p prasasti -p prasasti-pdf -p prasasti-txt -p prasasti-cli -p reading-order-bench
+      - run: cargo clippy -p prasasti -p prasasti-pdf -p prasasti-txt -p prasasti-cli -p reading-order-bench --all-targets
       - run: cargo build --release -p prasasti-cli
 
   python:
@@ -89,6 +89,38 @@ jobs:
           name: site
           path: apps/site/out
           retention-days: 7
+
+  reading-order:
+    name: Reading order
+    needs: rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: actions/cache@v6
+        with:
+          path: bench/corpus
+          key: corpus-ro-v1-${{ hashFiles('bench/generate.py', 'bench/fetch.py', 'bench/tagged_truth.py') }}
+      - name: Corpus
+        run: |
+          mkdir -p bench/corpus/fonts
+          [ -f bench/corpus/fonts/unifont.otf ] || curl -sfL -o bench/corpus/fonts/unifont.otf https://unifoundry.com/pub/unifont/unifont-18.0.02/font-builds/unifont-18.0.02.otf
+          uv run --project bench bench/fetch.py --set reading-order
+          uv run --project bench bench/generate.py prose unicode columns tables nospaces shuffled
+      - name: System tools
+        run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - name: Build
+        run: cargo build --release -p prasasti-cli -p reading-order-bench
+      - name: Check against the baseline
+        run: uv run bench/reading_order.py --no-build --check
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: reading-order
+          path: bench/results/reading-order.json
 
   compare:
     name: Accuracy and speed vs other libraries
