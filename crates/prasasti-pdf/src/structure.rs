@@ -237,8 +237,8 @@ fn walk(doc: &Document, fast: bool) -> Option<StructTree> {
                     Raw::None
                 };
                 match raw {
-                    Raw::Stm(s, off) => w.raw_value(
-                        &s.data,
+                    Raw::Stm(s, off, end) => w.raw_value(
+                        &s.data[..end],
                         &mut { off },
                         &mut scratch,
                         ctx,
@@ -427,6 +427,9 @@ impl Walk<'_> {
                 let mut p = start;
                 loop {
                     skip_ws(d, &mut p);
+                    if at_end(d, p) {
+                        break;
+                    }
                     match d.get(p) {
                         None | Some(b']') => break,
                         _ => {
@@ -464,6 +467,9 @@ impl Walk<'_> {
         let (mut pg, mut mcid, mut stm, mut k) = (None, None, 0u32, None);
         loop {
             skip_ws(d, &mut p);
+            if at_end(d, p) {
+                break;
+            }
             match d.get(p) {
                 None | Some(b'>') => break,
                 Some(b'/') => {
@@ -608,12 +614,27 @@ fn read_value(d: &[u8], pos: &mut usize, scratch: &mut Vec<u8>) -> Val {
             Val::Int(v)
         }
         _ => {
+            // the end of the object: left for the loop around to stop at
+            if at_end(d, *pos) {
+                return Val::Other;
+            }
             if lex_keyword(d, pos).is_empty() {
                 *pos += 1;
             }
             Val::Other
         }
     }
+}
+
+/// Whether a keyword that ends an object starts at `pos` (`endobj`, `obj`,
+/// `stream`, `endstream`): a damaged element whose array or dictionary never
+/// closes is read up to there and not into the objects after it.
+fn at_end(d: &[u8], pos: usize) -> bool {
+    if !d.get(pos).is_some_and(u8::is_ascii_alphabetic) {
+        return false;
+    }
+    let mut p = pos;
+    matches!(lex_keyword(d, &mut p), b"endobj" | b"obj" | b"stream" | b"endstream")
 }
 
 /// Move past the rest of a dictionary or an array, nested ones included,
@@ -644,6 +665,7 @@ fn skip_composite(d: &[u8], pos: &mut usize, scratch: &mut Vec<u8>) {
             b'<' => lex_hex_string(d, pos, scratch),
             b'(' => lex_literal_string(d, pos, scratch),
             b'/' => lex_name(d, pos, scratch),
+            _ if at_end(d, *pos) => break,
             _ => {
                 // numbers, keywords and references are regular characters
                 if lex_keyword(d, pos).is_empty() {
@@ -952,6 +974,64 @@ mod tests {
         let d = Document::from_bytes(pdf).unwrap();
         assert!(matches!(d.raw(ObjRef::new(9, 0), &mut None), Raw::Stm(..)));
         assert_eq!(leaves(&both(&d), 0), vec![(0, 0, 2), (1, 0, 2)]);
+    }
+
+    // review-2-1 finding 4: a damaged element must not take other objects' numbers
+
+    #[test]
+    fn truncated_element_stops_at_endobj() {
+        let d = doc(
+            TAGGED,
+            1,
+            &[
+                "<< /Type /StructTreeRoot /K [7 0 R 8 0 R 9 0 R] >>",
+                "<< /S /P /Pg 4 0 R /K [0 ",
+                "<< /S /P /Pg 4 0 R /K 1 >>",
+                "<< /S /P /Pg 4 0 R /K 2 >>",
+            ],
+        );
+        let mcids: Vec<u32> = leaves(&both(&d), 0).iter().map(|l| l.0).collect();
+        assert_eq!(mcids, vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn truncated_dictionary_stops_at_endobj() {
+        let d = doc(
+            TAGGED,
+            1,
+            &[
+                "<< /Type /StructTreeRoot /K [7 0 R 8 0 R] >>",
+                "<< /S /P /Pg 4 0 R /K 0",
+                "<< /S /P /Pg 4 0 R /K 1 >>",
+            ],
+        );
+        let mcids: Vec<u32> = leaves(&both(&d), 0).iter().map(|l| l.0).collect();
+        assert_eq!(mcids, vec![0, 1]);
+    }
+
+    #[test]
+    fn truncated_element_stops_at_the_next_object_of_its_stream() {
+        let a = "<< /S /Document /K [9 0 R 10 0 R] >>";
+        let b = "<< /S /P /Pg 4 0 R /K [0 ";
+        let c = "<< /S /P /Pg 4 0 R /K [1 2] >>";
+        let head = format!("8 0 9 {} 10 {} ", a.len() + 1, a.len() + 1 + b.len() + 1);
+        let body = format!("{head}{a} {b} {c}");
+        let stm = format!(
+            "<< /Type /ObjStm /N 3 /First {} /Length {} >>\nstream\n{body}\nendstream",
+            head.len(),
+            body.len()
+        );
+        let mut pdf = make_pdf_cat(
+            TAGGED,
+            &[("", "", "")],
+            &["<< /Type /StructTreeRoot /K 8 0 R >>".into(), stm],
+        );
+        let pos = pdf.windows(9).rposition(|w| w == b"startxref").unwrap();
+        pdf.truncate(pos);
+        pdf.extend_from_slice(b"startxref\n999999\n%%EOF\n");
+        let d = Document::from_bytes(pdf).unwrap();
+        assert!(matches!(d.raw(ObjRef::new(9, 0), &mut None), Raw::Stm(..)));
+        assert_eq!(leaves(&both(&d), 0), vec![(0, 0, 2), (1, 0, 3), (2, 0, 3)]);
     }
 
     #[test]

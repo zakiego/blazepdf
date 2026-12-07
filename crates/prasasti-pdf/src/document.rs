@@ -42,12 +42,16 @@ pub(crate) struct ObjStm {
     pub(crate) data: Vec<u8>,
     /// (object number, absolute offset in `data`)
     pub(crate) entries: Vec<(u32, usize)>,
+    /// Where each entry's object ends: the next larger offset of the stream,
+    /// or the end of `data`.
+    pub(crate) ends: Vec<usize>,
 }
 
 /// Where the unparsed bytes of an object's value start.
 pub(crate) enum Raw {
-    /// In a decoded (and decrypted) object stream, at this offset.
-    Stm(Arc<ObjStm>, usize),
+    /// In a decoded (and decrypted) object stream, from the first offset to
+    /// the second (where the next object of the stream starts).
+    Stm(Arc<ObjStm>, usize, usize),
     /// In the file, at this offset (after `n g obj`).
     File(usize),
     /// Not found where the cross-reference data says: parse it instead.
@@ -258,7 +262,10 @@ impl Document {
                     }
                 };
                 match s.entries.get(idx as usize) {
-                    Some(&(n, off)) if n == r.num && off < s.data.len() => Raw::Stm(s, off),
+                    Some(&(n, off)) if n == r.num && off < s.data.len() => {
+                        let end = s.ends[idx as usize];
+                        Raw::Stm(s, off, end)
+                    }
                     _ => Raw::None,
                 }
             }
@@ -432,24 +439,35 @@ impl Document {
             let Some(off) = p.uint() else { break };
             entries.push((objnum as u32, first + off as usize));
         }
-        let s = Arc::new(ObjStm { data, entries });
+        let mut offsets: Vec<usize> = entries.iter().map(|e| e.1).collect();
+        offsets.sort_unstable();
+        let ends = entries
+            .iter()
+            .map(|e| match offsets.partition_point(|&o| o <= e.1) {
+                i if i < offsets.len() => offsets[i].min(data.len()),
+                _ => data.len(),
+            })
+            .collect();
+        let s = Arc::new(ObjStm { data, entries, ends });
         self.objstms.lock().unwrap().insert(num, s.clone());
         Ok(s)
     }
 
     fn load_compressed(&self, stm: u32, idx: u32, expect: u32) -> Result<Object> {
         let s = self.objstm(stm)?;
-        let off = match s.entries.get(idx as usize) {
-            Some(&(n, off)) if n == expect => off,
-            _ => match s.entries.iter().find(|(n, _)| *n == expect) {
-                Some(&(_, off)) => off,
+        let i = match s.entries.get(idx as usize) {
+            Some(&(n, _)) if n == expect => idx as usize,
+            _ => match s.entries.iter().position(|(n, _)| *n == expect) {
+                Some(i) => i,
                 None => return parse_err("object not in object stream"),
             },
         };
+        let (off, end) = (s.entries[i].1, s.ends[i]);
         if off >= s.data.len() {
             return parse_err("object stream offset out of range");
         }
-        Parser::new(&s.data, off).parse()
+        // up to the next object of the stream: a damaged object isn't read into it
+        Parser::new(&s.data[..end], off).parse()
     }
 
     /// Raw (still encoded) stream bytes, decrypted.
