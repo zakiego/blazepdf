@@ -267,6 +267,26 @@ mod tests {
         assert_eq!(page_text(&c), want.join("\n"));
     }
 
+    /// Entries with a date over a place at a tab stop, each followed by two
+    /// bullets long enough to cross under the dates: every date and place
+    /// stays on its row instead of being cut into a column of its own.
+    #[test]
+    fn e2e_date_over_place_between_long_bullets() {
+        let bullet = "- built and shipped the thing for every team in the company and then measured it for a full year afterwards";
+        let mut c = String::from("BT /F1 12 Tf 1 0 0 1 51 740 Tm (Experience) Tj /F1 10 Tf ");
+        let mut want = vec!["Experience".to_string()];
+        let mut y = 716;
+        for (name, role, date, place) in [("Northfield Institute", "Research Assistant", "Feb 2021 - Present", "Springfield, Ohio"), ("Eastbrook Academy of Arts", "Teaching Fellow", "Sep 2015 - Jun 2019", "Lakeside, Vermont"), ("Four Partner Schools", "Visiting Tutor", "Apr 2018 - Oct 2018", "Remote")] {
+            c.push_str(&format!("1 0 0 1 51 {y} Tm ({name}) Tj 1 0 0 1 430 {y} Tm ({date}) Tj "));
+            c.push_str(&format!("1 0 0 1 51 {r} Tm ({role}) Tj 1 0 0 1 430 {r} Tm ({place}) Tj ", r = y - 13));
+            c.push_str(&format!("1 0 0 1 51 {} Tm ({bullet}) Tj 1 0 0 1 51 {} Tm ({bullet}) Tj ", y - 26, y - 39));
+            want.extend([format!("{name} {date}"), format!("{role} {place}"), bullet.into(), bullet.into()]);
+            y -= 62;
+        }
+        c.push_str("ET");
+        assert_eq!(page_text(&c), want.join("\n"));
+    }
+
     /// Used to fail: the columns came out interleaved.
     #[test]
     fn e2e_columns_between_header_and_footer() {

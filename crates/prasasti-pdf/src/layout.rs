@@ -378,8 +378,9 @@ enum Verdict {
     Neither,
 }
 
-/// Find a column gutter: returns the cut x if one is valid.
-fn vertical_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>) -> Option<f32> {
+/// Find a column gutter: returns the cut x if one is valid. Each side needs
+/// text on at least `min_lines` lines.
+fn vertical_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>, min_lines: usize) -> Option<f32> {
     if idx.len() < 4 || !may_have_columns(segs, idx) {
         return None;
     }
@@ -397,7 +398,7 @@ fn vertical_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>) -> Option<f32>
                 let (top, bottom) = *extent.get_or_insert_with(|| idx.iter().fold((f32::MIN, f32::MAX), |(t, b), &i| (t.max(segs[i].y), b.min(segs[i].y))));
                 let banned = bans.iter().any(|n| n.x0 < a && cur < n.x1 && top <= n.top && bottom >= n.bottom);
                 if !banned {
-                    match valid_columns(segs, idx, cut, med) {
+                    match valid_columns(segs, idx, cut, med, min_lines) {
                         Verdict::Columns => best = Some((width, cut)),
                         Verdict::Rows => bans.push(Ban { x0: cur, x1: a, top, bottom }),
                         Verdict::Neither => {}
@@ -425,14 +426,14 @@ fn may_have_columns(segs: &[Seg], idx: &[usize]) -> bool {
     last_start - first_end >= small
 }
 
-fn valid_columns(segs: &[Seg], idx: &[usize], cut: f32, med: f32) -> Verdict {
+fn valid_columns(segs: &[Seg], idx: &[usize], cut: f32, med: f32, min_lines: usize) -> Verdict {
     let (left, right): (Vec<usize>, Vec<usize>) = idx.iter().partition(|&&i| segs[i].x1 <= cut);
     if left.len() < 2 || right.len() < 2 {
         return Verdict::Neither;
     }
     let ll = side_lines(segs, &left);
     let rl = side_lines(segs, &right);
-    if ll.len() < 2 || rl.len() < 2 {
+    if ll.len() < min_lines || rl.len() < min_lines {
         return Verdict::Neither;
     }
     let wl = median(left.iter().map(|&i| segs[i].x1 - segs[i].x0).collect());
@@ -674,7 +675,7 @@ fn xy_cut(segs: &[Seg], idx: Vec<usize>, leaves: &mut Vec<Vec<usize>>, bans: &mu
         }
         return;
     }
-    if let Some(cut) = vertical_cut(segs, &idx, bans) {
+    if let Some(cut) = vertical_cut(segs, &idx, bans, 2) {
         let (left, right): (Vec<usize>, Vec<usize>) = idx.iter().partition(|&&i| segs[i].x1 <= cut);
         xy_cut(segs, left, leaves, bans, depth + 1);
         xy_cut(segs, right, leaves, bans, depth + 1);
@@ -728,8 +729,11 @@ fn horizontal_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>) -> Option<(V
         }
     }
     bands.sort_by(|p, q| (q.1 - q.0).cmp(&(p.1 - p.0)).then(p.0.cmp(&q.0)));
+    // a band needs three lines on each side to count as columns: two lines
+    // beside two lines between other text is more often one entry (a name
+    // over a role, a date over a place) than a block of columns
     for (from, to) in bands {
-        if vertical_cut(segs, &sorted[from..to], bans).is_some() {
+        if vertical_cut(segs, &sorted[from..to], bans, 3).is_some() {
             let k = if from > 0 { from } else { to };
             return Some((sorted[..k].to_vec(), sorted[k..].to_vec()));
         }
