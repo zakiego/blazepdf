@@ -174,6 +174,40 @@ impl Gen5 {
     }
 }
 
+impl Page {
+    /// Everything the page holds, as text: the runs, the truths, the cluster
+    /// and the description. Two pages with the same fingerprint are scored the
+    /// same by any reader.
+    pub fn fingerprint(&self, s: &mut String) {
+        use std::fmt::Write as _;
+        s.clear();
+        let _ = write!(s, "{}\n{}\n{}\n", self.cluster, self.desc, self.runs.text);
+        for r in &self.runs.runs {
+            let _ = writeln!(s, "{} {} {:?} {:?} {:?} {:?} {:?} {:?}", r.start, r.end, r.x0, r.y0, r.x1, r.y1, r.size, r.space);
+        }
+        let _ = write!(s, "{:?}", self.truths);
+    }
+}
+
+/// FNV-1a, 64 bits: a hash with no dependency, the same on every platform.
+#[derive(Clone, Copy)]
+pub struct Fnv(pub u64);
+
+impl Default for Fnv {
+    fn default() -> Self {
+        Fnv(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Fnv {
+    pub fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 ^= u64::from(b);
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+}
+
 #[cfg(test)]
 impl Page {
     /// Every scored key of the page, from the first truth.

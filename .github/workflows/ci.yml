@@ -114,6 +114,8 @@ jobs:
       - name: System tools
         continue-on-error: true
         run: sudo apt-get update && sudo apt-get install -y poppler-utils
+      - name: Ratchet tests
+        run: uv run bench/test_reading_order.py
       - name: Build
         run: cargo build --release -p prasasti-cli -p reading-order-bench
       - name: Check against the baseline

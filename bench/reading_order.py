@@ -7,7 +7,7 @@
 Usage:
   uv run bench/reading_order.py [--pages N] [--only families,files,tagged] [--json PATH] [--no-build]
   uv run bench/reading_order.py --check
-  uv run bench/reading_order.py --update [--accept-worse row,row] [--from results.json]
+  uv run bench/reading_order.py --update [--accept-worse row,row] [--relabel row,row] [--from results.json]
   uv run bench/reading_order.py --init [--from results.json]
   uv run bench/reading_order.py --admit <pdf>
 
@@ -24,6 +24,15 @@ the run doesn't have, unless --accept-worse names its row (a family id,
 files:<name> or tagged-geometry:<file>). --from takes the numbers from a
 results file instead of running, for copying the Linux numbers from the CI
 artifact. --init writes the baseline when there is none.
+
+The baseline also keeps what each family row was measured on: a fingerprint
+of its generated pages and their truths, and the plain top-to-bottom reader's
+bad pages and breaks (they move when the scorer or a label moves, never when
+the layout does). A difference there is `LABELS <family>`: the benchmark
+changed, not the library. --check fails on it, and --update takes it only when
+--relabel names the family, which also lets that row's numbers move either
+way. So every change to bench/ that moves a number is named in the command,
+the commit and the PR.
 
 The baseline names the platform its numbers come from (CI's). scan-skew is the
 one row that can differ between platforms: a local --check on another platform
@@ -86,6 +95,10 @@ HIGHER_IS_BETTER = {"order", "content"}
 # What a tagged row is measured on. It depends on the truth alone, so it moves
 # only when the truth or the scorer changes, and a move counts as worse.
 EXACT = {"pages", "blocks"}
+# What a family row is measured on: the hash of its pages and truths, and the
+# top-to-bottom reader's numbers (generator and scorer, no layout). A move is a
+# relabel and needs --relabel <family>.
+LABEL_METRICS = ("fingerprint", "raster_bad_pages", "raster_breaks")
 TOLERANCE = 1e-9
 SECTIONS = ("families", "files", "tagged")
 # Tagged files and the SHA-256 of their truth (tagged_truth.digest). A different
@@ -365,13 +378,25 @@ def local_platform() -> str:
     return f"{os_name}-{arch}"
 
 
+def family_row(name: str, f: dict, result: dict) -> dict:
+    """A family's numbers, and what they were measured on when the run has it."""
+    row = {m: f[m] for m in ("bad_pages", "breaks", "missing")}
+    if "fingerprint" in f:
+        row["fingerprint"] = f["fingerprint"]
+    floor = result.get("informational", {}).get("top-to-bottom", {}).get(name)
+    if floor:
+        row["raster_bad_pages"] = floor["bad_pages"]
+        row["raster_breaks"] = floor["breaks"]
+    return row
+
+
 def baseline_of(result: dict) -> dict:
     """The numbers of a run that the baseline keeps."""
     return {
         "schema": 1,
         "pages": result["pages"],
         "platform": result["platform"],
-        "families": {k: {m: f[m] for m in ("bad_pages", "breaks", "missing")} for k, f in result.get("families", {}).items()},
+        "families": {k: family_row(k, f, result) for k, f in result.get("families", {}).items()},
         "files": {k: {m: f[m] for m in ("order", "content")} for k, f in result.get("files", {}).items()},
         "tagged-geometry": {k: {m: f[m] for m in ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated")} for k, f in result.get("tagged-geometry", {}).items()},
     }
@@ -385,9 +410,9 @@ def rows(b: dict) -> dict[str, dict]:
     return out
 
 
-def compare(base: dict, cur: dict) -> tuple[list[str], list[str], list[str], list[str]]:
-    """(worse, better, missing or extra rows, warnings), one line each. `cur` is a baseline_of a run."""
-    worse, better, shape, warn = [], [], [], []
+def compare(base: dict, cur: dict) -> tuple[list[str], list[str], list[str], list[str], list[str]]:
+    """(worse, better, missing or extra rows, warnings, relabels), one line each. `cur` is a baseline_of a run."""
+    worse, better, shape, warn, labels = [], [], [], [], []
     off_platform = base["platform"] != cur["platform"]
     b_rows, c_rows = rows(base), rows(cur)
     for name in b_rows.keys() - c_rows.keys():
@@ -404,6 +429,15 @@ def compare(base: dict, cur: dict) -> tuple[list[str], list[str], list[str], lis
                 shape.append(f"EXTRA {name} {metric}: in this run, not in the baseline (run --update and commit)")
                 continue
             old, new = b[metric], c[metric]
+            if metric in LABEL_METRICS:
+                if new == old:
+                    continue
+                line = f"{name} {metric} {old} -> {new}"
+                if name == PLATFORM_ROW and off_platform:
+                    warn.append(f"warning: {line} (baseline is {base['platform']}, this run is {cur['platform']}; not enforced here)")
+                else:
+                    labels.append(f"LABELS {line}: the benchmark changed, not the layout (--update --relabel {name}, and say why)")
+                continue
             if metric in EXACT:
                 if new != old:
                     worse.append(f"WORSE {name} {metric} {old} -> {new} (the scored set changed)")
@@ -424,7 +458,7 @@ def compare(base: dict, cur: dict) -> tuple[list[str], list[str], list[str], lis
                 worse.append(f"WORSE {line}")
             else:
                 better.append(f"BETTER {line}: run --update and commit")
-    return worse, better, shape, warn
+    return worse, better, shape, warn, labels
 
 
 def in_ci() -> bool:
@@ -447,13 +481,13 @@ def check(base: dict, result: dict) -> int:
         print(f"error: the baseline has {base['pages']} pages per family, this run {result['pages']}", file=sys.stderr)
         return 2
     cur = baseline_of(result)
-    worse, better, shape, warn = compare(base, cur)
+    worse, better, shape, warn, labels = compare(base, cur)
     panics = {k: f["panics"] for k, f in result.get("families", {}).items() if f.get("panics", 0) > 0}
-    for line in warn + worse + better + shape:
+    for line in warn + labels + worse + better + shape:
         print(line)
     for k, n in panics.items():
         print(f"PANIC {k}: layout panicked on {n} pages")
-    if worse or better or shape or panics:
+    if worse or better or shape or labels or panics:
         print(f"check failed against {BASELINE.relative_to(ROOT)}")
         return 1
     print(f"check passed: every number matches {BASELINE.relative_to(ROOT)}")
@@ -470,7 +504,13 @@ def dump_baseline(b: dict) -> str:
     return ",\n".join(parts) + "}\n"
 
 
-def update(base: dict | None, result: dict, accept: set[str]) -> int:
+def row_of(line: str) -> str:
+    """The row a WORSE, BETTER, LABELS, MISSING or EXTRA line is about."""
+    return line.split()[1].rstrip(":")
+
+
+def update(base: dict | None, result: dict, accept: set[str], relabel: set[str] | None = None) -> int:
+    relabel = relabel or set()
     cur = baseline_of(result)
     panics = {k: f["panics"] for k, f in result.get("families", {}).items() if f.get("panics", 0) > 0}
     if panics:
@@ -485,18 +525,34 @@ def update(base: dict | None, result: dict, accept: set[str]) -> int:
             print(f"error: the baseline has {base['pages']} pages per family, this run {cur['pages']}", file=sys.stderr)
             return 2
         # strict here: compared as if on one platform, so a worse row still needs --accept-worse
-        worse, better, shape, _ = compare({**base, "platform": cur["platform"]}, cur)
-        for line in worse + better + shape:
+        worse, better, shape, _, labels = compare({**base, "platform": cur["platform"]}, cur)
+        for line in labels + worse + better + shape:
             print(line)
-        refused = [w for w in worse if w.split()[1] not in accept]
-        refused += [m for m in shape if m.startswith("MISSING") and m.split()[1].rstrip(":") not in accept]
+        relabeled = {row_of(x) for x in labels}
+        unused = relabel - relabeled
+        if unused:
+            print(f"refusing to update: --relabel {','.join(sorted(unused))}, but nothing those rows are measured on changed", file=sys.stderr)
+            return 1
+        # a relabeled row is measured on something else: its numbers may move either way
+        refused = [w for w in worse if row_of(w) not in accept | relabel]
+        refused += [m for m in shape if m.startswith("MISSING") and row_of(m) not in accept]
         if refused:
             print("refusing to update: the rows above got worse or are gone; name them in --accept-worse and say why in the PR", file=sys.stderr)
             return 1
+        refused = [x for x in labels if row_of(x) not in relabel]
+        if refused:
+            print("refusing to update: the benchmark changed under the rows above; name them in --relabel and say why in the PR", file=sys.stderr)
+            return 1
+        for name in sorted(relabel):
+            print(f"RELABELED {name}: its numbers are now measured on a changed benchmark")
         if cur["platform"] != base["platform"]:
-            if rows(cur).get(PLATFORM_ROW) != rows(base).get(PLATFORM_ROW):
+            b_row, c_row = rows(base).get(PLATFORM_ROW, {}), rows(cur).get(PLATFORM_ROW, {})
+            if any(b_row[m] != c_row.get(m) for m in b_row) or PLATFORM_ROW in relabel:
                 print(f"refusing to update: {PLATFORM_ROW} differs and this run is {cur['platform']}, the baseline {base['platform']}; take that row from a {base['platform']} run (--from its results file)", file=sys.stderr)
                 return 1
+            added = sorted(c_row.keys() - b_row.keys())
+            if added:
+                print(f"warning: {PLATFORM_ROW} {','.join(added)} taken from {cur['platform']}; the {base['platform']} check in CI confirms them")
             # every other row is the same on both platforms: keep the baseline's
             cur["platform"] = base["platform"]
     BASELINE.write_text(dump_baseline(cur))
@@ -537,6 +593,7 @@ def main() -> int:
     mode.add_argument("--init", action="store_true", help="write the baseline from nothing")
     mode.add_argument("--admit", metavar="PDF", help="score one tagged file with prasasti and pdftotext, then exit")
     ap.add_argument("--accept-worse", default="", metavar="ROWS", help="with --update: rows allowed to get worse")
+    ap.add_argument("--relabel", default="", metavar="FAMILIES", help="with --update: families whose pages, labels or scorer changed")
     ap.add_argument("--from", dest="source", metavar="JSON", help="with --update or --init: take the numbers from a results file")
     args = ap.parse_args()
     if args.admit:
@@ -585,7 +642,7 @@ def main() -> int:
     if args.check:
         return check(base, result)
     if args.update:
-        return update(base, result, {r for r in args.accept_worse.split(",") if r})
+        return update(base, result, {r for r in args.accept_worse.split(",") if r}, {r for r in args.relabel.split(",") if r})
     if args.init:
         return update(None, result, set())
     return 0

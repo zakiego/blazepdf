@@ -54,15 +54,10 @@ mod tests {
     use super::*;
     use crate::page::Join;
     use std::collections::HashMap;
-    use std::fmt::Write;
 
-    /// Everything a page holds, as text, so two pages can be compared.
     fn fingerprint(p: &Page) -> String {
-        let mut s = format!("{}\n{}\n{}\n", p.cluster, p.desc, p.runs.text);
-        for r in &p.runs.runs {
-            let _ = writeln!(s, "{} {} {:?} {:?} {:?} {:?} {:?} {:?}", r.start, r.end, r.x0, r.y0, r.x1, r.y1, r.size, r.space);
-        }
-        let _ = write!(s, "{:?}", p.truths);
+        let mut s = String::new();
+        p.fingerprint(&mut s);
         s
     }
 

@@ -99,6 +99,8 @@ impl Tally {
 
 struct FamilyResult {
     total: Tally,
+    /// A hash of every page and its truths: what the numbers were measured on.
+    fingerprint: page::Fnv,
     clusters: BTreeMap<String, Tally>,
     shown: String,
 }
@@ -144,10 +146,13 @@ fn score_page(p: &Page, out: &str) -> Score {
 
 fn run_family(f: &Family, a: &Args) -> FamilyResult {
     let mut rng = Rng(f.seed);
-    let mut res = FamilyResult { total: Tally::default(), clusters: BTreeMap::new(), shown: String::new() };
+    let mut res = FamilyResult { total: Tally::default(), fingerprint: page::Fnv::default(), clusters: BTreeMap::new(), shown: String::new() };
     let mut shown_per_cluster: BTreeMap<String, usize> = BTreeMap::new();
+    let mut buf = String::new();
     for _ in 0..a.pages {
         let p = (f.generate)(&mut rng);
+        p.fingerprint(&mut buf);
+        res.fingerprint.write(buf.as_bytes());
         let out = read(&p, a.reader);
         let (s, panicked) = match &out {
             Some(o) => (score_page(&p, o), false),
@@ -223,14 +228,15 @@ fn to_json(a: &Args, results: &[(&Family, FamilyResult)]) -> String {
         let t = r.total;
         let _ = write!(
             s,
-            "{}\n  {}: {{\"pages\": {}, \"bad_pages\": {}, \"breaks\": {}, \"missing\": {}, \"panics\": {},\n   \"clusters\": {{",
+            "{}\n  {}: {{\"pages\": {}, \"bad_pages\": {}, \"breaks\": {}, \"missing\": {}, \"panics\": {}, \"fingerprint\": \"{:016x}\",\n   \"clusters\": {{",
             if i > 0 { "," } else { "" },
             json_str(f.id),
             t.pages,
             t.bad_pages,
             t.breaks,
             t.missing,
-            t.panics
+            t.panics,
+            r.fingerprint.0
         );
         for (j, (k, c)) in r.clusters.iter().enumerate() {
             let _ = write!(s, "{}{}: {{\"pages\": {}, \"bad_pages\": {}}}", if j > 0 { ", " } else { "" }, json_str(k), c.pages, c.bad_pages);
