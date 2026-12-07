@@ -917,8 +917,14 @@ fn part_of_entries(segs: &[Seg], region: &[usize], page: &[usize], band: &[usize
     }
     let top = band.iter().filter(|&&i| on(i)).fold(f32::MIN, |m, &i| m.max(segs[i].y));
     let off: &dyn Fn(usize) -> bool = if nr <= nl { &left } else { &right };
-    if most < 3 && region.iter().any(|&i| off(i) && segs[i].y > top + 0.5 * med && segs[i].y - top <= 2.5 * segs[i].size.max(med)) {
-        return true;
+    if most < 3 {
+        let above = |i: usize| off(i) && segs[i].y > top + 0.5 * med && segs[i].y - top <= 2.5 * segs[i].size.max(med);
+        // the lowest text beside the block that starts higher
+        if let Some(h) = region.iter().copied().filter(|&i| above(i)).min_by(|&a, &b| segs[a].y.total_cmp(&segs[b].y)) {
+            if !letterhead(segs, region, page, band, h, &on, &off, top, med, cut) {
+                return true;
+            }
+        }
     }
     let like = |block: &[usize], lines: &mut Vec<usize>| {
         lines.clear();
@@ -936,6 +942,45 @@ fn part_of_entries(segs: &[Seg], region: &[usize], page: &[usize], band: &[usize
     // repeat too, but have nothing across the gutter.
     let across: Vec<usize> = page.iter().copied().filter(|&i| segs[i].x0 < cut && segs[i].x1 > cut).collect();
     count_like(segs, page, &on, Some(&across), &like) >= 2
+}
+
+/// Whether a small block of two lines (`on`) beside text that starts higher
+/// (`h`, on the side `off`) is a block of a letterhead (a company name over
+/// its address, with a block of two lines beside the address) rather than
+/// an entry under a heading. It is not when a line across the gutter sits
+/// right under the block with nothing of the other side below it in the
+/// band (the bullets of an entry), when its own side has text right above
+/// it anywhere on the page (a column of values), when the text above is set apart from the lines
+/// under it by more than their spacing (a heading), or when it does not
+/// start at the left edge of the line under it (a value, not a name over
+/// its address).
+#[allow(clippy::too_many_arguments)]
+fn letterhead(segs: &[Seg], region: &[usize], page: &[usize], band: &[usize], h: usize, on: &dyn Fn(usize) -> bool, off: &dyn Fn(usize) -> bool, top: f32, med: f32, cut: f32) -> bool {
+    let near = |i: usize, y: f32| y - segs[i].y <= 2.5 * segs[i].size.max(med);
+    let bottom = band.iter().filter(|&&i| on(i)).fold(f32::MAX, |m, &i| m.min(segs[i].y));
+    let off_below = band.iter().any(|&i| off(i) && segs[i].y < bottom - 0.5 * med);
+    let across = region.iter().any(|&i| segs[i].x0 < cut && segs[i].x1 > cut && segs[i].y < bottom - 0.5 * med && near(i, bottom));
+    if across && !off_below {
+        return false;
+    }
+    // text right above the block that stays clear of the other side's text
+    // (a wider line of the same column may reach across the cut)
+    let band_top = band.iter().fold(f32::MIN, |m, &i| m.max(segs[i].y));
+    let (ox0, ox1) = band.iter().filter(|&&i| off(i)).fold((f32::MAX, f32::MIN), |(a, b), &i| (a.min(segs[i].x0), b.max(segs[i].x1)));
+    let right = band.iter().any(|&i| on(i) && segs[i].x0 >= cut);
+    let own = |i: usize| if right { segs[i].x0 > ox1 } else { segs[i].x1 < ox0 };
+    if page.iter().any(|&i| own(i) && segs[i].y > band_top && segs[i].y - top <= 2.5 * segs[i].size.max(med)) {
+        return false;
+    }
+    let hy = segs[h].y;
+    let mut ys: Vec<f32> = band.iter().filter(|&&i| off(i) && segs[i].y < hy - 0.5 * med).map(|&i| segs[i].y).collect();
+    ys.sort_by(|a, b| b.total_cmp(a));
+    ys.dedup_by(|b, a| (*a - *b).abs() <= 0.15 * med);
+    let pitch = if ys.len() >= 2 { median(ys.windows(2).map(|w| w[0] - w[1]).collect()) } else { 1.2 * med };
+    let Some(next) = region.iter().copied().filter(|&i| off(i) && segs[i].y < hy - 0.5 * med).max_by(|&a, &b| segs[a].y.total_cmp(&segs[b].y)) else {
+        return false;
+    };
+    hy - segs[next].y < 1.25 * pitch && (segs[h].x0 - segs[next].x0).abs() <= med
 }
 
 /// Blocks of the side `on` of `region` (top to bottom) for which `like`
@@ -1500,6 +1545,39 @@ mod tests {
         let body: Vec<String> = (1..=3).map(|i| format!("B{i} {BODY}")).collect();
         items.extend(body.iter().enumerate().map(|(i, b)| (b.clone(), 60.0, 690.0 - 13.0 * i as f32, 10.0)));
         assert_eq!(layout(&page_of(&[items])), format!("{}\n{}\n{}", address.join("\n"), invoice.join("\n"), body.join("\n")));
+    }
+
+    /// A letterhead whose two lines at the right start one or two lines below
+    /// the company name, at the name's size or under a larger name: the name
+    /// and its address read first, then the two lines.
+    #[test]
+    fn letterhead_with_two_lines_below_the_name() {
+        let address = ["12 Example Street, Suite 400", "Springfield, Ohio 45501", "accounts@example.com", "VAT 123 456 789"];
+        let invoice = ["Invoice number: INV-2024-0042", "Invoice date: 12 March 2024"];
+        for (start, name_size) in [(1, 10.0), (1, 14.0), (2, 10.0)] {
+            let mut items: Vec<(String, f32, f32, f32)> = vec![("Acme Corporation Limited".into(), 60.0, 760.0, name_size)];
+            items.extend(address.iter().enumerate().map(|(i, a)| (a.to_string(), 60.0, 747.0 - 13.0 * i as f32, 10.0)));
+            items.extend(invoice.iter().enumerate().map(|(i, a)| (a.to_string(), 380.0, 760.0 - 13.0 * (start + i) as f32, 10.0)));
+            let body: Vec<String> = (1..=3).map(|i| format!("B{i} {BODY}")).collect();
+            items.extend(body.iter().enumerate().map(|(i, b)| (b.clone(), 60.0, 670.0 - 13.0 * i as f32, 10.0)));
+            let want = format!("Acme Corporation Limited\n{}\n{}\n{}", address.join("\n"), invoice.join("\n"), body.join("\n"));
+            assert_eq!(layout(&page_of(&[items])), want, "start {start}, name size {name_size}");
+        }
+    }
+
+    /// A two-line block at the left that starts one line below the top of a
+    /// four-line block at the right: the right block is not cut in two, and
+    /// each block reads as a whole.
+    #[test]
+    fn two_line_block_beside_a_taller_block_keeps_it_whole() {
+        let bill = ["Bill to: Jane Roe, Roe and Partners", "44 Harbour Road, Lakeside"];
+        let sender = ["Acme Corporation Limited", "12 Example Street, Suite 400", "Springfield, Ohio 45501", "accounts@example.com"];
+        let mut items: Vec<(String, f32, f32, f32)> = Vec::new();
+        items.extend(bill.iter().enumerate().map(|(i, a)| (a.to_string(), 60.0, 747.0 - 13.0 * i as f32, 10.0)));
+        items.extend(sender.iter().enumerate().map(|(i, a)| (a.to_string(), 380.0, 760.0 - 13.0 * i as f32, 10.0)));
+        let body: Vec<String> = (1..=3).map(|i| format!("B{i} {BODY}")).collect();
+        items.extend(body.iter().enumerate().map(|(i, b)| (b.clone(), 60.0, 680.0 - 13.0 * i as f32, 10.0)));
+        assert_eq!(layout(&page_of(&[items])), format!("{}\n{}\n{}", bill.join("\n"), sender.join("\n"), body.join("\n")));
     }
 
     /// The last page of a two-column article: a full left column beside a
