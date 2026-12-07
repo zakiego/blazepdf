@@ -305,9 +305,13 @@ fn snap_scripts(items: &mut [Item], lines: &[(usize, usize)]) -> bool {
 /// apart is already a line away (small lines at tight leading).
 fn snap_line(items: &mut [Item], from: (usize, usize), to: (usize, usize), landed: &mut Landed) -> bool {
     let mut moved = false;
-    // `to` is sorted by left edge: only runs starting in a window around the
-    // script can be its base or be covered by it
-    let widest = items[to.0..to.1].iter().fold(0.0f32, |m, it| m.max(it.x1 - it.x0));
+    // `to` is sorted by left edge: only runs that start before the script
+    // ends and end after it starts can be its base or be covered by it.
+    // `back[k]` ends the walk back from run k at the nearest earlier run that
+    // ends further right, so runs ending too early are skipped in one step
+    // however wide one run on the line is.
+    let back = runs_ending_further_right(&items[to.0..to.1]);
+    let mut near: Vec<usize> = Vec::new();
     let mut i = from.0;
     while i < from.1 {
         // a script can be several runs in a row
@@ -316,10 +320,20 @@ fn snap_line(items: &mut [Item], from: (usize, usize), to: (usize, usize), lande
             j += 1;
         }
         let (x0, x1, y, size) = (items[i].x0, items[j - 1].x1, items[i].y, items[i].size);
-        let (lo, hi) = (x0 - 0.5 * size - widest, x1 + 0.5 * size);
-        let first = to.0 + items[to.0..to.1].partition_point(|it| it.x0.total_cmp(&lo).is_lt());
+        let (lo, hi) = (x0 - 0.5 * size, x1 + 0.5 * size);
         let last = to.0 + items[to.0..to.1].partition_point(|it| it.x0.total_cmp(&hi).is_le());
-        let base = (first..last.max(first)).find(|&k| {
+        near.clear();
+        let mut k = last;
+        while k > to.0 {
+            if items[k - 1].x1 < lo {
+                k = to.0 + back[k - 1 - to.0];
+            } else {
+                near.push(k - 1);
+                k -= 1;
+            }
+        }
+        near.reverse();
+        let base = near.iter().copied().find(|&k| {
             let b = &items[k];
             let rise = y - b.y;
             size <= 0.85 * b.size
@@ -331,7 +345,7 @@ fn snap_line(items: &mut [Item], from: (usize, usize), to: (usize, usize), lande
             let (over, apart, em) = (x1.min(o.x1) - x0.max(o.x0), (o.y - y).abs(), size.max(o.size));
             over > 0.6 * size && (apart >= 1.15 * em || (over > 2.0 * em && apart >= 0.9 * em))
         };
-        let blocked = || (first..last.max(first)).any(|m| Some(m) != base && cover(&items[m])) || landed.near(to.0, x0, x1).any(cover);
+        let blocked = || near.iter().any(|&m| Some(m) != base && cover(&items[m])) || landed.near(to.0, x0, x1).any(cover);
         if let Some(k) = base.filter(|_| !blocked()) {
             landed.add(to.0, Item { run: 0, x0, x1, y, size, drawn_y: y });
             let y = items[k].y;
@@ -343,6 +357,22 @@ fn snap_line(items: &mut [Item], from: (usize, usize), to: (usize, usize), lande
         i = j;
     }
     moved
+}
+
+/// For each run of a line sorted by left edge: one past the nearest earlier
+/// run that ends further right, or 0. Every run in between ends no further
+/// right than the run itself.
+fn runs_ending_further_right(line: &[Item]) -> Vec<usize> {
+    let mut back = Vec::with_capacity(line.len());
+    let mut stack: Vec<usize> = Vec::new();
+    for (k, it) in line.iter().enumerate() {
+        while stack.last().is_some_and(|&j| line[j].x1.total_cmp(&it.x1).is_le()) {
+            stack.pop();
+        }
+        back.push(stack.last().map_or(0, |&j| j + 1));
+        stack.push(k);
+    }
+    back
 }
 
 /// Scripts already moved, per target line (by its first item), sorted by left
@@ -1753,6 +1783,25 @@ mod tests {
             push(&mut p, &value, 560.0 - value.len() as f32 * 5.0, y, 560.0, y, 10.0);
         }
         timed("flush-right values", p);
+    }
+
+    /// One run across the whole line (a rule of underscores, leader dots) does
+    /// not make every script beside that line scan the whole line again.
+    #[test]
+    fn line_wide_run_beside_scripts_lays_out_fast() {
+        let n = 80_000;
+        let mut p = PageRuns::default();
+        push(&mut p, "________", 0.0, 700.0, 20.0 * n as f32, 700.0, 10.0);
+        for i in 0..n / 2 {
+            let x = i as f32 * 20.0;
+            push(&mut p, "ab", x, 700.0, x + 10.0, 700.0, 10.0);
+            push(&mut p, "cd", x + 5.0, 704.0, x + 12.0, 704.0, 7.0);
+        }
+        let t = std::time::Instant::now();
+        let text = layout(&p);
+        let took = t.elapsed();
+        assert_eq!(text.matches("cd").count(), n / 2);
+        assert!(took < std::time::Duration::from_secs(4), "{} runs took {took:?}", p.runs.len());
     }
 
     /// Guard: empty page, one word, runs of only spaces, runs with broken coordinates.
