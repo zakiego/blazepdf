@@ -95,26 +95,32 @@ mod tests {
 
     /// Build a minimal PDF with the given page content streams.
     pub(crate) fn make_pdf(pages: &[&str]) -> Vec<u8> {
+        make_pdf_ext(&pages.iter().map(|c| (*c, "", "")).collect::<Vec<_>>(), &[])
+    }
+
+    /// Like `make_pdf`, with extra page entries, extra resources and extra objects.
+    /// pages: (content stream, page dictionary entries, resource entries).
+    /// `extra` objects are numbered from `4 + 2 * pages.len()`.
+    fn make_pdf_ext(pages: &[(&str, &str, &str)], extra: &[String]) -> Vec<u8> {
         let mut out = b"%PDF-1.7\n".to_vec();
-        let mut offsets = Vec::new();
         let n = pages.len();
-        // 1: catalog, 2: pages, 3: font, then page/content pairs
+        // 1: catalog, 2: pages, 3: font, then page/content pairs, then `extra`
         let mut objs: Vec<String> = vec![
             "<< /Type /Catalog /Pages 2 0 R >>".into(),
-            format!(
-                "<< /Type /Pages /Count {} /Kids [{}] >>",
-                n,
-                (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect::<Vec<_>>().join(" ")
-            ),
+            format!("<< /Type /Pages /Count {} /Kids [{}] >>", n, (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect::<Vec<_>>().join(" ")),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
         ];
-        for (i, c) in pages.iter().enumerate() {
+        for (i, (content, page, resources)) in pages.iter().enumerate() {
             objs.push(format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents {} 0 R >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] {} /Resources << /Font << /F1 3 0 R >> {} >> /Contents {} 0 R >>",
+                page,
+                resources,
                 5 + 2 * i
             ));
-            objs.push(format!("<< /Length {} >>\nstream\n{}\nendstream", c.len(), c));
+            objs.push(format!("<< /Length {} >>\nstream\n{}\nendstream", content.len(), content));
         }
+        objs.extend(extra.iter().cloned());
+        let mut offsets = Vec::new();
         for (i, o) in objs.iter().enumerate() {
             offsets.push(out.len());
             out.extend_from_slice(format!("{} 0 obj\n{}\nendobj\n", i + 1, o).as_bytes());
@@ -128,6 +134,14 @@ mod tests {
             format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n", objs.len() + 1, xref).as_bytes(),
         );
         out
+    }
+
+    fn page_text(content: &str) -> String {
+        pages_text(&[(content, "", "")], &[]).remove(0)
+    }
+
+    fn pages_text(pages: &[(&str, &str, &str)], extra: &[String]) -> Vec<String> {
+        Document::from_bytes(make_pdf_ext(pages, extra)).unwrap().extract_text()
     }
 
     #[test]
@@ -179,5 +193,33 @@ mod tests {
         let t = doc.extract_text();
         assert_eq!(t[0], "first\nsecond\nthird");
         assert_eq!(t[1], "one two");
+    }
+
+    /// FAILS on 28579f2 (work order 1): the dates came out after the last line.
+    #[test]
+    fn e2e_right_aligned_dates() {
+        let mut c = String::from("BT /F1 12 Tf 1 0 0 1 51 730 Tm (Studies) Tj /F1 10 Tf ");
+        let mut y = 714.0;
+        for (name, date, lines) in [("Northfield Institute", "Feb 2021 - Present", 3), ("Eastbrook Academy", "Sep 2015 - Jun 2019", 4), ("Summer Programme run by Four Partner Schools", "Apr 2018 - Oct 2018", 2)] {
+            c.push_str(&format!("1 0 0 1 51 {y} Tm ({name}) Tj 1 0 0 1 470 {y} Tm ({date}) Tj "));
+            for k in 1..lines {
+                c.push_str(&format!("1 0 0 1 51 {} Tm (- detail {k} of this entry) Tj ", y - 14.0 * k as f32));
+            }
+            y -= 14.0 * lines as f32 + 4.0;
+        }
+        c.push_str("ET");
+        assert_eq!(
+            page_text(&c),
+            "Studies\n\
+             Northfield Institute Feb 2021 - Present\n\
+             - detail 1 of this entry\n\
+             - detail 2 of this entry\n\
+             Eastbrook Academy Sep 2015 - Jun 2019\n\
+             - detail 1 of this entry\n\
+             - detail 2 of this entry\n\
+             - detail 3 of this entry\n\
+             Summer Programme run by Four Partner Schools Apr 2018 - Oct 2018\n\
+             - detail 1 of this entry"
+        );
     }
 }

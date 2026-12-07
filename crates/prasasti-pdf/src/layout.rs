@@ -165,7 +165,8 @@ fn layout_group(page: &PageRuns, mut items: Vec<Item>, out: &mut String) {
     // 3. reading order of segments
     let all: Vec<usize> = (0..segs.len()).collect();
     let mut leaves: Vec<Vec<usize>> = Vec::new();
-    xy_cut(&segs, all, &mut leaves, 0);
+    let mut bans: Vec<Ban> = Vec::new();
+    xy_cut(&segs, all, &mut leaves, &mut bans, 0);
 
     // 4. emit
     let mut first_leaf = true;
@@ -214,15 +215,24 @@ fn emit_segment(page: &PageRuns, items: &[Item], order: &[usize], out: &mut Stri
     }
 }
 
-fn line_count(segs: &[Seg], idx: &[usize]) -> usize {
-    let mut lines: Vec<usize> = idx.iter().map(|&i| segs[i].line).collect();
-    lines.sort_unstable();
-    lines.dedup();
-    lines.len()
+/// A gap found to separate the cells of rows, not columns. It stays that way
+/// for every part of the region it was found in.
+#[derive(Clone, Copy)]
+struct Ban {
+    x0: f32,
+    x1: f32,
+    top: f32,
+    bottom: f32,
+}
+
+enum Verdict {
+    Columns,
+    Rows,
+    Neither,
 }
 
 /// Find a column gutter: returns the cut x if one is valid.
-fn vertical_cut(segs: &[Seg], idx: &[usize]) -> Option<f32> {
+fn vertical_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>) -> Option<f32> {
     if idx.len() < 4 {
         return None;
     }
@@ -231,12 +241,21 @@ fn vertical_cut(segs: &[Seg], idx: &[usize]) -> Option<f32> {
     iv.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut cur = iv[0].1;
     let mut best: Option<(f32, f32)> = None; // (width, cut)
+    let mut extent: Option<(f32, f32)> = None; // (top, bottom) of this region
     for &(a, b) in &iv[1..] {
         if a - cur >= 1.0 * med {
             let cut = (a + cur) / 2.0;
             let width = a - cur;
-            if best.is_none_or(|(w, _)| width > w) && valid_columns(segs, idx, cut, med) {
-                best = Some((width, cut));
+            if best.is_none_or(|(w, _)| width > w) {
+                let (top, bottom) = *extent.get_or_insert_with(|| idx.iter().fold((f32::MIN, f32::MAX), |(t, b), &i| (t.max(segs[i].y), b.min(segs[i].y))));
+                let banned = bans.iter().any(|n| n.x0 < a && cur < n.x1 && top <= n.top && bottom >= n.bottom);
+                if !banned {
+                    match valid_columns(segs, idx, cut, med) {
+                        Verdict::Columns => best = Some((width, cut)),
+                        Verdict::Rows => bans.push(Ban { x0: cur, x1: a, top, bottom }),
+                        Verdict::Neither => {}
+                    }
+                }
             }
         }
         cur = cur.max(b);
@@ -244,42 +263,135 @@ fn vertical_cut(segs: &[Seg], idx: &[usize]) -> Option<f32> {
     best.map(|(_, c)| c)
 }
 
-fn valid_columns(segs: &[Seg], idx: &[usize], cut: f32, med: f32) -> bool {
+fn valid_columns(segs: &[Seg], idx: &[usize], cut: f32, med: f32) -> Verdict {
     let (left, right): (Vec<usize>, Vec<usize>) = idx.iter().partition(|&&i| segs[i].x1 <= cut);
     if left.len() < 2 || right.len() < 2 {
-        return false;
+        return Verdict::Neither;
     }
-    if line_count(segs, &left) < 2 || line_count(segs, &right) < 2 {
-        return false;
+    let ll = side_lines(segs, &left);
+    let rl = side_lines(segs, &right);
+    if ll.len() < 2 || rl.len() < 2 {
+        return Verdict::Neither;
     }
     let wl = median(left.iter().map(|&i| segs[i].x1 - segs[i].x0).collect());
     let wr = median(right.iter().map(|&i| segs[i].x1 - segs[i].x0).collect());
-    wl >= 6.0 * med && wr >= 6.0 * med
+    if wl < 6.0 * med || wr < 6.0 * med {
+        return Verdict::Neither;
+    }
+    if row_anchored(segs, &left, &right, &ll, &rl, med) {
+        return Verdict::Rows;
+    }
+    Verdict::Columns
 }
 
-fn xy_cut(segs: &[Seg], idx: Vec<usize>, leaves: &mut Vec<Vec<usize>>, depth: u32) {
+/// The lines a side has text on: (line, top to bottom position, left edge, right edge).
+fn side_lines(segs: &[Seg], side: &[usize]) -> Vec<(usize, f32, f32, f32)> {
+    let mut v: Vec<(usize, f32, f32, f32)> = side.iter().map(|&i| (segs[i].line, segs[i].y, segs[i].x0, segs[i].x1)).collect();
+    v.sort_by_key(|l| l.0);
+    v.dedup_by(|b, a| {
+        if a.0 != b.0 {
+            return false;
+        }
+        a.2 = a.2.min(b.2);
+        a.3 = a.3.max(b.3);
+        true
+    });
+    v
+}
+
+type SideLine = (usize, f32, f32, f32);
+
+/// True when the two sides are the cells of rows, not columns of text: their
+/// lines sit on the same baselines, and one side is sparse (a date next to a
+/// heading) or set flush right (a column of values).
+fn row_anchored(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], rl: &[SideLine], med: f32) -> bool {
+    let (mut a, mut b) = (0, 0);
+    let mut shared: Vec<f32> = Vec::new(); // y of the lines both sides have text on
+    while a < ll.len() && b < rl.len() {
+        match ll[a].0.cmp(&rl[b].0) {
+            std::cmp::Ordering::Less => a += 1,
+            std::cmp::Ordering::Greater => b += 1,
+            std::cmp::Ordering::Equal => {
+                shared.push(ll[a].1);
+                a += 1;
+                b += 1;
+            }
+        }
+    }
+    let (nl, nr) = (ll.len(), rl.len());
+    if (shared.len() as f32) < 0.8 * nl.min(nr) as f32 {
+        return false;
+    }
+    // a side whose lines do not stack is not a column
+    let small = if nr <= nl { right } else { left };
+    if stacked(segs, small) < 0.5 {
+        return true;
+    }
+    // values set flush right against left-aligned text
+    if flush_right(rl, med) && !flush_right(ll, med) {
+        return true;
+    }
+    false
+}
+
+/// Share of a side's segments that have another line of the side right above
+/// or below them.
+fn stacked(segs: &[Seg], side: &[usize]) -> f32 {
+    let mut v: Vec<usize> = side.to_vec();
+    v.sort_by(|&a, &b| segs[b].y.total_cmp(&segs[a].y));
+    let mut hit = vec![false; v.len()];
+    for i in 0..v.len() {
+        let p = &segs[v[i]];
+        for j in i + 1..v.len() {
+            let q = &segs[v[j]];
+            if p.y - q.y > 2.5 * p.size.max(q.size) {
+                break;
+            }
+            if p.line != q.line && p.x0 < q.x1 && q.x0 < p.x1 {
+                hit[i] = true;
+                hit[j] = true;
+            }
+        }
+    }
+    hit.iter().filter(|&&h| h).count() as f32 / v.len() as f32
+}
+
+/// Lines end at one right edge while their left edges differ.
+fn flush_right(lines: &[SideLine], med: f32) -> bool {
+    if lines.len() < 3 {
+        return false;
+    }
+    let (lo, hi) = lines.iter().fold((f32::MAX, f32::MIN), |(lo, hi), l| (lo.min(l.3), hi.max(l.3)));
+    if hi - lo > 0.3 * med {
+        return false;
+    }
+    let most = lines.iter().map(|l| lines.iter().filter(|m| (m.2 - l.2).abs() <= 0.1 * med).count()).max().unwrap_or(0);
+    2 * most < lines.len()
+}
+
+fn xy_cut(segs: &[Seg], idx: Vec<usize>, leaves: &mut Vec<Vec<usize>>, bans: &mut Vec<Ban>, depth: u32) {
     if depth > 24 || idx.len() < 4 {
         if !idx.is_empty() {
             leaves.push(idx);
         }
         return;
     }
-    if let Some(cut) = vertical_cut(segs, &idx) {
+    if let Some(cut) = vertical_cut(segs, &idx, bans) {
         let (left, right): (Vec<usize>, Vec<usize>) = idx.iter().partition(|&&i| segs[i].x1 <= cut);
-        xy_cut(segs, left, leaves, depth + 1);
-        xy_cut(segs, right, leaves, depth + 1);
+        xy_cut(segs, left, leaves, bans, depth + 1);
+        xy_cut(segs, right, leaves, bans, depth + 1);
         return;
     }
-    if let Some((top, bottom)) = horizontal_cut(segs, &idx) {
-        xy_cut(segs, top, leaves, depth + 1);
-        xy_cut(segs, bottom, leaves, depth + 1);
+    if let Some((top, bottom)) = horizontal_cut(segs, &idx, bans) {
+        xy_cut(segs, top, leaves, bans, depth + 1);
+        xy_cut(segs, bottom, leaves, bans, depth + 1);
         return;
     }
     leaves.push(idx);
 }
 
 /// Split into bands at a vertical gap, but only when that unlocks a column cut.
-fn horizontal_cut(segs: &[Seg], idx: &[usize]) -> Option<(Vec<usize>, Vec<usize>)> {
+fn horizontal_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>) -> Option<(Vec<usize>, Vec<usize>)> {
     let mut sorted: Vec<usize> = idx.to_vec();
     sorted.sort_by(|&a, &b| segs[b].y.total_cmp(&segs[a].y));
     let top_of = |i: usize| segs[i].y + 0.8 * segs[i].size;
@@ -301,7 +413,7 @@ fn horizontal_cut(segs: &[Seg], idx: &[usize]) -> Option<(Vec<usize>, Vec<usize>
     for &(_, k) in gaps.iter().take(6) {
         let top = &sorted[..k];
         let bottom = &sorted[k..];
-        if vertical_cut(segs, top).is_some() || vertical_cut(segs, bottom).is_some() {
+        if vertical_cut(segs, top, bans).is_some() || vertical_cut(segs, bottom, bans).is_some() {
             return Some((top.to_vec(), bottom.to_vec()));
         }
     }
@@ -330,6 +442,37 @@ mod tests {
             });
         }
         p
+    }
+
+    /// Runs with their own size: (text, x, y, size). Width is half the size per character.
+    fn sized(items: &[(&str, f32, f32, f32)]) -> PageRuns {
+        let mut p = PageRuns::default();
+        for (t, x, y, size) in items {
+            let w = t.chars().count() as f32 * size * 0.5;
+            push(&mut p, t, *x, *y, *x + w, *y, *size);
+        }
+        p
+    }
+
+    fn push(p: &mut PageRuns, t: &str, x0: f32, y0: f32, x1: f32, y1: f32, size: f32) {
+        let start = p.text.len() as u32;
+        p.text.push_str(t);
+        p.runs.push(Run { start, end: p.text.len() as u32, x0, y0, x1, y1, size, space: size * 0.25 });
+    }
+
+    /// `n` lines of 10pt body text, 12pt apart: "{tag}1 aaaa aaaa ...", 200pt wide.
+    fn column(tag: &str, x: f32, top: f32, n: usize) -> Vec<(String, f32, f32, f32)> {
+        (0..n).map(|i| (format!("{tag}{} aaaa bbbb cccc dddd eeee ffff gggg hhhh", i + 1), x, top - 12.0 * i as f32, 10.0)).collect()
+    }
+
+    fn page_of(parts: &[Vec<(String, f32, f32, f32)>]) -> PageRuns {
+        let all: Vec<(&str, f32, f32, f32)> = parts.iter().flatten().map(|(t, x, y, s)| (t.as_str(), *x, *y, *s)).collect();
+        sized(&all)
+    }
+
+    /// The text of the lines a `column` call makes.
+    fn col_text(tag: &str, n: usize) -> String {
+        (0..n).map(|i| format!("{tag}{} aaaa bbbb cccc dddd eeee ffff gggg hhhh", i + 1)).collect::<Vec<_>>().join("\n")
     }
 
     #[test]
@@ -374,5 +517,118 @@ mod tests {
         let text = layout(&p);
         assert_eq!(text.lines().next().unwrap(), "North Widget 1234 56.78");
         assert_eq!(text.lines().count(), 5);
+    }
+
+    /// Geometry of the reported CV page: a heading, entries with a right-aligned
+    /// date on their first line only, on a short page. FAILS on 28579f2.
+    #[test]
+    fn right_aligned_dates_stay_on_their_rows() {
+        let p = sized(&[
+            ("Studies", 51.0, 730.0, 12.0),
+            ("Northfield Institute", 51.0, 714.0, 11.0),
+            ("Feb 2021 - Present", 471.0, 714.0, 10.0),
+            ("Pure Mathematics", 51.0, 697.2, 11.0),
+            ("- Focus: Algebra, Geometry, Number Theory, Analysis, Logic, Probability", 50.2, 678.7, 11.0),
+            ("- Grade: A", 50.2, 663.0, 11.0),
+            ("Eastbrook Academy", 51.0, 644.6, 11.0),
+            ("Sep 2015 - Jun 2019", 466.0, 644.6, 10.0),
+            ("History of Architecture", 51.0, 627.8, 11.0),
+            ("- Grade: B", 50.2, 609.3, 11.0),
+            ("- Exchange term: Lisbon", 50.2, 593.6, 11.0),
+            ("- Award: Thesis of the year", 50.2, 577.9, 11.0),
+            ("Summer Programme run by Four Partner Schools", 51.0, 559.5, 11.0),
+            ("Apr 2018 - Oct 2018", 466.0, 559.5, 10.0),
+            ("Field Statistics", 51.0, 542.7, 11.0),
+            ("- Final project: passed", 50.2, 524.2, 11.0),
+        ]);
+        assert_eq!(
+            layout(&p),
+            "Studies\n\
+             Northfield Institute Feb 2021 - Present\n\
+             Pure Mathematics\n\
+             - Focus: Algebra, Geometry, Number Theory, Analysis, Logic, Probability\n\
+             - Grade: A\n\
+             Eastbrook Academy Sep 2015 - Jun 2019\n\
+             History of Architecture\n\
+             - Grade: B\n\
+             - Exchange term: Lisbon\n\
+             - Award: Thesis of the year\n\
+             Summer Programme run by Four Partner Schools Apr 2018 - Oct 2018\n\
+             Field Statistics\n\
+             - Final project: passed"
+        );
+    }
+
+    /// One-line entries, a date range on every line, set flush right. FAILS on 28579f2.
+    #[test]
+    fn flush_right_values_stay_on_their_rows() {
+        let mut p = sized(&[("Awards", 51.0, 730.0, 12.0)]);
+        let rows = [("Best paper at the systems workshop", "Jan 2024 - Mar 2024", 95.0), ("Honour list", "Aug 2022 - May 2023", 88.0), ("Hackathon finalist, national round", "Feb 2021 - Dec 2021", 91.0), ("Scholarship", "Sep 2019 - Jun 2020", 97.0)];
+        for (i, (label, date, width)) in rows.iter().enumerate() {
+            let y = 712.0 - 14.0 * i as f32;
+            push(&mut p, label, 51.0, y, 51.0 + label.len() as f32 * 5.0, y, 10.0);
+            push(&mut p, date, 561.0 - width, y, 561.0, y, 10.0);
+        }
+        assert_eq!(
+            layout(&p),
+            "Awards\n\
+             Best paper at the systems workshop Jan 2024 - Mar 2024\n\
+             Honour list Aug 2022 - May 2023\n\
+             Hackathon finalist, national round Feb 2021 - Dec 2021\n\
+             Scholarship Sep 2019 - Jun 2020"
+        );
+    }
+
+    /// The same with the dates on the left. FAILS on 28579f2 (all dates came first).
+    #[test]
+    fn dates_on_the_left_stay_on_their_rows() {
+        let p = sized(&[
+            ("Feb 2021 - Present", 51.0, 714.0, 10.0),
+            ("Northfield Institute", 200.0, 714.0, 10.0),
+            ("detail line 1 of this entry goes here", 200.0, 701.0, 10.0),
+            ("detail line 2 of this entry goes here", 200.0, 688.0, 10.0),
+            ("Sep 2015 - Jun 2019", 51.0, 669.0, 10.0),
+            ("Eastbrook Academy", 200.0, 669.0, 10.0),
+            ("detail line 1 of this entry goes here", 200.0, 656.0, 10.0),
+            ("detail line 2 of this entry goes here", 200.0, 643.0, 10.0),
+            ("detail line 3 of this entry goes here", 200.0, 630.0, 10.0),
+            ("Apr 2018 - Oct 2018", 51.0, 611.0, 10.0),
+            ("Summer Programme", 200.0, 611.0, 10.0),
+            ("detail line 1 of this entry goes here", 200.0, 598.0, 10.0),
+        ]);
+        assert_eq!(
+            layout(&p),
+            "Feb 2021 - Present Northfield Institute\n\
+             detail line 1 of this entry goes here\n\
+             detail line 2 of this entry goes here\n\
+             Sep 2015 - Jun 2019 Eastbrook Academy\n\
+             detail line 1 of this entry goes here\n\
+             detail line 2 of this entry goes here\n\
+             detail line 3 of this entry goes here\n\
+             Apr 2018 - Oct 2018 Summer Programme\n\
+             detail line 1 of this entry goes here"
+        );
+    }
+
+    /// GUARD: two columns of short ragged entries on one baseline grid (a book
+    /// index) are still read one column after the other.
+    #[test]
+    fn ragged_index_columns_read_in_order() {
+        let words = ["apple, 12, 45", "banana bread, 7", "cherry, 101", "damson plum jam, 3, 9", "elderflower, 77", "fig, 14", "grapefruit, 8, 19, 22", "honeydew melon, 5"];
+        let mut items = Vec::new();
+        for i in 0..8 {
+            items.push((words[i], 60.0, 700.0 - 12.0 * i as f32, 10.0));
+            items.push((words[(i + 3) % 8], 320.0, 700.0 - 12.0 * i as f32, 10.0));
+        }
+        let left = words.join("\n");
+        let right = (0..8).map(|i| words[(i + 3) % 8]).collect::<Vec<_>>().join("\n");
+        assert_eq!(layout(&sized(&items)), format!("{left}\n{right}"));
+    }
+
+    /// GUARD: columns of different length whose baselines do not line up.
+    #[test]
+    fn uneven_columns_read_in_order() {
+        let p = page_of(&[column("L", 50.0, 700.0, 8), column("R", 320.0, 694.0, 3)]);
+        assert_eq!(layout(&p), format!("{}\n{}", col_text("L", 8), col_text("R", 3)));
     }
 }
