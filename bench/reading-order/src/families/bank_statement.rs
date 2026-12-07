@@ -88,5 +88,7 @@ fn gen_bank(rng: &mut Rng) -> Gen5 {
     }
     g.order("BK", "CU0");
     g.order("BK", "SL0");
+    // the statement title and period sit above the summary: before it
+    g.order("SP", if sum_head { "SM" } else { "SL0" });
     g
 }

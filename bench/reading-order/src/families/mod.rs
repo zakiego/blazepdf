@@ -258,25 +258,62 @@ mod tests {
     /// what costs.
     const ANYWHERE: &[&str] = &["PG", "XT", "YT"];
 
-    /// Blocks a family allows to move as a whole: (to the front of the page,
-    /// to the end of the page). Every other move of a whole chain is wrong.
-    fn free_moves(id: &str) -> (&'static [&'static str], &'static [&'static str]) {
+    /// Moves of a whole block that a family accepts: (block, the block it now
+    /// follows, the block it now precedes), "^" for the start of the page,
+    /// "$" for the end, "*" for any. Every other move of a whole chain is wrong.
+    fn allowed_moves(id: &str) -> &'static [(&'static str, &'static str, &'static str)] {
         match id {
-            // the letterhead block at the right may be read first
-            "letter" | "invoice" => (&["R"], &[]),
             // the sidebar and the main column either way round
-            "cv-sidebar" => (&["S"], &["MH"]),
-            "resume" => (&["C"], &["SU", "M"]),
-            // the three header blocks in any order
-            // and a box value after the labels of the last row (labels, then values)
-            "gov-form" => (&["TI", "OM"], &["v"]),
-            "bank-statement" => (&["ST"], &[]),
-            _ => (&[], &[]),
+            "cv-sidebar" => &[("MH", "S", "$"), ("S", "^", "MH")],
+            // the letterhead blocks either way round
+            "letter" => &[("L", "R", "*"), ("R", "^", "L")],
+            // the name block and the right block either way round, Bill to and
+            // Ship to either way round, column first (Bill to before the right block)
+            "invoice" => &[("R", "^", "NM"), ("NM", "R", "*"), ("BT", "NM", "R"), ("R", "BT", "SH"), ("BT", "SH", "*"), ("SH", "R", "BT")],
+            // the same: bank and statement title either way round, customer and
+            // summary either way round, column first; the title before the summary
+            "bank-statement" => &[
+                ("ST", "^", "BK"),
+                ("BK", "ST", "CU"),
+                ("CU", "BK", "ST"),
+                ("ST", "CU", "SL"),
+                ("ST", "CU", "SM"),
+                ("CU", "SL", "*"),
+                ("CU", "SM", "*"),
+                ("SL", "ST", "CU"),
+                ("SM", "ST", "CU"),
+            ],
+            // the three header blocks in any order; a box value after the label
+            // of the next box (labels, then values)
+            "gov-form" => &[
+                ("FN", "OM", "P"),
+                ("FN", "TI", "OM"),
+                ("OM", "FN", "TI"),
+                ("OM", "^", "FN"),
+                ("TI", "OM", "P"),
+                ("TI", "^", "FN"),
+                ("q", "*", "v"),
+                ("v", "q", "*"),
+            ],
+            // the contact block first or column first (before the sidebar);
+            // the sidebar before or after the main column (SU or M)
+            "resume" => &[
+                ("C", "^", "NM"),
+                ("NM", "C", "*"),
+                ("C", "M", "S"),
+                ("M", "NM", "C"),
+                ("M", "S", "$"),
+                ("SU", "S", "$"),
+                ("S", "C", "*"),
+                ("S", "NM", "M"),
+                ("S", "NM", "SU"),
+            ],
+            _ => &[],
         }
     }
 
-    /// Moving one whole chain to the front or to the end of the page is wrong,
-    /// unless the family names that block in `free_moves`. Blocks that may go
+    /// Moving one whole chain to any other place on the page is wrong, unless
+    /// the family lists that move in `allowed_moves`. Blocks that may go
     /// anywhere stay at the end and don't move.
     #[test]
     fn moving_a_chain_scores_above_zero() {
@@ -290,20 +327,22 @@ mod tests {
             if crate::score_page(p, &render(&base)).total() > 0 {
                 return Err("the chains in reading order don't score zero".to_string());
             }
-            let (front, end) = free_moves(f.id);
+            let name = |c: usize| block_name(&t.chains[c][0].0);
+            let allowed = allowed_moves(f.id);
+            let fits = |pat: &str, got: &str| pat == "*" || pat == got;
             for (i, &c) in base.iter().enumerate() {
-                let name = block_name(&t.chains[c][0].0);
                 let rest: Vec<usize> = base.iter().copied().filter(|&x| x != c).collect();
-                if i > 0 && !front.contains(&name.as_str()) {
-                    let order: Vec<usize> = std::iter::once(c).chain(rest.iter().copied()).collect();
-                    if crate::score_page(p, &render(&order)).total() == 0 {
-                        return Err(format!("block {name} moved to the front scores zero"));
+                for j in (0..=rest.len()).filter(|&j| j != i) {
+                    let prev = if j == 0 { "^".to_string() } else { name(rest[j - 1]) };
+                    let next = if j == rest.len() { "$".to_string() } else { name(rest[j]) };
+                    let who = name(c);
+                    if allowed.iter().any(|&(b, a, n)| b == who && fits(a, &prev) && fits(n, &next)) {
+                        continue;
                     }
-                }
-                if i + 1 < base.len() && !end.contains(&name.as_str()) {
-                    let order: Vec<usize> = rest.iter().copied().chain(std::iter::once(c)).collect();
+                    let mut order = rest.clone();
+                    order.insert(j, c);
                     if crate::score_page(p, &render(&order)).total() == 0 {
-                        return Err(format!("block {name} moved to the end scores zero"));
+                        return Err(format!("block {who} moved between {prev} and {next} scores zero"));
                     }
                 }
             }
