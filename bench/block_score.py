@@ -79,3 +79,22 @@ def file_score(pages: list[dict], texts: list[str], artifacts: list[str] | None 
         tot["order_breaks"] += breaks
         tot["repeated"] += repeated
     return tot
+
+
+def short_lines(text: str) -> int:
+    """Lines of 1 or 2 characters, spaces left out: a word or a formula cut
+    into pieces, one per line, which the block scores can't see (squash drops
+    white space)."""
+    return sum(1 for line in text.split("\n") if 0 < len(line.strip()) <= 2)
+
+
+def detached_marks(text: str) -> int:
+    """Combining marks with no letter before them (at the start of the text,
+    of a line, or after a space): an accent written away from its letter."""
+    return sum(1 for i, c in enumerate(text) if unicodedata.combining(c) and (i == 0 or text[i - 1].isspace()))
+
+
+def line_shape(texts: list[str]) -> dict:
+    """The line-shape numbers of a reader's pages. They need no truth: the
+    same count for two orders of one file says which one shreds lines."""
+    return {"short_lines": sum(map(short_lines, texts)), "detached_marks": sum(map(detached_marks, texts))}

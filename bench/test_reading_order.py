@@ -458,6 +458,50 @@ class DrawnTruth(unittest.TestCase):
         self.assertEqual(ro.TAGGED["NIST.SP.800-63-3.pdf"][1], "drawn")
 
 
+class LineShape(unittest.TestCase):
+    """Lines of 1 or 2 characters and marks with no letter before them (review-2-1 finding 3)."""
+
+    def test_short_lines(self):
+        pages = ["Memorized secrets\nM\ne\nri\n  z \n\nabc", "x\n"]
+        self.assertEqual(ro.line_shape(pages)["short_lines"], 5)
+
+    def test_a_word_cut_into_lines_counts_and_the_word_does_not(self):
+        whole = ro.line_shape(["Memorized secrets"])
+        cut = ro.line_shape(["M\ne\nm\no\nri\nz\ned\n sec\nret\ns"])
+        self.assertEqual(whole["short_lines"], 0)
+        self.assertEqual(cut["short_lines"], 8)
+
+    def test_detached_marks(self):
+        # U+0302 after a letter is attached; at the start of a page, a line or after a space it isn't
+        pages = ["ŵ ẑ", "̂x", "a ̂ ̂\nb\n̂"]
+        self.assertEqual(ro.line_shape(pages)["detached_marks"], 4)
+
+    def test_rows_are_lower_is_better(self):
+        self.assertLessEqual(set(ro.LINE_SHAPE), ro.LOWER_IS_BETTER)
+        self.assertLessEqual(set(ro.LINE_SHAPE), set(ro.TAGGED_METRICS))
+
+    def test_shape_only_rows_are_ratcheted(self):
+        r = result()
+        for section in ro.TAGGED_SECTIONS:
+            r[section]["p17.pdf"].update(short_lines=10, detached_marks=2)
+            r[section]["PDF32000_2008.pdf"] = {"short_lines": 865, "detached_marks": 0}
+        base = ro.baseline_of(r)
+        self.assertEqual(base["tagged-auto"]["PDF32000_2008.pdf"], {"short_lines": 865, "detached_marks": 0})
+        worse = copy.deepcopy(r)
+        worse["tagged-auto"]["PDF32000_2008.pdf"]["short_lines"] = 3226
+        worse["tagged-geometry"]["p17.pdf"]["detached_marks"] = 3
+        d = ro.compare(base, ro.baseline_of(worse))
+        self.assertIn("WORSE tagged-auto:PDF32000_2008.pdf short_lines 865 -> 3226", d.worse)
+        self.assertIn("WORSE tagged-geometry:p17.pdf detached_marks 2 -> 3", d.worse)
+        better = copy.deepcopy(r)
+        better["tagged-auto"]["p17.pdf"]["short_lines"] = 9
+        self.assertEqual(ro.compare(base, ro.baseline_of(better)).better, ["BETTER tagged-auto:p17.pdf short_lines 10 -> 9: run --update and commit"])
+
+    def test_pdf32000_is_a_shape_only_row(self):
+        self.assertIn("PDF32000_2008.pdf", ro.SHAPE_ONLY)
+        self.assertNotIn("PDF32000_2008.pdf", ro.TAGGED)
+
+
 @unittest.skipUnless(ro.CLI.exists() and (ro.DL / "p17.pdf").exists(), "needs the release CLI and the reading-order corpus")
 class Orders(unittest.TestCase):
     """The bench reads each section in the order it names (review-1-4)."""

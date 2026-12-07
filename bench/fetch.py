@@ -67,7 +67,8 @@ FILES = {
 
 SETS = {
     "all": list(FILES),
-    # seven tagged files scored by bench/reading_order.py, and two untagged papers it compares with pdftotext
+    # seven tagged files scored by bench/reading_order.py, one it counts line shapes on (PDF 32000),
+    # and two untagged papers it compares with pdftotext
     "reading-order": [
         "p17.pdf",
         "fw9--2024.pdf",
@@ -76,6 +77,7 @@ SETS = {
         "NIST.SP.800-63-3.pdf",
         "NIST.SP.800-63b.pdf",
         "NIST.FIPS.203.pdf",
+        "PDF32000_2008.pdf",
         "1706.03762v7",
         "1512.03385v1",
     ],

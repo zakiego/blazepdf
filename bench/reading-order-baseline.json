@@ -1,4 +1,4 @@
-{"schema": 1, "pages": 20000, "platform": "linux-x86_64", "library": "13ce66f3ea00199e", "scorers": {"tagged": "e31c84eccadd77fb", "families": "ca53b1d0b1460e19"},
+{"schema": 1, "pages": 20000, "platform": "linux-x86_64", "library": "13ce66f3ea00199e", "scorers": {"tagged": "a768d6c689796262", "families": "ca53b1d0b1460e19"},
  "families": {
   "prose-columns": {"bad_pages": 1143, "breaks": 11547, "missing": 0, "fingerprint": "06b06ab932ce5e2a", "raster_bad_pages": 20000, "raster_breaks": 1095739},
   "cards": {"bad_pages": 2654, "breaks": 25351, "missing": 0, "fingerprint": "3609292b24cbd487", "raster_bad_pages": 20000, "raster_breaks": 584257},
@@ -27,22 +27,24 @@
   "shuffled": {"order": 1.0, "content": 1.0}
  },
  "tagged-geometry": {
-  "p17.pdf": {"pages": 132, "blocks": 6093, "bad_pages": 103, "broken": 448, "order_breaks": 315, "repeated": 0, "reversed_bad_pages": 131, "reversed_order_breaks": 5961, "truth": "2b229476e26a746e"},
-  "fw9--2024.pdf": {"pages": 6, "blocks": 242, "bad_pages": 4, "broken": 12, "order_breaks": 34, "repeated": 0, "reversed_bad_pages": 6, "reversed_order_breaks": 236, "truth": "2266f435955fbb57"},
-  "f1040--2024.pdf": {"pages": 2, "blocks": 124, "bad_pages": 2, "broken": 19, "order_breaks": 16, "repeated": 0, "reversed_bad_pages": 2, "reversed_order_breaks": 122, "truth": "436faa7fd6455827"},
-  "NIST.CSWP.29.pdf": {"pages": 32, "blocks": 364, "bad_pages": 6, "broken": 24, "order_breaks": 5, "repeated": 0, "reversed_bad_pages": 32, "reversed_order_breaks": 332, "truth": "355598d6c6db6a8b"},
-  "NIST.SP.800-63-3.pdf": {"pages": 76, "blocks": 794, "bad_pages": 3, "broken": 10, "order_breaks": 0, "repeated": 0, "reversed_bad_pages": 74, "reversed_order_breaks": 718, "truth": "d1127cfa44fdcff4"},
-  "NIST.SP.800-63b.pdf": {"pages": 80, "blocks": 1032, "bad_pages": 13, "broken": 84, "order_breaks": 22, "repeated": 0, "reversed_bad_pages": 80, "reversed_order_breaks": 952, "truth": "60a6d4254006205c"},
-  "NIST.FIPS.203.pdf": {"pages": 56, "blocks": 730, "bad_pages": 26, "broken": 102, "order_breaks": 5, "repeated": 0, "reversed_bad_pages": 55, "reversed_order_breaks": 674, "truth": "219003d39e842d52"}
+  "p17.pdf": {"pages": 132, "blocks": 6093, "bad_pages": 103, "broken": 448, "order_breaks": 315, "repeated": 0, "short_lines": 168, "detached_marks": 0, "reversed_bad_pages": 131, "reversed_order_breaks": 5961, "truth": "2b229476e26a746e"},
+  "fw9--2024.pdf": {"pages": 6, "blocks": 242, "bad_pages": 4, "broken": 12, "order_breaks": 34, "repeated": 0, "short_lines": 4, "detached_marks": 0, "reversed_bad_pages": 6, "reversed_order_breaks": 236, "truth": "2266f435955fbb57"},
+  "f1040--2024.pdf": {"pages": 2, "blocks": 124, "bad_pages": 2, "broken": 19, "order_breaks": 16, "repeated": 0, "short_lines": 0, "detached_marks": 0, "reversed_bad_pages": 2, "reversed_order_breaks": 122, "truth": "436faa7fd6455827"},
+  "NIST.CSWP.29.pdf": {"pages": 32, "blocks": 364, "bad_pages": 6, "broken": 24, "order_breaks": 5, "repeated": 0, "short_lines": 30, "detached_marks": 0, "reversed_bad_pages": 32, "reversed_order_breaks": 332, "truth": "355598d6c6db6a8b"},
+  "NIST.SP.800-63-3.pdf": {"pages": 76, "blocks": 794, "bad_pages": 3, "broken": 10, "order_breaks": 0, "repeated": 0, "short_lines": 69, "detached_marks": 0, "reversed_bad_pages": 74, "reversed_order_breaks": 718, "truth": "d1127cfa44fdcff4"},
+  "NIST.SP.800-63b.pdf": {"pages": 80, "blocks": 1032, "bad_pages": 13, "broken": 84, "order_breaks": 22, "repeated": 0, "short_lines": 78, "detached_marks": 0, "reversed_bad_pages": 80, "reversed_order_breaks": 952, "truth": "60a6d4254006205c"},
+  "NIST.FIPS.203.pdf": {"pages": 56, "blocks": 730, "bad_pages": 26, "broken": 102, "order_breaks": 5, "repeated": 0, "short_lines": 96, "detached_marks": 83, "reversed_bad_pages": 55, "reversed_order_breaks": 674, "truth": "219003d39e842d52"},
+  "PDF32000_2008.pdf": {"short_lines": 865, "detached_marks": 0}
  },
  "tagged-auto": {
-  "p17.pdf": {"pages": 132, "blocks": 6093, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "reversed_bad_pages": 131, "reversed_order_breaks": 5961, "truth": "2b229476e26a746e"},
-  "fw9--2024.pdf": {"pages": 6, "blocks": 242, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "reversed_bad_pages": 6, "reversed_order_breaks": 236, "truth": "2266f435955fbb57"},
-  "f1040--2024.pdf": {"pages": 2, "blocks": 124, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "reversed_bad_pages": 2, "reversed_order_breaks": 122, "truth": "436faa7fd6455827"},
-  "NIST.CSWP.29.pdf": {"pages": 32, "blocks": 364, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "reversed_bad_pages": 32, "reversed_order_breaks": 332, "truth": "355598d6c6db6a8b"},
-  "NIST.SP.800-63-3.pdf": {"pages": 76, "blocks": 794, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "reversed_bad_pages": 74, "reversed_order_breaks": 718, "truth": "d1127cfa44fdcff4"},
-  "NIST.SP.800-63b.pdf": {"pages": 80, "blocks": 1032, "bad_pages": 3, "broken": 29, "order_breaks": 13, "repeated": 0, "reversed_bad_pages": 80, "reversed_order_breaks": 952, "truth": "60a6d4254006205c"},
-  "NIST.FIPS.203.pdf": {"pages": 56, "blocks": 730, "bad_pages": 2, "broken": 3, "order_breaks": 0, "repeated": 0, "reversed_bad_pages": 55, "reversed_order_breaks": 674, "truth": "219003d39e842d52"}
+  "p17.pdf": {"pages": 132, "blocks": 6093, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 141, "detached_marks": 0, "reversed_bad_pages": 131, "reversed_order_breaks": 5961, "truth": "2b229476e26a746e"},
+  "fw9--2024.pdf": {"pages": 6, "blocks": 242, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 8, "detached_marks": 0, "reversed_bad_pages": 6, "reversed_order_breaks": 236, "truth": "2266f435955fbb57"},
+  "f1040--2024.pdf": {"pages": 2, "blocks": 124, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 0, "detached_marks": 0, "reversed_bad_pages": 2, "reversed_order_breaks": 122, "truth": "436faa7fd6455827"},
+  "NIST.CSWP.29.pdf": {"pages": 32, "blocks": 364, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 31, "detached_marks": 0, "reversed_bad_pages": 32, "reversed_order_breaks": 332, "truth": "355598d6c6db6a8b"},
+  "NIST.SP.800-63-3.pdf": {"pages": 76, "blocks": 794, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 70, "detached_marks": 0, "reversed_bad_pages": 74, "reversed_order_breaks": 718, "truth": "d1127cfa44fdcff4"},
+  "NIST.SP.800-63b.pdf": {"pages": 80, "blocks": 1032, "bad_pages": 3, "broken": 29, "order_breaks": 13, "repeated": 0, "short_lines": 278, "detached_marks": 0, "reversed_bad_pages": 80, "reversed_order_breaks": 952, "truth": "60a6d4254006205c"},
+  "NIST.FIPS.203.pdf": {"pages": 56, "blocks": 730, "bad_pages": 2, "broken": 3, "order_breaks": 0, "repeated": 0, "short_lines": 119, "detached_marks": 150, "reversed_bad_pages": 55, "reversed_order_breaks": 674, "truth": "219003d39e842d52"},
+  "PDF32000_2008.pdf": {"short_lines": 3226, "detached_marks": 0}
  },
  "clusters": {
   "prose-columns": {"caption-centred on_grid=false": [931, 35], "caption-centred on_grid=true": [898, 40], "caption-left on_grid=false": [900, 49], "caption-left on_grid=true": [921, 50], "equation on_grid=false": [894, 40], "equation on_grid=true": [931, 51], "footnote on_grid=false": [889, 24], "footnote on_grid=true": [888, 34], "heading-centred on_grid=false": [920, 44], "heading-centred on_grid=true": [840, 28], "list-indented on_grid=false": [964, 106], "list-indented on_grid=true": [886, 99], "none on_grid=-": [1883, 74], "para-blank-lines on_grid=-": [1816, 78], "right-aligned-line on_grid=false": [900, 36], "right-aligned-line on_grid=true": [882, 48], "short-column on_grid=-": [1821, 72], "two-line-items on_grid=-": [1836, 235]},

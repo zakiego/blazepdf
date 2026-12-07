@@ -108,6 +108,15 @@ reader can lose on are the ones on the drawn truth. Not a score either: the
 same files read in tag order on every page (--order tags), printed and
 written under "informational"/"tag-order", show what the gate saves.
 
+The block scores drop white space, so a word cut into one piece per line
+scores the same as the word, and inside a block the truth is the tag or the
+drawing order, which on math is not the printed order. So every tagged row
+also counts its line shape, from the output alone: lines of 1 or 2
+characters (short_lines) and combining marks with no letter before them
+(detached_marks). Both ratchet like the block numbers, and the same count
+for geometry is the yardstick for auto. PDF 32000 (SHAPE_ONLY) has those two
+numbers and nothing else: no truth, so no pdfminer in CI.
+
 Not a score: when pdftotext is on PATH, the mean per-page token similarity to
 its output on three real files is printed and written under "informational".
 It never enters the baseline (its default mode is wrong on the same layouts).
@@ -138,7 +147,7 @@ from pathlib import Path
 from rapidfuzz.distance import Levenshtein
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from block_score import file_score  # noqa: E402
+from block_score import file_score, line_shape  # noqa: E402
 from compare import ACCURACY, DOCS, content_f1, order_score, tokens  # noqa: E402
 from tagged_truth import INSIDE, NotTagged, digest, page_blocks, read, truth  # noqa: E402,F401
 
@@ -155,7 +164,12 @@ BASELINE = BENCH / "reading-order-baseline.json"
 # the same bits everywhere). In a local run off the baseline's platform a
 # count difference there is a warning; in CI, and everywhere else, it fails.
 PLATFORM_ROW = "scan-skew"
-LOWER_IS_BETTER = {"bad_pages", "breaks", "missing", "broken", "order_breaks", "repeated"}
+# The line-shape numbers of a tagged row (block_score.line_shape): lines of 1
+# or 2 characters, and combining marks with no letter before them. They need
+# no truth, and see what the block scores can't (a word cut into one piece
+# per line, an accent away from its letter).
+LINE_SHAPE = ("short_lines", "detached_marks")
+LOWER_IS_BETTER = {"bad_pages", "breaks", "missing", "broken", "order_breaks", "repeated", *LINE_SHAPE}
 HIGHER_IS_BETTER = {"order", "content"}
 # What a tagged row is measured on. It depends on the truth alone, so it moves
 # only when the truth or the scorer changes, and a move counts as worse.
@@ -175,7 +189,7 @@ TRUTH_DIGITS = 16
 SCORERS = {"families": ("families",), "tagged": ("tagged-geometry", "tagged-auto")}
 # The sections of tagged rows, and the order each one reads the files in.
 TAGGED_SECTIONS = {"tagged-geometry": "geometry", "tagged-auto": "auto"}
-TAGGED_METRICS = ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated", "reversed_bad_pages", "reversed_order_breaks", "truth")
+TAGGED_METRICS = ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated", *LINE_SHAPE, "reversed_bad_pages", "reversed_order_breaks", "truth")
 BLOCK_SCORE = BENCH / "block_score.py"
 # The crates the measured binaries are built from. --relabel is refused when
 # they differ from the baseline's: a relabel is measured on the library the
@@ -211,6 +225,11 @@ TAGGED = {
     "NIST.FIPS.203.pdf": ("219003d39e842d52f2d13fea83f646270b97ed43aedf832d93f65757b62b7230", "drawn"),
 }
 ADMIT_MAX = 1.0
+# Tagged files with line-shape numbers only, no truth and no block scores (in
+# both tagged sections). PDF 32000 is where tag order shredded the most lines
+# (review-2-1 finding 2), and a truth of its 753 pages would cost CI a
+# pdfminer run.
+SHAPE_ONLY = ("PDF32000_2008.pdf",)
 # Files compared with pdftotext, not scored.
 INFORMATIONAL = {"1706.03762v7": DL / "1706.03762v7", "1512.03385v1": DL / "1512.03385v1", "p17.pdf": DL / "p17.pdf"}
 
@@ -347,12 +366,20 @@ def run_tagged() -> tuple[dict, dict]:
             raise Stop(f"truth changed for {name} ({inside}): digest {got}, pinned {want}")
         back = file_score(t["pages"], reversed_texts(t["pages"]), t["artifacts"])
         for section, order in TAGGED_SECTIONS.items():
-            row = file_score(t["pages"], prasasti_text(pdf, order=order), t["artifacts"])
+            texts = prasasti_text(pdf, order=order)
+            row = file_score(t["pages"], texts, t["artifacts"])
+            row.update(line_shape(texts))
             row["reversed_bad_pages"] = back["bad_pages"]
             row["reversed_order_breaks"] = back["order_breaks"]
             row["truth"] = got[:TRUTH_DIGITS]
             out[section][name] = row
         tag_order[name] = file_score(t["pages"], prasasti_text(pdf, order="tags"), t["artifacts"])
+    for name in SHAPE_ONLY:
+        pdf = DL / name
+        if not pdf.exists():
+            raise Stop(f"missing {pdf.relative_to(ROOT)} (uv run --project bench bench/fetch.py --set reading-order)")
+        for section, order in TAGGED_SECTIONS.items():
+            out[section][name] = line_shape(prasasti_text(pdf, order=order))
     return out, tag_order
 
 
@@ -405,9 +432,10 @@ def files_table(files: dict) -> list[str]:
 
 
 def tagged_table(rows: dict) -> list[str]:
-    lines = ["| File | Pages | Bad pages | Blocks | Broken | Order breaks | Repeated |", "|---|---:|---:|---:|---:|---:|---:|"]
+    lines = ["| File | Pages | Bad pages | Blocks | Broken | Order breaks | Repeated | Lines of 1-2 chars | Detached marks |", "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for name, r in rows.items():
-        lines.append(f"| {name} | {r['pages']} | {r['bad_pages']} | {r['blocks']} | {r['broken']} | {r['order_breaks']} | {r['repeated']} |")
+        cells = [r.get(m, "") for m in ("pages", "bad_pages", "blocks", "broken", "order_breaks", "repeated", *LINE_SHAPE)]
+        lines.append(f"| {name} | " + " | ".join(str(c) for c in cells) + " |")
     return lines
 
 
