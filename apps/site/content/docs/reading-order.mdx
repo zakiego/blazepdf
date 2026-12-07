@@ -20,7 +20,7 @@ Segments are then ordered by cutting the page into regions. A vertical cut is on
 
 ## Headers, footers and page numbers
 
-A title, a running header or a footer that runs across both columns doesn't stop the columns from being found. prasasti looks for the band of the page that holds the columns, even when there's a full-width line above it and another below. The header comes first, then the left column, then the right column, then the footer. A page number centred in the gutter between the columns belongs to neither of them, so it comes after both.
+A title, a running header or a footer that runs across both columns usually doesn't stop the columns from being found. prasasti looks for the band of the page that holds the columns, even when there's a full-width line above it and another below. The header comes first, then the left column, then the right column, then the footer. A page number centred in the gutter between the columns belongs to neither of them, so it comes after both.
 
 ## Tables
 
@@ -30,7 +30,7 @@ Cells that hold whole sentences are wide enough to look like columns. Those stil
 
 ## A date beside a heading
 
-A CV or a report often has a date or a value at the right end of a row, set apart by a wide gap: an employer on the left, the years on the right. The two sides share their baselines and the right side has one entry per heading, so prasasti reads them as rows, not as a second column. The date stays on the line of the heading it belongs to. The same goes for dates on the left of each entry and for a column of values set flush right.
+A CV or a report often has a date or a value at the right end of a row, set apart by a wide gap: an employer on the left, the years on the right. The two sides share their baselines and the right side has one entry per heading, so prasasti reads them as rows, not as a second column. The date stays on the line of the heading it belongs to. The same goes for dates on the left of each entry, for a date with a place under it, and for values of different widths set flush right on three or more rows. When the same page also has a block in two columns, such as a list of skills, the dates stay on their rows and the block still reads one column after the other.
 
 ## Superscripts and subscripts
 
@@ -46,18 +46,21 @@ Some programs place every word on its own and never write a space character. pra
 
 ## Scanned pages
 
-The text layer of a scanned page is rarely straight. When the lines lean by a few degrees, prasasti turns the page back by the typical angle of its text before it forms lines, so the lines keep their order and the words of each line stay together. Text turned on its side or upside down is read on its own, after the upright text.
+The text layer of a scanned page is rarely straight. When the text is drawn at an angle of a few degrees, prasasti turns the page back by the typical angle of its text before it forms lines, so the lines keep their order and the words of each line stay together. Text drawn straight on the same page, such as a footer added later, is left as it is. Text turned on its side or upside down is read on its own, after the upright text.
 
 ## Limits
 
 Some layouts can't be told apart from the position of the text alone, so they don't come out the way a person would read them.
 
 - A footer split into a left piece and a right piece under two columns: each piece comes out after the column above it.
-- A table whose rows are as close as lines of text, or whose cells all fill their column, can read column by column.
+- A table whose rows are as close as lines of text, or most of whose cells fill their column, can read column by column.
 - A narrow table or a figure beside a column of text: the table rows and the text lines are interleaved.
 - A cell centred vertically beside a cell of two lines comes out between those two lines.
 - A drop cap comes out on the line that shares its baseline, not at the start of the paragraph.
 - Text turned on its side, such as a stamp in the margin, comes after all the upright text instead of where it sits on the page.
+- Columns under many separate full-width blocks, such as the first page of a paper with a title, authors, affiliations, an abstract and a footnote, can still come out line by line.
+- Only two rows with a date set flush right look like a full column beside a column of two lines, so those two dates come out after the rest of the page.
+- A note beside a paragraph that sits exactly on one of its baselines is read as part of that line.
 
 ## How well it works
 

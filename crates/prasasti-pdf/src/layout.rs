@@ -3,6 +3,7 @@
 //! 1. Runs are grouped by writing direction and turned so text is horizontal.
 //!    Runs within a few degrees of a direction join it, and the group is
 //!    turned by its typical skew, so a slightly skewed scan reads straight.
+//!    Runs drawn exactly straight on such a page are not turned.
 //! 2. Runs on the same baseline form a line. Superscripts and subscripts are
 //!    moved onto the baseline of the text they touch. A line is split into
 //!    segments at gaps wider than about one em (column gutters, table cells).
