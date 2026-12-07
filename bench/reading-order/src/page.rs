@@ -41,7 +41,7 @@ impl From<bool> for Join {
 }
 
 /// What a correct reader must produce for a page, written down by the generator.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct Truth {
     /// Keys that must follow each other directly, each with how it sits
     /// against the key before it.
@@ -53,6 +53,20 @@ pub struct Truth {
     /// Pairs of keys that must come out on different lines: a row and the
     /// next row of boxes, a title and what follows it, two cards.
     pub apart: Vec<(String, String)>,
+}
+
+/// The derived format, with `apart` left out when empty: a truth without it
+/// prints as it did before the field existed, so the fingerprint of a family
+/// that doesn't use it stays the same.
+impl std::fmt::Debug for Truth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut d = f.debug_struct("Truth");
+        d.field("chains", &self.chains).field("groups", &self.groups).field("ordered", &self.ordered);
+        if !self.apart.is_empty() {
+            d.field("apart", &self.apart);
+        }
+        d.finish()
+    }
 }
 
 /// One generated page: the runs a PDF would give, and the accepted orders.
