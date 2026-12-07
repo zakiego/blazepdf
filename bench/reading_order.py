@@ -27,6 +27,12 @@ results file instead of running, for copying the Linux numbers from the CI
 artifact. --init writes the baseline when there is none, and refuses when git
 has it at HEAD.
 
+The baseline also keeps each family's bad pages per cluster ("clusters", one
+line per family). A cluster whose bad pages rose by more than 1% of its pages,
+on the same pages, is a WORSE-CLUSTER line in --check, --update and
+--diff-baseline: a family total can hide one layout newly broken behind
+another fixed. It is reported, not enforced.
+
 --diff-baseline lists every row of the baseline that differs from the one at a
 git ref (worse, relabeled, gone, new, better) and a changed library or scorer.
 CI runs it against the base branch and writes the list into the step summary,
@@ -148,6 +154,9 @@ BLOCK_SCORE = BENCH / "block_score.py"
 # baseline was, so a move under it is the benchmark's, not the layout's.
 LIBRARY = ("crates/prasasti", "crates/prasasti-pdf", "crates/prasasti-txt", "crates/prasasti-cli")
 TOLERANCE = 1e-9
+# A cluster whose bad pages rose by more than this share of its pages is a
+# WORSE-CLUSTER line. A report, not enforced: see cluster_report.
+CLUSTER_RISE = 0.01
 SECTIONS = ("families", "files", "tagged")
 # Tagged files and the SHA-256 of their truth (tagged_truth.digest). A different
 # digest stops the run: a new pdfminer must not move the score quietly. Each
@@ -432,6 +441,9 @@ def baseline_of(result: dict) -> dict:
             "tagged-geometry": {k: {m: f[m] for m in tagged_metrics if m in f} for k, f in result.get("tagged-geometry", {}).items()},
         }
     )
+    clusters = {k: {c: [v["pages"], v["bad_pages"]] for c, v in f["clusters"].items()} for k, f in result.get("families", {}).items() if f.get("clusters")}
+    if clusters:
+        b["clusters"] = clusters
     return b
 
 
@@ -548,6 +560,29 @@ def compare(base: dict, cur: dict) -> Diff:
     return d
 
 
+def cluster_report(base: dict, cur: dict) -> list[str]:
+    """WORSE-CLUSTER lines: a cluster of a family whose bad pages rose by more
+    than CLUSTER_RISE of its pages, in a family measured on the same pages
+    (same fingerprint). A family's total can hide one look-alike layout newly
+    broken behind another fixed. Reported by --check, --update and
+    --diff-baseline, never enforced: a step that trades clusters says why in
+    its PR."""
+    lines = []
+    b_cl, c_cl = base.get("clusters", {}), cur.get("clusters", {})
+    off_platform = base.get("platform") != cur.get("platform")
+    for fam in b_cl.keys() & c_cl.keys():
+        if off_platform and fam == PLATFORM_ROW:
+            continue
+        b_fp = base.get("families", {}).get(fam, {}).get("fingerprint")
+        if b_fp is None or b_fp != cur.get("families", {}).get(fam, {}).get("fingerprint"):
+            continue
+        for name in sorted(b_cl[fam].keys() & c_cl[fam].keys()):
+            (_, old), (pages, new) = b_cl[fam][name], c_cl[fam][name]
+            if new - old > CLUSTER_RISE * pages:
+                lines.append(f"WORSE-CLUSTER {fam} [{name}] bad_pages {old} -> {new} (of {pages} pages; a report, not enforced)")
+    return sorted(lines)
+
+
 def in_ci() -> bool:
     return bool(os.environ.get("GITHUB_ACTIONS"))
 
@@ -567,10 +602,16 @@ def check(base: dict, result: dict) -> int:
     if base["pages"] != result["pages"]:
         print(f"error: the baseline has {base['pages']} pages per family, this run {result['pages']}", file=sys.stderr)
         return 2
-    d = compare(base, baseline_of(result))
+    cur = baseline_of(result)
+    d = compare(base, cur)
     panics = {k: f["panics"] for k, f in result.get("families", {}).items() if f.get("panics", 0) > 0}
-    for line in d.warn + d.failing():
+    clusters = cluster_report(base, cur)
+    for line in d.warn + clusters + d.failing():
         print(line)
+    step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if clusters and step_summary:
+        with open(step_summary, "a") as f:
+            f.write("### Reading order: clusters that got worse (not enforced)\n\n" + "\n".join(f"- `{line}`" for line in clusters) + "\n\n")
     for k, n in panics.items():
         print(f"PANIC {k}: layout panicked on {n} pages")
     if d.failing() or panics:
@@ -587,7 +628,9 @@ def dump_baseline(b: dict) -> str:
         if key in b:
             head += f", {json.dumps(key)}: {json.dumps(b[key])}"
     parts = [head]
-    for section in ("families", "files", "tagged-geometry"):
+    for section in ("families", "files", "tagged-geometry", "clusters"):
+        if section not in b:
+            continue
         body = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in b[section].items())
         parts.append(f' {json.dumps(section)}: {{\n{body}\n }}' if body else f" {json.dumps(section)}: {{}}")
     return ",\n".join(parts) + "}\n"
@@ -620,7 +663,7 @@ def update(base: dict | None, result: dict, accept: set[str], relabel: set[str] 
             return 2
         # strict here: compared as if on one platform, so a worse row still needs --accept-worse
         d = compare({**base, "platform": cur["platform"]}, cur)
-        for line in d.failing():
+        for line in cluster_report(base, cur) + d.failing():
             print(line)
         if d.lost:
             print("refusing to update: the run lost what the rows above are measured on; no flag takes that", file=sys.stderr)
@@ -712,7 +755,7 @@ def baseline_diff(old: dict, new: dict) -> list[str]:
     # the advice after ": " is for a run, not for a committed baseline
     for line in d.worse + d.labels + d.lost + d.shape + d.better:
         lines.append(line.split(": ")[0])
-    return lines
+    return lines + [line.split(" (")[0] for line in cluster_report({**old, "platform": new["platform"]}, new)]
 
 
 def diff_against(ref: str) -> int:

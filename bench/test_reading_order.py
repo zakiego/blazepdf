@@ -22,7 +22,7 @@ import reading_order as ro  # noqa: E402
 def result(platform: str = "linux-x86_64") -> dict:
     """A run of all three sections, the way reading_order.py writes it."""
     fam = {
-        "invoice": {"pages": 100, "bad_pages": 60, "breaks": 150, "missing": 0, "panics": 0, "fingerprint": "00000000000000aa"},
+        "invoice": {"pages": 100, "bad_pages": 60, "breaks": 150, "missing": 0, "panics": 0, "fingerprint": "00000000000000aa", "clusters": {"a": {"pages": 50, "bad_pages": 40}, "b": {"pages": 50, "bad_pages": 20}}},
         "scan-skew": {"pages": 100, "bad_pages": 8, "breaks": 90, "missing": 0, "panics": 0, "fingerprint": "00000000000000bb"},
     }
     return {
@@ -333,6 +333,55 @@ class Ratchet(unittest.TestCase):
             self.assertEqual(self.run_quiet(ro.init, result())[0], 0)
         finally:
             ro.baseline_in_git = saved
+
+    # per-cluster counts: a family total that hides a cluster that got worse
+
+    def cluster_traded(self) -> dict:
+        r = result()
+        inv = r["families"]["invoice"]
+        inv["clusters"]["a"]["bad_pages"] = 10
+        inv["clusters"]["b"]["bad_pages"] = 30
+        inv.update(bad_pages=40, breaks=130)
+        return r
+
+    def test_baseline_keeps_per_cluster_counts(self):
+        self.assertEqual(self.base()["clusters"]["invoice"], {"a": [50, 40], "b": [50, 20]})
+
+    def test_worse_cluster_is_reported_without_failing_the_update(self):
+        r = self.cluster_traded()
+        code, out = self.run_quiet(ro.check, self.base(), r)
+        self.assertEqual(code, 1)  # the family is BETTER, which needs --update
+        self.assertIn("WORSE-CLUSTER invoice [b] bad_pages 20 -> 30", out)
+        self.assertNotIn("[a]", out)
+        code, out = self.run_quiet(ro.update, self.base(), r, set(), set())
+        self.assertEqual(code, 0, out)
+        self.assertIn("WORSE-CLUSTER invoice [b]", out)
+        self.assertEqual(self.base()["clusters"]["invoice"]["b"], [50, 30])
+
+    def test_cluster_within_one_percent_is_quiet(self):
+        r = result()
+        r["families"]["invoice"]["clusters"]["b"]["bad_pages"] = 20
+        r["families"]["invoice"]["clusters"]["a"]["bad_pages"] = 40
+        # 50 pages: a rise of 1 page is 2%, so take a 200-page cluster for the 1% edge
+        base = self.base()
+        base["clusters"]["invoice"]["a"] = [200, 40]
+        r["families"]["invoice"]["clusters"]["a"] = {"pages": 200, "bad_pages": 42}
+        _, out = self.run_quiet(ro.check, base, r)
+        self.assertNotIn("WORSE-CLUSTER", out)
+        r["families"]["invoice"]["clusters"]["a"]["bad_pages"] = 43
+        _, out = self.run_quiet(ro.check, base, r)
+        self.assertIn("WORSE-CLUSTER invoice [a]", out)
+
+    def test_relabeled_family_has_no_cluster_report(self):
+        r = self.cluster_traded()
+        r["families"]["invoice"]["fingerprint"] = "00000000000000cc"
+        _, out = self.run_quiet(ro.check, self.base(), r)
+        self.assertNotIn("WORSE-CLUSTER", out)
+
+    def test_worse_cluster_is_in_the_baseline_diff(self):
+        old = self.base()
+        self.run_quiet(ro.update, old, self.cluster_traded(), set(), set())
+        self.assertIn("WORSE-CLUSTER invoice [b] bad_pages 20 -> 30", "\n".join(ro.baseline_diff(old, self.base())))
 
     def test_run_without_library_or_scorers_is_refused(self):
         for key in ("library", "scorers"):
