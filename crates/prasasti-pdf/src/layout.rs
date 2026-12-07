@@ -815,16 +815,85 @@ fn horizontal_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>) -> Option<(V
         }
     }
     bands.sort_by(|p, q| (q.1 - q.0).cmp(&(p.1 - p.0)).then(p.0.cmp(&q.0)));
-    // a band needs three lines on each side to count as columns: two lines
-    // beside two lines between other text is more often one entry (a name
-    // over a role, a date over a place) than a block of columns
+    // A small block beside other text is a block of columns (a letterhead,
+    // the end of a column), unless it is one of the entries of a list: the
+    // same small block repeats down the region at the same gutter (a date
+    // over a place under each heading), or the text beside it starts higher.
     for (from, to) in bands {
-        if vertical_cut(segs, &sorted[from..to], bans, 3).is_some() {
+        let band = &sorted[from..to];
+        let found = match vertical_cut(segs, band, bans, 3) {
+            Some(cut) => !part_of_entries(segs, &sorted, band, cut, 3),
+            None => vertical_cut(segs, band, bans, 2).is_some_and(|cut| !part_of_entries(segs, &sorted, band, cut, 2)),
+        };
+        if found {
             let k = if from > 0 { from } else { to };
             return Some((sorted[..k].to_vec(), sorted[k..].to_vec()));
         }
     }
     None
+}
+
+/// Whether the side of `band` with fewer lines at `cut` (the right one on a
+/// tie) is part of a list of entries rather than a block of columns. It is
+/// when the region has two or more blocks like it on that side: at most
+/// `most` lines, apart from the rest of the side by more than 2.5 em, and
+/// lined up with the band's block (dates at one tab stop or set flush right,
+/// one under each entry). On the left side only the edge toward the gutter
+/// counts, since all text there starts at the margin. With `most` 3 only
+/// short values count, since two columns of three lines of text under each
+/// heading are columns. With `most` 2 it also is when the text beside it
+/// starts higher (a heading over the entry), while a letterhead or the end
+/// of a column starts level with the text beside it. Linear in the region
+/// after a sort.
+fn part_of_entries(segs: &[Seg], region: &[usize], band: &[usize], cut: f32, most: usize) -> bool {
+    let med = median(band.iter().map(|&i| segs[i].size).collect()).max(1.0);
+    let left = |i: usize| segs[i].x1 <= cut;
+    let right = |i: usize| segs[i].x0 >= cut;
+    let count = |on: &dyn Fn(usize) -> bool| {
+        let mut v: Vec<usize> = band.iter().filter(|&&i| on(i)).map(|&i| segs[i].line).collect();
+        v.sort_unstable();
+        v.dedup();
+        v.len()
+    };
+    let (nl, nr) = (count(&left), count(&right));
+    let on: &dyn Fn(usize) -> bool = if nr <= nl { &right } else { &left };
+    let span = |it: &mut dyn Iterator<Item = usize>| it.fold((f32::MAX, f32::MIN), |(a, b), i| (a.min(segs[i].x0), b.max(segs[i].x1)));
+    let (bx0, bx1) = span(&mut band.iter().copied().filter(|&i| on(i)));
+    let short = |i: usize| segs[i].x1 - segs[i].x0 < 12.0 * med;
+    if most >= 3 && (nl.min(nr) > most || !band.iter().all(|&i| !on(i) || short(i))) {
+        return false;
+    }
+    let top = band.iter().filter(|&&i| on(i)).fold(f32::MIN, |m, &i| m.max(segs[i].y));
+    let off: &dyn Fn(usize) -> bool = if nr <= nl { &left } else { &right };
+    if most < 3 && region.iter().any(|&i| off(i) && segs[i].y > top + 0.5 * med && segs[i].y - top <= 2.5 * segs[i].size.max(med)) {
+        return true;
+    }
+    let side: Vec<usize> = region.iter().copied().filter(|&i| on(i)).collect();
+    let mut found = 0;
+    let mut start = 0;
+    let mut lines: Vec<usize> = Vec::new();
+    for k in 1..=side.len() {
+        if k < side.len() {
+            let (p, q) = (&segs[side[k - 1]], &segs[side[k]]);
+            if p.y - q.y <= 2.5 * p.size.max(q.size) {
+                continue;
+            }
+        }
+        let block = &side[start..k];
+        start = k;
+        lines.clear();
+        lines.extend(block.iter().map(|&i| segs[i].line));
+        lines.sort_unstable();
+        lines.dedup();
+        let (x0, x1) = span(&mut block.iter().copied());
+        if lines.len() <= most && (most < 3 || block.iter().all(|&i| short(i))) && (if nr <= nl { (x0 - bx0).abs() <= med || (x1 - bx1).abs() <= 0.3 * med } else { (x1 - bx1).abs() <= med }) {
+            found += 1;
+            if found >= 2 {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -1334,6 +1403,65 @@ mod tests {
             items.extend([(item("L", i), 50.0, y, 10.0), (item("R", i), 320.0, y, 10.0)]);
         }
         let want: Vec<String> = (0..8).map(|i| item("L", i)).chain((0..8).map(|i| item("R", i))).collect();
+        assert_eq!(layout(&page_of(&[items])), want.join("\n"));
+    }
+
+    const BODY: &str = "full width line of body text that runs across the whole page from the left margin to the right margin of it";
+
+    /// A letterhead: an address block of four lines beside a block of two
+    /// lines, with body text under both. The two blocks are read one after
+    /// the other.
+    #[test]
+    fn letterhead_with_two_lines_at_the_right() {
+        let address = ["Acme Corporation Limited", "12 Example Street, Suite 400", "Springfield, Ohio 45501", "accounts@example.com"];
+        let invoice = ["Invoice number: INV-2024-0042", "Invoice date: 12 March 2024"];
+        let mut items: Vec<(String, f32, f32, f32)> = Vec::new();
+        items.extend(address.iter().enumerate().map(|(i, a)| (a.to_string(), 60.0, 760.0 - 13.0 * i as f32, 10.0)));
+        items.extend(invoice.iter().enumerate().map(|(i, a)| (a.to_string(), 380.0, 760.0 - 13.0 * i as f32, 10.0)));
+        let body: Vec<String> = (1..=3).map(|i| format!("B{i} {BODY}")).collect();
+        items.extend(body.iter().enumerate().map(|(i, b)| (b.clone(), 60.0, 690.0 - 13.0 * i as f32, 10.0)));
+        assert_eq!(layout(&page_of(&[items])), format!("{}\n{}\n{}", address.join("\n"), invoice.join("\n"), body.join("\n")));
+    }
+
+    /// The last page of a two-column article: a full left column beside a
+    /// right column of two lines, under a running header or over a footer.
+    /// The right column follows the whole left column.
+    #[test]
+    fn last_page_with_a_two_line_column_and_a_header_or_footer() {
+        let line = |tag: &str, i: usize| format!("{tag}{i} lorem ipsum dolor sit amet consectetur elit");
+        let left: Vec<String> = (1..=30).map(|i| line("L", i)).collect();
+        let right: Vec<String> = (1..=2).map(|i| line("R", i)).collect();
+        let full = format!("H1 {BODY}");
+        for header in [true, false] {
+            let mut items: Vec<(String, f32, f32, f32)> = Vec::new();
+            items.push((full.clone(), 50.0, if header { 730.0 } else { 300.0 }, 10.0));
+            items.extend(left.iter().enumerate().map(|(i, l)| (l.clone(), 50.0, 700.0 - 12.0 * i as f32, 10.0)));
+            items.extend(right.iter().enumerate().map(|(i, l)| (l.clone(), 320.0, 700.0 - 12.0 * i as f32, 10.0)));
+            let columns = format!("{}\n{}", left.join("\n"), right.join("\n"));
+            let want = if header { format!("{full}\n{columns}") } else { format!("{columns}\n{full}") };
+            assert_eq!(layout(&page_of(&[items])), want, "header {header}");
+        }
+    }
+
+    /// Entries of three rows, each a label at the left and a value at one tab
+    /// stop (a name and a date, a role and a place, a team and a contract),
+    /// with long bullets under them: every value stays on its row.
+    #[test]
+    fn entries_of_three_rows_of_values_between_long_bullets() {
+        let bullet = "- built and shipped the thing for every team in the company and then measured it for a full year afterwards";
+        let mut items: Vec<(String, f32, f32, f32)> = vec![("Experience".into(), 51.0, 740.0, 12.0)];
+        let mut want = vec!["Experience".to_string()];
+        for i in 1..=3 {
+            let y = 716.0 - 75.0 * (i - 1) as f32;
+            let rows = [(format!("N{i} Institute of Things"), format!("D{i} 2021 - Present")), (format!("T{i} Research Assistant"), format!("P{i} Springfield, Ohio")), (format!("G{i} Platform team"), format!("K{i} Full time"))];
+            for (r, (label, value)) in rows.into_iter().enumerate() {
+                let ry = y - 13.0 * r as f32;
+                want.push(format!("{label} {value}"));
+                items.extend([(label, 51.0, ry, 10.0), (value, 430.0, ry, 10.0)]);
+            }
+            items.extend([(bullet.to_string(), 51.0, y - 39.0, 10.0), (bullet.to_string(), 51.0, y - 52.0, 10.0)]);
+            want.extend([bullet.to_string(), bullet.to_string()]);
+        }
         assert_eq!(layout(&page_of(&[items])), want.join("\n"));
     }
 
