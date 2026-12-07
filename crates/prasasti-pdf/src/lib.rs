@@ -756,7 +756,7 @@ mod tests {
         let t = tree(&[("P", (0..10).collect()), ("P", (10..20).collect())]);
         let columns = [left, right].concat().join("\n");
         // 5 letters outside the tree: 2.5%
-        let (auto, geometry, tags) = orders(TAG_CAT, &format!("{c} BT /F1 10 Tf 72 500 Td (abcde) Tj ET"), "", &[t.clone()]);
+        let (auto, geometry, tags) = orders(TAG_CAT, &format!("{c} BT /F1 10 Tf 72 500 Td (abcde) Tj ET"), "", std::slice::from_ref(&t));
         assert_eq!(auto, geometry);
         assert_eq!(tags, format!("{columns}\nabcde"));
         // 1 letter: 0.5%, read in tag order with the loose text after the body
