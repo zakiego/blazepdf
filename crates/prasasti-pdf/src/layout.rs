@@ -831,6 +831,9 @@ fn horizontal_cut(segs: &[Seg], page: &[usize], idx: &[usize], bans: &mut Vec<Ba
         };
         if found {
             let to = heading_under_band(segs, &sorted, &edges, from, to, bans);
+            if let Some(e) = blocks_over_band(segs, &sorted, &edges, from, to, bans) {
+                return Some((sorted[..e].to_vec(), sorted[e..].to_vec()));
+            }
             let k = if from > 0 { from } else { to };
             return Some((sorted[..k].to_vec(), sorted[k..].to_vec()));
         }
@@ -880,6 +883,47 @@ fn heading_under_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usi
     } else {
         to
     }
+}
+
+/// Where a band of columns really starts, when its first lines are blocks
+/// set over both columns (author blocks side by side over the gutter): the
+/// lowest gap above which every line sits on one side of the cut, none
+/// starts at the left edge of the column under it (the blocks are centred,
+/// the columns flush left), each side sits a blank line or more above its
+/// column, and below which the band still holds columns of three lines or
+/// more.
+fn blocks_over_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usize, to: usize, bans: &mut Vec<Ban>) -> Option<usize> {
+    let cut = vertical_cut(segs, &sorted[from..to], bans, 2)?;
+    let med = median(sorted[from..to].iter().map(|&i| segs[i].size).collect()).max(1.0);
+    let mut found = None;
+    for &e in edges.iter().filter(|&&e| e > from && e < to) {
+        let (piece, rest) = (&sorted[from..e], &sorted[e..to]);
+        let mut lines: Vec<usize> = piece.iter().map(|&i| segs[i].line).collect();
+        lines.sort_unstable();
+        lines.dedup();
+        if lines.len() > 8 || !piece.iter().all(|&i| segs[i].x1 <= cut || segs[i].x0 >= cut) {
+            break;
+        }
+        // on each side the piece is set in from the column under it; it ends
+        // here when each side also sits a blank line or more above its column
+        let side = |left: bool, i: usize| if left { segs[i].x1 <= cut } else { segs[i].x0 >= cut };
+        let set_in = [true, false].iter().all(|&left| {
+            let edge = rest.iter().filter(|&&i| side(left, i)).fold(f32::MAX, |m, &i| m.min(segs[i].x0));
+            piece.iter().any(|&i| side(left, i)) && piece.iter().all(|&i| !side(left, i) || (segs[i].x0 - edge).abs() > med)
+        });
+        if !set_in {
+            break;
+        }
+        let apart = [true, false].iter().all(|&left| {
+            let low = piece.iter().filter(|&&i| side(left, i)).fold(f32::MAX, |m, &i| m.min(segs[i].y));
+            let high = rest.iter().filter(|&&i| side(left, i)).fold(f32::MIN, |m, &i| m.max(segs[i].y));
+            low - high >= 2.0 * med
+        });
+        if apart && vertical_cut(segs, rest, bans, 3).is_some() {
+            found = Some(e);
+        }
+    }
+    found
 }
 
 /// Whether the side of `band` with fewer lines at `cut` (the right one on a
@@ -1563,6 +1607,32 @@ mod tests {
             let want = format!("Acme Corporation Limited\n{}\n{}\n{}", address.join("\n"), invoice.join("\n"), body.join("\n"));
             assert_eq!(layout(&page_of(&[items])), want, "start {start}, name size {name_size}");
         }
+    }
+
+    /// The first page of a paper: a title, two author blocks side by side over
+    /// the gutter of the columns below, then two columns with the abstract at
+    /// the top of the left one. Both authors come before the columns.
+    #[test]
+    fn author_blocks_over_two_columns_come_first() {
+        let title = "A Study of Example Things in Sample Places";
+        let mut items: Vec<(String, f32, f32, f32)> = vec![(title.into(), 120.0, 730.0, 17.0)];
+        for (x, k) in [(120.0, 1), (380.0, 2)] {
+            let lines = [(format!("Author Number {k}"), 12.0), (format!("Institute of Things {k}"), 10.0), (format!("author{k}@example.org"), 9.0)];
+            for (i, (t, size)) in lines.into_iter().enumerate() {
+                items.push((t, x, 705.0 - 13.0 * i as f32, size));
+            }
+        }
+        items.push(("Abstract".into(), 50.0, 630.0, 11.0));
+        let line = |tag: &str, i: usize| format!("{tag}{i} lorem ipsum dolor sit amet consectetur elit sed");
+        items.extend((1..=30).map(|i| (line("L", i), 50.0, 630.0 - 24.0 - 12.0 * (i - 1) as f32, 10.0)));
+        items.extend((1..=32).map(|i| (line("R", i), 320.0, 630.0 - 12.0 * (i - 1) as f32, 10.0)));
+        let mut body = vec!["Abstract".to_string()];
+        body.extend((1..=30).map(|i| line("L", i)));
+        body.extend((1..=32).map(|i| line("R", i)));
+        let out = layout(&page_of(&[items]));
+        assert!(out.starts_with(title), "title first:\n{out}");
+        assert!(out.find("author2@example.org").unwrap() < out.find("Abstract").unwrap(), "authors after the abstract:\n{out}");
+        assert!(out.ends_with(&body.join("\n")), "columns out of order:\n{out}");
     }
 
     /// A two-line block at the left that starts one line below the top of a
