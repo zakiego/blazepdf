@@ -139,6 +139,8 @@ struct Walk<'d> {
     rolemap: HashMap<Vec<u8>, Vec<u8>>,
     /// By the name an element gives, before the role map.
     roles: HashMap<Vec<u8>, Role>,
+    /// Index into `tree.roles` by the name after the role map.
+    role_ids: HashMap<Vec<u8>, u16>,
     page_of: HashMap<u32, u32>,
     blocks: u32,
 }
@@ -177,6 +179,7 @@ fn walk(doc: &Document, fast: bool) -> Option<StructTree> {
         tree,
         rolemap,
         roles: HashMap::new(),
+        role_ids: HashMap::from([(Vec::new(), 0)]),
         page_of,
         blocks: 0,
     };
@@ -291,11 +294,13 @@ impl Walk<'_> {
         let name = cur.to_vec();
         let inline = INLINE.contains(&name.as_slice());
         let artifact = name == b"Artifact";
-        let id = match self.tree.roles.iter().position(|r| *r == name) {
-            Some(i) => i as u16,
+        let id = match self.role_ids.get(&name) {
+            Some(&i) => i,
             None if self.tree.roles.len() < u16::MAX as usize => {
+                let i = self.tree.roles.len() as u16;
+                self.role_ids.insert(name.clone(), i);
                 self.tree.roles.push(name);
-                (self.tree.roles.len() - 1) as u16
+                i
             }
             None => 0,
         };
@@ -1110,6 +1115,23 @@ mod tests {
     fn a_kid_that_is_a_stream_is_skipped() {
         let got = roles(&[ROOT7, "<< /S /P /Pg 4 0 R /K [8 0 R 1] >>", "<< /S /P /K 5 /Length 3 >>\nstream\nabc\nendstream"]);
         assert_eq!(got, vec![(1, "P".into(), false)]);
+    }
+
+    // review-2-1 finding 6: many role names
+
+    #[test]
+    fn many_role_names_each_get_an_id_up_to_the_cap() {
+        let n = 70_000;
+        let kids: String = (0..n).map(|i| format!("<< /S /R{i} /Pg 4 0 R /K {i} >>")).collect::<Vec<_>>().join(" ");
+        let root = format!("<< /Type /StructTreeRoot /K [{kids}] >>");
+        let t = read(&doc(TAGGED, 1, &[root.as_str()])).expect("a tree");
+        assert_eq!(t.roles.len(), u16::MAX as usize);
+        let p = &t.pages[0];
+        assert_eq!(p.len(), n);
+        assert_eq!(t.role(&p[7]), b"R7");
+        assert_eq!(t.role(&p[u16::MAX as usize - 2]), format!("R{}", u16::MAX - 2).as_bytes());
+        // past the cap: no role
+        assert_eq!(t.role(&p[n - 1]), b"");
     }
 
     #[test]
