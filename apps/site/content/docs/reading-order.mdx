@@ -3,12 +3,34 @@ title: Reading order
 description: How prasasti puts the text of a PDF page back in the order a person reads it.
 ---
 
-A PDF doesn't store text in reading order. It stores drawing commands: put these letters at this spot, then those letters at that spot. The order of the commands is whatever the program that made the file chose. prasasti ignores that order and rebuilds it from where the text sits on the page.
+A PDF doesn't store text in reading order. It stores drawing commands: put these letters at this spot, then those letters at that spot. The order of the commands is whatever the program that made the file chose. prasasti ignores that order and rebuilds it from where the text sits on the page, unless the file is tagged and its tags can be trusted.
 
 ```python
 doc = prasasti.Document("two-column-paper.pdf")
 print(doc.page_text(0))   # the left column, then the right
 ```
+
+## Tagged PDFs
+
+Some files also store the order their author meant. A tagged PDF has a structure tree: a list of headings, paragraphs, list items and table cells in reading order, each pointing at the text it holds on the page. Accessible documents, such as many government forms and reports, are tagged.
+
+On a tagged file prasasti checks the tags of each page before it uses them. It follows them when they cover the text of the page and don't contradict where, and in what order, the text is drawn. On any other page it falls back to the position of the text, as below. The choice is made page by page, so one bad page doesn't cost the rest of the file its tags.
+
+Text the tags leave out, such as a running header, a footer or a page number marked as page furniture, doesn't land inside a paragraph. What sits above the tagged text comes first, the rest comes last.
+
+You choose with `order`:
+
+| `order` | What it does |
+|---|---|
+| `auto` | The default. The tags on pages where they can be trusted, the position of the text elsewhere. |
+| `geometry` | The position of the text only. The tags are never read. |
+| `tags` | The tags on every page that has them, whatever they look like. |
+
+```python
+doc.page_text(0, order="geometry")
+```
+
+The same option is on the [command line](/docs/cli) (`--order`), in [Node.js](/docs/node) and in [Rust](/docs/rust#reading-order). `is_tagged` tells you whether a file has tags prasasti can read.
 
 ## Lines
 
@@ -50,6 +72,12 @@ The text layer of a scanned page is rarely straight. When the text is drawn at a
 
 ## Limits
 
+Tags are followed only as far as they can be checked:
+
+- Tags that put two blocks in the wrong order once or twice on a page, such as a right column tagged before the left one, pass the check, since a figure or a table placed where the text mentions it looks the same.
+- Replacement text stored with the tags, for a formula or an abbreviation, isn't used, and neither is the description of a figure. The text drawn on the page is.
+- Right-to-left and vertical text usually fail the check, so those pages are read by position.
+
 Some layouts can't be told apart from the position of the text alone, so they don't come out the way a person would read them.
 
 - A footer split into a left piece and a right piece under two columns: each piece comes out after the column above it.
@@ -80,4 +108,6 @@ Some layouts can't be told apart from the position of the text alone, so they do
 
 ## How well it works
 
-On the six test files of the [benchmark](/docs/benchmarks) (plain prose, Unicode, two columns, tables, words without spaces and shuffled lines) prasasti still gets every word in the right order. The layouts under Limits are measured too, on 17 families of generated pages and four real tagged files: see [reading order on the benchmark page](/docs/benchmarks#reading-order).
+On the six test files of the [benchmark](/docs/benchmarks) (plain prose, Unicode, two columns, tables, words without spaces and shuffled lines) prasasti still gets every word in the right order. The layouts under Limits are measured too, on 17 families of generated pages: see [reading order on the benchmark page](/docs/benchmarks#reading-order).
+
+On seven real tagged files, 384 pages in all, following the tags where they can be trusted leaves 5 pages with a mistake, against 157 when the same pages are read by position. Five of the files come out with no mistake at all, including a 132-page tax guide. Two of the files have tags that are wrong inside some paragraphs, and on those pages prasasti reads by position instead.

@@ -28,13 +28,36 @@ It needs Rust 1.85 or later and has no C dependencies.
 | `doc.page_count()` | `usize` | Number of pages |
 | `doc.is_encrypted()` | `bool` | The file was encrypted and opened with the password |
 | `doc.was_recovered()` | `bool` | The file was damaged and its structure was rebuilt |
+| `doc.is_tagged()` | `bool` | The file is a tagged PDF whose tags can be read |
 | `doc.metadata()` | `Vec<(String, String)>` | PDF document info, or the encoding of a text file |
 | `doc.extract_text()` | `Vec<String>` | Every page, in reading order |
 | `doc.extract_text_parallel(n)` | `Vec<String>` | Same on `n` threads, `0` for every core |
 | `doc.page_text(i)` | `Result<String>` | One page, counting from 0 |
+| `doc.extract_text_with(&opts)` | `Vec<String>` | Every page, with `TextOptions` |
+| `doc.extract_text_parallel_with(n, &opts)` | `Vec<String>` | Same on `n` threads |
+| `doc.page_text_with(i, &opts)` | `Result<String>` | One page, with `TextOptions` |
 | `doc.as_pdf()` | `Option<&prasasti_pdf::Document>` | The PDF engine's own document, for its full API |
 
 Two free functions sit next to it: `prasasti::extract_text(path)` returns every page joined by a form feed, and `prasasti::detect(head)` tells you the format of a file from its first bytes without opening it.
+
+## Reading order
+
+`TextOptions` picks how a page is put in [reading order](/docs/reading-order#tagged-pdfs). Its `order` is an `Order`:
+
+| `Order` | What it does |
+|---|---|
+| `Order::Auto` | The default. Follows the tags of a tagged PDF on pages where they can be trusted, and the position of the text elsewhere. |
+| `Order::Geometry` | The position of the text only. The output of versions before tag order. |
+| `Order::Tags` | Follows the tags on every page that has them. |
+
+```rust
+use prasasti::{Order, TextOptions};
+
+let pages = doc.extract_text_with(&TextOptions::with_order(Order::Geometry));
+let order: Order = "tags".parse()?; // auto, geometry or tags
+```
+
+The calls without `_with` use the default options. Text files ignore them.
 
 ## Errors
 

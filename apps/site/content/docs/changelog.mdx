@@ -12,8 +12,13 @@ prasasti uses [semantic versioning](https://semver.org). Each release is a git t
 
 ## Unreleased
 
+### Breaking
+
+- Changed: Tagged PDFs read in the order of their tags on pages where the tags can be trusted. Pass `order="geometry"` (`--order geometry` on the command line) to get the old output.
+
 ### PDF
 
+- Added: `order` on every text call (`auto`, `geometry` or `tags`), `--order` on the command line, `is_tagged`, and `tagged:` in `prasasti info`.
 - Fixed: A date or value at the right of a row stays on that row instead of coming out after the rest of the page.
 - Fixed: Two columns between a full-width header and footer read one column after the other instead of line by line, and a page number in the gutter comes after both columns.
 - Fixed: Tables with sentence-length cells read row by row.

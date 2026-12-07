@@ -21,6 +21,7 @@ Prints the text of every page, with pages split by a form feed (`\f`).
 prasasti text report.pdf                  # to stdout
 prasasti text report.pdf -o report.txt    # to a file
 prasasti text report.pdf | less
+prasasti text report.pdf --order geometry # ignore the tags of a tagged PDF
 ```
 
 | Flag | What it does |
@@ -28,6 +29,7 @@ prasasti text report.pdf | less
 | `-o`, `--output <file>` | Write to a file instead of stdout |
 | `-t`, `--threads <n>` | Read pages on `n` threads. `0` uses every core. The default is 1. |
 | `-p`, `--password <pw>` | The password of an encrypted PDF |
+| `--order <order>` | How each page is put in [reading order](/docs/reading-order#tagged-pdfs). `auto` follows the tags of a tagged PDF on pages where they can be trusted and the position of the text elsewhere. `geometry` uses the position of the text only. `tags` follows the tags on every page that has them. The default is `auto`. |
 
 ## prasasti count
 
@@ -40,7 +42,7 @@ $ prasasti count report.pdf
 
 ## prasasti info
 
-Prints the format, the page count, whether the file was encrypted or rebuilt from damage, then its metadata.
+Prints the format, the page count, whether the file was encrypted or rebuilt from damage, whether it's a tagged PDF, then its metadata.
 
 ```bash
 $ prasasti info report.pdf
@@ -48,6 +50,7 @@ format: pdf
 pages: 15
 encrypted: false
 recovered: false
+tagged: true
 Title: Quarterly report
 Author: Finance team
 ```
