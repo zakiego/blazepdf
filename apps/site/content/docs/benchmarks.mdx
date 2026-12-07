@@ -33,7 +33,7 @@ The test files and the scoring come from [pdf-bench](https://pdf-bench.zakiego.c
 
 ## Reading order
 
-Each layout family is 20,000 generated pages, and the generator writes down the order a reader expects for each one. A page counts as wrong when any two pieces that belong together come out apart, or when any text is missing. The second column reads the same pages top to bottom, left to right, which is the floor any reader should beat. GitHub Actions, Linux x86_64 ([CI run 47833235560](https://github.com/zakiego/prasasti/actions/runs/47833235560)).
+Each layout family is 20,000 generated pages, and the generator writes down the order a reader expects for each one. A page counts as wrong when any two pieces that belong together come out apart, when any text is missing or printed twice, or when two rows of a table, a form or a list run together on one line. The second column reads the same pages top to bottom, left to right, which is the floor any reader should beat. GitHub Actions, Linux x86_64 ([CI run 47833235560](https://github.com/zakiego/prasasti/actions/runs/47833235560)).
 
 | Layout | What the page looks like | Pages with a mistake | Read top to bottom |
 |---|---|---|---|
@@ -55,7 +55,7 @@ Each layout family is 20,000 generated pages, and the generator writes down the 
 | Resume | A name banner, dated entries, a sidebar at the right off the main grid | 48.7% | 100% |
 | CV | One column of dated entries and a skills block in two columns | 32.1% | 67.3% |
 
-Real files with tags, where the author's own order is stored in the file. A block is a paragraph, heading or cell. It's broken when its text doesn't come out in one piece, and it's an order break when the next block in the output isn't the next one in the tags.
+Real files with tags, where the author's own order is stored in the file. A block is a paragraph, heading or cell, scored when its text is long enough to appear only once on the page. It's broken when its text doesn't come out in one piece, it's an order break when the next block in the output isn't the next one in the tags, and it's repeated when it comes out twice.
 
 | File | Pages | Blocks | Broken blocks | Order breaks |
 |---|---|---|---|---|
@@ -67,7 +67,7 @@ Real files with tags, where the author's own order is stored in the file. A bloc
 Three things to keep in mind when reading these numbers:
 
 - The generated pages are synthetic and weight every variant of a layout equally, so a percentage is not how often real documents go wrong.
-- Where two orders are both fine, both are accepted. A row of boxes with a label over each value can be read box by box, or as all the labels, then all the values.
+- Where two orders are both fine, both are accepted. A row of boxes with a label over each value can be read box by box, or as all the labels, then all the values. A grid of short items, like cards or a block of skills, is the exception: it's scored column by column, because the [reading order](/docs/reading-order) page lists reading it across as a mistake.
 - Tags place a table or figure where the text mentions it, not where it sits on the page, so a reader that follows the page pays a few order breaks per table.
 
 These numbers come from `uv run bench/reading_order.py`. CI fails when any row gets worse, and asks for the committed numbers to be updated when one gets better.
