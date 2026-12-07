@@ -446,12 +446,16 @@ fn gutter_stray(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], 
 fn row_anchored(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], rl: &[SideLine], med: f32) -> Verdict {
     let (mut a, mut b) = (0, 0);
     let mut shared: Vec<f32> = Vec::new(); // y of the lines both sides have text on
+    let mut tight = 0; // shared lines whose baselines really match
     while a < ll.len() && b < rl.len() {
         match ll[a].0.cmp(&rl[b].0) {
             std::cmp::Ordering::Less => a += 1,
             std::cmp::Ordering::Greater => b += 1,
             std::cmp::Ordering::Equal => {
                 shared.push(ll[a].1);
+                if (ll[a].1 - rl[b].1).abs() <= 0.15 * med {
+                    tight += 1;
+                }
                 a += 1;
                 b += 1;
             }
@@ -479,8 +483,9 @@ fn row_anchored(segs: &[Seg], left: &[usize], right: &[usize], ll: &[SideLine], 
     if blocks.iter().any(|b| b.1 >= 3) && blocks.iter().any(|&(i, n)| n == 1 && value(i) && on_rows(i)) {
         return Verdict::Neither;
     }
-    // a side whose lines do not stack is not a column
-    if stacked(segs, small) < 0.5 {
+    // a side whose lines do not stack, each on a baseline of the other side,
+    // is not a column (lines a little off the baselines are notes beside it)
+    if stacked(segs, small) < 0.5 && tight as f32 >= 0.8 * nl.min(nr) as f32 {
         return Verdict::Rows;
     }
     // short values set flush right against left-aligned text (a right-aligned
@@ -936,6 +941,24 @@ mod tests {
             let body = format!("{}\n{}", en.join("\n"), ar.join("\n"));
             assert_eq!(layout(&p), if with_title { format!("{title}\n{body}") } else { body });
         }
+    }
+
+    /// One-line notes beside a paragraph, a little off its baselines, come
+    /// after the paragraph instead of inside its lines.
+    #[test]
+    fn notes_off_the_baselines_follow_the_paragraph() {
+        let body: Vec<String> = (0..20).map(|i| words("B", i + 1, 60)).collect();
+        let notes: Vec<String> = (1..=4).map(|i| format!("Note {i} about the nearby text")).collect();
+        let mut p = PageRuns::default();
+        for (i, b) in body.iter().enumerate() {
+            let y = 700.0 - 12.0 * i as f32;
+            push(&mut p, b, 60.0, y, 60.0 + b.len() as f32 * 5.0, y, 10.0);
+        }
+        for (i, n) in notes.iter().enumerate() {
+            let y = 697.0 - 48.0 * i as f32;
+            push(&mut p, n, 400.0, y, 400.0 + n.len() as f32 * 5.0, y, 10.0);
+        }
+        assert_eq!(layout(&p), format!("{}\n{}", body.join("\n"), notes.join("\n")));
     }
 
     /// Guard: two columns of short ragged entries on one baseline grid (a book
