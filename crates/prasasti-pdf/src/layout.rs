@@ -702,7 +702,7 @@ mod tests {
     }
 
     /// Geometry of the reported CV page: a heading, entries with a right-aligned
-    /// date on their first line only, on a short page. FAILS on 28579f2.
+    /// date on their first line only, on a short page. Used to fail.
     #[test]
     fn right_aligned_dates_stay_on_their_rows() {
         let p = sized(&[
@@ -741,7 +741,7 @@ mod tests {
         );
     }
 
-    /// One-line entries, a date range on every line, set flush right. FAILS on 28579f2.
+    /// One-line entries, a date range on every line, set flush right. Used to fail.
     #[test]
     fn flush_right_values_stay_on_their_rows() {
         let mut p = sized(&[("Awards", 51.0, 730.0, 12.0)]);
@@ -761,7 +761,7 @@ mod tests {
         );
     }
 
-    /// The same with the dates on the left. FAILS on 28579f2 (all dates came first).
+    /// The same with the dates on the left. Used to fail (all dates came first).
     #[test]
     fn dates_on_the_left_stay_on_their_rows() {
         let p = sized(&[
@@ -792,7 +792,7 @@ mod tests {
         );
     }
 
-    /// GUARD: two columns of short ragged entries on one baseline grid (a book
+    /// Guard: two columns of short ragged entries on one baseline grid (a book
     /// index) are still read one column after the other.
     #[test]
     fn ragged_index_columns_read_in_order() {
@@ -807,7 +807,7 @@ mod tests {
         assert_eq!(layout(&sized(&items)), format!("{left}\n{right}"));
     }
 
-    /// GUARD: columns of different length whose baselines do not line up.
+    /// Guard: columns of different length whose baselines do not line up.
     #[test]
     fn uneven_columns_read_in_order() {
         let p = page_of(&[column("L", 50.0, 700.0, 8), column("R", 320.0, 694.0, 3)]);
@@ -817,14 +817,14 @@ mod tests {
     const HEADER: &str = "Annual Report 2025 - Section 4: Financial Statements and Notes";
     const FOOTER: &str = "Company Confidential - Internal Use Only - Page 3 of 12";
 
-    /// FAILS on 28579f2: the two columns came out interleaved line by line.
+    /// Used to fail: the two columns came out interleaved line by line.
     #[test]
     fn columns_between_header_and_footer() {
         let p = page_of(&[one(HEADER, 150.0, 760.0, 9.0), column("L", 50.0, 700.0, 6), column("R", 320.0, 700.0, 6), one(FOOTER, 180.0, 40.0, 9.0)]);
         assert_eq!(layout(&p), format!("{HEADER}\n{}\n{}\n{FOOTER}", col_text("L", 6), col_text("R", 6)));
     }
 
-    /// FAILS on 28579f2: the first block of columns came out interleaved.
+    /// Used to fail: the first block of columns came out interleaved.
     #[test]
     fn columns_around_a_full_width_heading() {
         let title = "A Very Long Title That Spans Both Columns Of The Page";
@@ -844,14 +844,14 @@ mod tests {
         );
     }
 
-    /// FAILS on 28579f2: the page number came out between the two columns.
+    /// Used to fail: the page number came out between the two columns.
     #[test]
     fn page_number_in_the_gutter_goes_last() {
         let p = page_of(&[column("L", 50.0, 700.0, 6), column("R", 320.0, 700.0, 6), one("3", 280.0, 40.0, 9.0)]);
         assert_eq!(layout(&p), format!("{}\n{}\n3", col_text("L", 6), col_text("R", 6)));
     }
 
-    /// GUARD: a title and an abstract above two columns.
+    /// Guard: a title and an abstract above two columns.
     #[test]
     fn title_and_abstract_above_columns() {
         let title = "A Very Long Title That Spans Both Columns Of The Page";
@@ -860,7 +860,7 @@ mod tests {
         assert_eq!(layout(&p), format!("{title}\n{abs}\n{}\n{}", col_text("L", 6), col_text("R", 6)));
     }
 
-    /// GUARD: full-width footnotes under two columns come after both columns.
+    /// Guard: full-width footnotes under two columns come after both columns.
     #[test]
     fn full_width_footnotes_follow_the_columns() {
         let n1 = "1 A full width footnote that runs across both columns of the page and is quite long indeed, yes.";
@@ -869,7 +869,7 @@ mod tests {
         assert_eq!(layout(&p), format!("{}\n{}\n{n1}\n{n2}", col_text("L", 6), col_text("R", 6)));
     }
 
-    /// GUARD: three columns.
+    /// Guard: three columns.
     #[test]
     fn three_columns_read_in_order() {
         let col = |tag: &str, x: f32| -> Vec<(String, f32, f32, f32)> { (0..5).map(|i| (format!("{tag}{} aaaa bbbb cccc dddd eeee", i + 1), x, 700.0 - 12.0 * i as f32, 10.0)).collect() };
@@ -900,14 +900,14 @@ mod tests {
         TABLE.iter().map(|(a, b)| format!("{a} {b}")).collect::<Vec<_>>().join("\n")
     }
 
-    /// FAILS on 28579f2: the first column came out whole, then the second.
+    /// Used to fail: the first column came out whole, then the second.
     #[test]
     fn wide_cell_table_reads_row_by_row() {
         assert_eq!(layout(&page_of(&[table(700.0)])), table_text());
     }
 
-    /// GUARD: passes on 28579f2 by accident (the paragraphs block every cut), fails
-    /// after work order 2 alone, passes again with work order 3.
+    /// Guard: a wide-cell table between full-width paragraphs still reads row by
+    /// row once column cuts can happen inside the paragraphs.
     #[test]
     fn wide_cell_table_between_paragraphs() {
         let para = |tag: &str, y: f32| one(&format!("{tag} paragraph line that runs the full width of the page, well past the table columns below."), 60.0, y, 10.0);
@@ -916,7 +916,7 @@ mod tests {
         assert_eq!(layout(&p), format!("{}\n{}\n{}\n{}\n{}", line("Intro1"), line("Intro2"), table_text(), line("After1"), line("After2")));
     }
 
-    /// FAILS on 28579f2: the last column came out after all the others.
+    /// Used to fail: the last column came out after all the others.
     #[test]
     fn three_column_table_with_wide_cells() {
         let mut items = Vec::new();
@@ -931,7 +931,7 @@ mod tests {
         assert_eq!(layout(&sized(&items)), want);
     }
 
-    /// GUARD: two columns of text set with wide line spacing stay columns.
+    /// Guard: two columns of text set with wide line spacing stay columns.
     #[test]
     fn widely_spaced_columns_stay_columns() {
         let col = |tag: &str, x: f32| -> Vec<(String, f32, f32, f32)> { (0..8).map(|i| (format!("{tag}{} aaaa bbbb cccc dddd eeee ffff gggg hhhh", i + 1), x, 700.0 - 18.0 * i as f32, 10.0)).collect() };
@@ -939,7 +939,7 @@ mod tests {
         assert_eq!(layout(&p), format!("{}\n{}", col_text("L", 8), col_text("R", 8)));
     }
 
-    /// GUARD: a table with empty cells keeps its rows.
+    /// Guard: a table with empty cells keeps its rows.
     #[test]
     fn table_with_missing_cells() {
         let xs = [60.0, 200.0, 280.0, 380.0];
@@ -955,7 +955,7 @@ mod tests {
         assert_eq!(layout(&sized(&items)), "Item Qty Price Total\nWidget 2 10.00 20.00\nGadget 5.50\nSprocket 12 144.00\nSubtotal 164.00");
     }
 
-    /// GUARD: numbers set flush right in their columns.
+    /// Guard: numbers set flush right in their columns.
     #[test]
     fn right_aligned_number_columns() {
         let rows = [("Revenue", "1,234,567.00", "89.1%"), ("Cost", "4,567.00", "9.5%"), ("Net", "1,230,000.00", "100.0%")];
@@ -969,7 +969,7 @@ mod tests {
         assert_eq!(layout(&sized(&items)), "Revenue 1,234,567.00 89.1%\nCost 4,567.00 9.5%\nNet 1,230,000.00 100.0%");
     }
 
-    /// GUARD: a table whose cells were drawn column by column.
+    /// Guard: a table whose cells were drawn column by column.
     #[test]
     fn table_drawn_column_by_column() {
         let cols = [["Year", "2023", "2024", "2025"], ["Sales", "120", "150", "190"], ["Margin", "12%", "14%", "17%"]];
@@ -982,35 +982,35 @@ mod tests {
         assert_eq!(layout(&sized(&items)), "Year Sales Margin\n2023 120 12%\n2024 150 14%\n2025 190 17%");
     }
 
-    /// FAILS on 28579f2: "2\nE = mc is famous\nnext line of text".
+    /// Used to fail: "2\nE = mc is famous\nnext line of text".
     #[test]
     fn superscript_stays_in_its_line() {
         let p = sized(&[("E = mc", 72.0, 700.0, 10.0), ("2", 102.0, 704.0, 7.0), (" is famous", 105.5, 700.0, 10.0), ("next line of text", 72.0, 688.0, 10.0)]);
         assert_eq!(layout(&p), "E = mc2 is famous\nnext line of text");
     }
 
-    /// FAILS on 28579f2: "1\nas shown by Smith and others.".
+    /// Used to fail: "1\nas shown by Smith and others.".
     #[test]
     fn footnote_marker_stays_in_its_line() {
         let p = sized(&[("as shown by Smith", 72.0, 700.0, 10.0), ("1", 157.0, 703.5, 6.5), (" and others.", 160.25, 700.0, 10.0)]);
         assert_eq!(layout(&p), "as shown by Smith1 and others.");
     }
 
-    /// FAILS on 28579f2: "x + y\ni j\nsecond line".
+    /// Used to fail: "x + y\ni j\nsecond line".
     #[test]
     fn subscripts_stay_in_their_line() {
         let p = sized(&[("x", 72.0, 700.0, 10.0), ("i", 77.0, 696.5, 7.0), (" + y", 80.5, 700.0, 10.0), ("j", 100.5, 696.5, 7.0), ("second line", 72.0, 688.0, 10.0)]);
         assert_eq!(layout(&p), "xi + yj\nsecond line");
     }
 
-    /// GUARD: small text right under a large line is a line of its own.
+    /// Guard: small text right under a large line is a line of its own.
     #[test]
     fn small_line_under_large_line_stays_separate() {
         let p = sized(&[("42", 72.0, 700.0, 30.0), ("active users", 72.0, 688.0, 8.0), ("Chapter", 300.0, 700.0, 24.0), ("overview and scope", 400.0, 700.0, 10.0)]);
         assert_eq!(layout(&p), "42 Chapter overview and scope\nactive users");
     }
 
-    /// GUARD: lines after a drop cap are not pulled onto the cap's baseline.
+    /// Guard: lines after a drop cap are not pulled onto the cap's baseline.
     #[test]
     fn drop_cap_does_not_merge_lines() {
         let p = sized(&[
@@ -1023,7 +1023,7 @@ mod tests {
         assert_eq!(layout(&p), "he first line of the chapter\ncontinues on the second line\nT and the third line here\nthen full width line four");
     }
 
-    /// FAILS on 28579f2: lines came out grouped by their angle (1, 6, 2, 4, 8, 3, 5, 9, 7).
+    /// Used to fail: lines came out grouped by their angle (1, 6, 2, 4, 8, 3, 5, 9, 7).
     #[test]
     fn lines_of_a_skewed_scan_keep_their_order() {
         let mut p = PageRuns::default();
@@ -1035,7 +1035,7 @@ mod tests {
         assert_eq!(layout(&p), want);
     }
 
-    /// FAILS on 28579f2: each line came out as "w1x4 .. w1x8" then "w1x1 w1x2 w1x3".
+    /// Used to fail: each line came out as "w1x4 .. w1x8" then "w1x1 w1x2 w1x3".
     #[test]
     fn words_of_a_skewed_scan_form_lines() {
         let mut p = PageRuns::default();
@@ -1050,7 +1050,7 @@ mod tests {
         assert_eq!(layout(&p), want);
     }
 
-    /// GUARD: a label turned 90 degrees comes after the upright text.
+    /// Guard: a label turned 90 degrees comes after the upright text.
     #[test]
     fn sideways_label_follows_the_body() {
         let mut p = page_of(&[column("B", 72.0, 700.0, 3)]);
@@ -1058,7 +1058,7 @@ mod tests {
         assert_eq!(layout(&p), format!("{}\narXiv:0000.00000v1 [cs.CL] 2 Aug 2023", col_text("B", 3)));
     }
 
-    /// GUARD: a page drawn sideways (every run at 90 degrees) reads line by line.
+    /// Guard: a page drawn sideways (every run at 90 degrees) reads line by line.
     #[test]
     fn sideways_page_reads_in_order() {
         let mut p = PageRuns::default();
@@ -1068,7 +1068,7 @@ mod tests {
         assert_eq!(layout(&p), "landscape line 1\nlandscape line 2\nlandscape line 3\nlandscape line 4");
     }
 
-    /// GUARD: vertical writing, columns right to left.
+    /// Guard: vertical writing, columns right to left.
     #[test]
     fn vertical_columns_read_right_to_left() {
         let mut p = PageRuns::default();
@@ -1078,7 +1078,7 @@ mod tests {
         assert_eq!(layout(&p), "縦書き一\n縦書き二\n縦書き三");
     }
 
-    /// GUARD: upside-down text comes after the upright text, in its own order.
+    /// Guard: upside-down text comes after the upright text, in its own order.
     #[test]
     fn upside_down_text_follows_the_body() {
         let mut p = page_of(&[column("B", 72.0, 700.0, 3)]);
@@ -1087,21 +1087,21 @@ mod tests {
         assert_eq!(layout(&p), format!("{}\nupside down one\nupside down two", col_text("B", 3)));
     }
 
-    /// GUARD: header and footer first in the stream, single column.
+    /// Guard: header and footer first in the stream, single column.
     #[test]
     fn header_and_footer_drawn_first() {
         let p = page_of(&[one("Page 3 of 12", 280.0, 40.0, 9.0), one("Running Header", 270.0, 760.0, 9.0), column("B", 72.0, 700.0, 5)]);
         assert_eq!(layout(&p), format!("Running Header\n{}\nPage 3 of 12", col_text("B", 5)));
     }
 
-    /// GUARD: a footer split left and right under a single column is one line.
+    /// Guard: a footer split left and right under a single column is one line.
     #[test]
     fn split_header_and_footer_single_column() {
         let p = page_of(&[column("B", 72.0, 700.0, 5), one("Company Confidential", 72.0, 40.0, 9.0), one("Page 3 of 12", 480.0, 40.0, 9.0), one("Annual Report", 72.0, 760.0, 9.0), one("Section 4", 480.0, 760.0, 9.0)]);
         assert_eq!(layout(&p), format!("Annual Report Section 4\n{}\nCompany Confidential Page 3 of 12", col_text("B", 5)));
     }
 
-    /// GUARD: lines closer than normal leading, very small text, tiny columns.
+    /// Guard: lines closer than normal leading, very small text, tiny columns.
     #[test]
     fn tight_and_tiny_text() {
         let tight: Vec<(String, f32, f32, f32)> = (0..4).map(|i| (format!("tight line {}", i + 1), 72.0, 700.0 - 9.0 * i as f32, 10.0)).collect();
@@ -1112,7 +1112,7 @@ mod tests {
         assert_eq!(layout(&page_of(&[col("L", 50.0), col("R", 80.0)])), format!("{}\n{}", col_text("L", 6), col_text("R", 6)));
     }
 
-    /// GUARD: empty page, one word, runs of only spaces, runs with broken coordinates.
+    /// Guard: empty page, one word, runs of only spaces, runs with broken coordinates.
     #[test]
     fn degenerate_pages() {
         assert_eq!(layout(&PageRuns::default()), "");
