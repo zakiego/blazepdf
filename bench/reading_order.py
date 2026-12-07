@@ -19,10 +19,17 @@ Sections:
 --check compares every number with bench/reading-order-baseline.json and exits
 1 when any is worse, or better without the baseline updated (the baseline only
 ratchets down, and every improvement shows in a diff). --update rewrites the
-baseline from the run, refusing a worse number unless --accept-worse names its
-row (a family id, files:<name> or tagged-geometry:<file>). --from takes the
-numbers from a results file instead of running, for copying the Linux numbers
-from the CI artifact. --init writes the baseline from nothing.
+baseline from a run of all three sections, refusing a worse number, or a row
+the run doesn't have, unless --accept-worse names its row (a family id,
+files:<name> or tagged-geometry:<file>). --from takes the numbers from a
+results file instead of running, for copying the Linux numbers from the CI
+artifact. --init writes the baseline when there is none.
+
+The baseline names the platform its numbers come from (CI's). scan-skew is the
+one row that can differ between platforms: a local --check on another platform
+only warns about it, while --check in CI fails when the baseline's platform
+isn't the run's. --update keeps the baseline's platform and refuses a scan-skew
+change from another platform; take that row from CI with --from.
 
 --admit scores one tagged file with prasasti, pdftotext and pdftotext -raw
 (content order). A file is admitted when content order has at most 1 error per
@@ -68,8 +75,8 @@ FAMILIES_BIN = ROOT / "target" / "release" / "reading-order-bench"
 DEFAULT_JSON = BENCH / "results" / "reading-order.json"
 BASELINE = BENCH / "reading-order-baseline.json"
 # The one family whose numbers depend on the platform's math library (sin, cos,
-# tan in the generator, atan2 in the layout). Off the baseline's platform a
-# difference there is a warning, everywhere else it fails.
+# tan in the generator, atan2 in the layout). In a local run off the baseline's
+# platform a difference there is a warning; in CI, and everywhere else, it fails.
 PLATFORM_ROW = "scan-skew"
 LOWER_IS_BETTER = {"bad_pages", "breaks", "missing", "broken", "order_breaks", "repeated"}
 HIGHER_IS_BETTER = {"order", "content"}
@@ -411,7 +418,22 @@ def compare(base: dict, cur: dict) -> tuple[list[str], list[str], list[str], lis
     return worse, better, shape, warn
 
 
+def in_ci() -> bool:
+    return bool(os.environ.get("GITHUB_ACTIONS"))
+
+
+def sections_of(result: dict) -> set[str]:
+    """The sections a run measured (older results files: the ones with numbers)."""
+    if "sections" in result:
+        return set(result["sections"])
+    names = {"families": "families", "files": "files", "tagged-geometry": "tagged"}
+    return {sec for key, sec in names.items() if result.get(key)}
+
+
 def check(base: dict, result: dict) -> int:
+    if in_ci() and base["platform"] != result["platform"]:
+        print(f"error: the baseline is from {base['platform']}, this CI run is {result['platform']}; take the baseline from CI (--update --from the reading-order artifact)", file=sys.stderr)
+        return 1
     if base["pages"] != result["pages"]:
         print(f"error: the baseline has {base['pages']} pages per family, this run {result['pages']}", file=sys.stderr)
         return 2
@@ -445,18 +467,29 @@ def update(base: dict | None, result: dict, accept: set[str]) -> int:
     if panics:
         print(f"refusing to update: layout panicked ({panics})", file=sys.stderr)
         return 1
+    missing_sections = set(SECTIONS) - sections_of(result)
+    if missing_sections:
+        print(f"refusing to update: the run has no {','.join(sorted(missing_sections))} section; run all of them", file=sys.stderr)
+        return 1
     if base is not None:
         if base["pages"] != cur["pages"]:
             print(f"error: the baseline has {base['pages']} pages per family, this run {cur['pages']}", file=sys.stderr)
             return 2
-        # strict here: a platform change still needs --accept-worse for a worse row
+        # strict here: compared as if on one platform, so a worse row still needs --accept-worse
         worse, better, shape, _ = compare({**base, "platform": cur["platform"]}, cur)
-        refused = [w for w in worse if w.split()[1] not in accept]
         for line in worse + better + shape:
             print(line)
+        refused = [w for w in worse if w.split()[1] not in accept]
+        refused += [m for m in shape if m.startswith("MISSING") and m.split()[1].rstrip(":") not in accept]
         if refused:
-            print("refusing to update: the rows above got worse; name them in --accept-worse and say why in the PR", file=sys.stderr)
+            print("refusing to update: the rows above got worse or are gone; name them in --accept-worse and say why in the PR", file=sys.stderr)
             return 1
+        if cur["platform"] != base["platform"]:
+            if rows(cur).get(PLATFORM_ROW) != rows(base).get(PLATFORM_ROW):
+                print(f"refusing to update: {PLATFORM_ROW} differs and this run is {cur['platform']}, the baseline {base['platform']}; take that row from a {base['platform']} run (--from its results file)", file=sys.stderr)
+                return 1
+            # every other row is the same on both platforms: keep the baseline's
+            cur["platform"] = base["platform"]
     BASELINE.write_text(dump_baseline(cur))
     print(f"wrote {BASELINE.relative_to(ROOT)} ({cur['platform']}, {cur['pages']} pages per family)")
     return 0
@@ -467,7 +500,7 @@ def run(args, only: list[str]) -> dict:
         need = (["reading-order-bench"] if "families" in only else []) + (["prasasti-cli"] if {"files", "tagged"} & set(only) else [])
         if need:
             build(need)
-    result: dict = {"schema": 1, "pages": args.pages, "platform": local_platform()}
+    result: dict = {"schema": 1, "pages": args.pages, "platform": local_platform(), "sections": only}
     if "families" in only:
         fam = run_families(args.pages)
         result["platform"] = fam["platform"]
@@ -512,6 +545,9 @@ def main() -> int:
     base = json.loads(BASELINE.read_text()) if BASELINE.exists() else None
     if (args.check or args.update) and base is None:
         print(f"error: no baseline at {BASELINE.relative_to(ROOT)} (run --init)", file=sys.stderr)
+        return 2
+    if args.init and base is not None:
+        print(f"error: {BASELINE.relative_to(ROOT)} exists; --update it (worse rows need --accept-worse)", file=sys.stderr)
         return 2
 
     if args.source:
