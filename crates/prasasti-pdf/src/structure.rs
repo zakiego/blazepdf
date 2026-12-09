@@ -19,6 +19,7 @@ use crate::lex::{
     lex_hex_string, lex_keyword, lex_literal_string, lex_name, lex_number, skip_ws, Number,
 };
 use crate::object::{Dict, ObjRef, Object};
+use crate::parser::Parser;
 
 /// One marked-content sequence reached from the tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,15 +157,39 @@ fn walk(doc: &Document, fast: bool) -> Option<StructTree> {
     let cat = doc.catalog()?;
     let root_obj = cat.get(b"StructTreeRoot")?;
     let root_num = root_obj.as_ref().map(|r| r.num);
-    let root = doc.resolve(root_obj);
-    let root = root.as_dict()?;
+    // The root's /K can hold every element inline: read it with the scanner,
+    // as the elements are, and parse only /RoleMap. Document::get would parse
+    // the whole root into objects and keep them for the life of the document
+    // (review-2-2 finding 7: 450 MB for a 9.8 MB file).
+    let mut root_last: Option<(u32, Arc<ObjStm>)> = None;
+    let raw_root = match root_obj.as_ref() {
+        Some(r) if fast => doc.raw(r, &mut root_last),
+        _ => Raw::None,
+    };
+    let scanned = match &raw_root {
+        Raw::Stm(s, off, end) => root_entries(&s.data[..*end], *off).map(|e| (&s.data[..*end], e)),
+        Raw::File(off) => root_entries(doc.data(), *off).map(|e| (doc.data(), e)),
+        Raw::None => None,
+    };
+    let parsed;
+    let (root_k, rolemap_obj): (RootK, Option<Object>) = match scanned {
+        Some((d, (k, rm))) => {
+            let rm = rm.and_then(|at| Parser::new(d, at).parse().ok()).map(|o| doc.resolve(&o));
+            (k.map_or(RootK::None, |at| RootK::Raw(d, at)), rm)
+        }
+        None => {
+            parsed = doc.resolve(root_obj);
+            let root = parsed.as_dict()?;
+            (root.get(b"K").map_or(RootK::None, RootK::Obj), doc.dict_get(root, b"RoleMap"))
+        }
+    };
     let mut tree = StructTree::default();
     if let Some(Object::Dict(d)) = doc.dict_get(&cat, b"MarkInfo") {
         tree.marked = matches!(doc.dict_get(&d, b"Marked"), Some(Object::Bool(true)));
         tree.suspects = matches!(doc.dict_get(&d, b"Suspects"), Some(Object::Bool(true)));
     }
     let mut rolemap = HashMap::new();
-    if let Some(Object::Dict(d)) = doc.dict_get(root, b"RoleMap") {
+    if let Some(Object::Dict(d)) = rolemap_obj {
         for (k, v) in d.iter() {
             if let Some(n) = doc.resolve(v).as_name() {
                 rolemap.insert(k.to_vec(), n.to_vec());
@@ -207,11 +232,15 @@ fn walk(doc: &Document, fast: bool) -> Option<StructTree> {
     };
     let mut stack: Vec<Entry> = Vec::new();
     let mut kids: Vec<Entry> = Vec::new();
-    if let Some(k) = root.get(b"K") {
-        w.object(k, top, 0, &mut kids, 0);
-        stack.extend(kids.drain(..).rev());
-    }
     let mut scratch = Vec::with_capacity(256);
+    match root_k {
+        RootK::Raw(d, at) => w.raw_value(d, &mut { at }, &mut scratch, top, 0, &mut kids, 0),
+        RootK::Obj(k) => w.object(k, top, 0, &mut kids, 0),
+        RootK::None => {}
+    }
+    stack.extend(kids.drain(..).rev());
+    drop(raw_root);
+    drop(root_last);
     let mut last: Option<(u32, Arc<ObjStm>)> = None;
     // the object streams the walk read elements from
     let mut used: Vec<u32> = Vec::new();
@@ -289,6 +318,52 @@ fn walk(doc: &Document, fast: bool) -> Option<StructTree> {
     used.retain(|n| !keep.contains(n));
     doc.objstm_forget(&used);
     (!capped).then_some(w.tree)
+}
+
+/// Where the root's /K is: unparsed bytes and the position of its value, or
+/// a parsed object.
+enum RootK<'a> {
+    Raw(&'a [u8], usize),
+    Obj(&'a Object),
+    None,
+}
+
+/// The positions of the values of /K and /RoleMap in the root dictionary at
+/// `pos`. `None` when no dictionary starts there.
+fn root_entries(d: &[u8], mut pos: usize) -> Option<(Option<usize>, Option<usize>)> {
+    let mut scratch = Vec::new();
+    let Val::Dict(start) = read_value(d, &mut pos, &mut scratch) else {
+        return None;
+    };
+    let (mut k, mut rm) = (None, None);
+    let mut p = start;
+    loop {
+        skip_ws(d, &mut p);
+        if at_end(d, p) {
+            break;
+        }
+        match d.get(p) {
+            None | Some(b'>') => break,
+            Some(b'/') => {
+                scratch.clear();
+                lex_name(d, &mut p, &mut scratch);
+                let at = p;
+                skip_ws(d, &mut p);
+                // a repeated key keeps its first value, as Dict::get does
+                match scratch.as_slice() {
+                    b"K" if k.is_none() => k = Some(p),
+                    b"RoleMap" if rm.is_none() => rm = Some(p),
+                    _ => {}
+                }
+                read_value(d, &mut p, &mut scratch);
+                if p == at {
+                    p += 1;
+                }
+            }
+            _ => p += 1,
+        }
+    }
+    Some((k, rm))
 }
 
 impl Walk<'_> {
@@ -794,6 +869,24 @@ mod tests {
             "the scanner and the generic walk differ"
         );
         fast
+    }
+
+    #[test]
+    fn root_is_read_by_the_scanner_and_not_kept() {
+        // review-2-2 finding 7: the root's /K went through Document::get, which
+        // parsed every inline element under it and kept them all
+        let root = "<< /Type /StructTreeRoot /RoleMap << /Para /P /Head /H1 >> /ParentTree 9 0 R /K [<< /S /Head /Pg 4 0 R /K 0 >> << /S /Para /Pg 4 0 R /K [1 << /S /Span /K 2 >>] >> << /S /Para /Pg 4 0 R /K << /Type /MCR /MCID 3 >> >>] >>";
+        let d = doc(TAGGED, 1, &[root]);
+        let fast = read(&d).expect("a tree");
+        assert!(!d.cached(6), "the root dictionary was parsed and kept");
+        let t = both(&d);
+        assert_eq!(seen(&fast), seen(&t));
+        assert_eq!(leaves(&t, 0).iter().map(|l| (l.0, l.2)).collect::<Vec<_>>(), vec![(0, 1), (1, 2), (2, 2), (3, 3)]);
+        assert_eq!(t.role(&t.pages[0][0]), b"H1");
+        // a role map in an object of its own, and /K as a reference
+        let d = doc(TAGGED, 1, &["<< /Type /StructTreeRoot /RoleMap 7 0 R /K 8 0 R >>", "<< /Para /P >>", "[<< /S /Para /Pg 4 0 R /K 0 >>]"]);
+        let t = both(&d);
+        assert_eq!(t.role(&t.pages[0][0]), b"P");
     }
 
     /// (mcid, scope, block) of page `i`.

@@ -213,6 +213,12 @@ impl Document {
         self.recovered
     }
 
+    /// Whether object `num` is held in the object cache.
+    #[cfg(test)]
+    pub(crate) fn cached(&self, num: u32) -> bool {
+        self.cache.get(num as usize).is_some_and(|c| c.get().is_some())
+    }
+
     /// Fetch an indirect object. Missing objects are `Null`.
     pub fn get(&self, r: ObjRef) -> Arc<Object> {
         let idx = r.num as usize;
