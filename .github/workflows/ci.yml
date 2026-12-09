@@ -93,7 +93,9 @@ jobs:
   reading-order:
     name: Reading order
     needs: rust
-    runs-on: ubuntu-latest
+    # Pinned: the torn-rows count is measured against the pdftotext of the
+    # image's apt (24.02 on 24.04), and the baseline records that version.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
