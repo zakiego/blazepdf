@@ -8,3 +8,9 @@ publish = false
 
 [dependencies]
 prasasti-pdf = { path = "../../crates/prasasti-pdf", default-features = false }
+
+# The printed rows of a PDF for the tagged rows' torn_rows. Outside src/: it
+# is part of the tagged scorer (bench/reading_order.py), not the families'.
+[[bin]]
+name = "printed-rows"
+path = "rows/printed-rows.rs"

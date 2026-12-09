@@ -238,7 +238,7 @@ class Ratchet(unittest.TestCase):
         self.assertEqual(self.run_quiet(ro.update, self.base(), r, set(), set())[0], 1)
 
     def test_tagged_scorer_hash_covers_block_score(self):
-        self.assertEqual(ro.tagged_scorer_hash(), ro.tree_hash([ro.BLOCK_SCORE]))
+        self.assertEqual(ro.tagged_scorer_hash(), ro.tree_hash([ro.BLOCK_SCORE, ro.ROWS_SRC]))
         self.assertEqual(len(ro.tagged_scorer_hash()), 16)
 
     def test_reversed_reader_breaks_every_pair(self):
@@ -532,43 +532,69 @@ class LineShape(unittest.TestCase):
 
 
 class TornRows(unittest.TestCase):
-    """Printed lines torn apart, seen against pdftotext -layout (review-2-2 findings 1 and 5)."""
+    """Printed rows torn apart, judged by the tags (review-2-2 findings 1 and 5, review-2-3 finding 3)."""
 
-    # an algorithm step and its comment, and a line of two prose columns
-    PRINTED = "17: ê ← NTT(e)          ▷ run NTT k times\n" "Left column line one     Right column line one\n" "1     x\n"
+    # an algorithm step and its comment, and a row of two prose columns
+    PRINTED = "17: ê ← NTT(e)          ▷ run NTT k times\n" "Left column line one     Right column line one\n" "1     x\n"
+    # the tags read the step with its comment, and the columns one after the other
+    TAGS = "17: e ← NTT(e) ▷ run NTT k times\nLeft column line one\nLeft column line two\nRight column line one"
 
     def test_pairs_of_a_printed_line(self):
         self.assertEqual(ro.row_pairs(self.PRINTED), ["17entte" + "runnttktimes", "leftcolumnlineone" + "rightcolumnlineone"])
 
     def test_a_statement_torn_from_its_comment_counts(self):
-        kept = "17: e ← NTT(e)̂ ▷ run NTT k times\nLeft column line one Right column line one"
+        kept = "17: e ← NTT(e)̂ ▷ run NTT k times\nLeft column line one\nLeft column line two\nRight column line one"
         torn = "17: e ← ̂ NTT(e)\n18: x\n▷ run NTT k times\nLeft column line one\nLeft column line two\nRight column line one"
-        self.assertEqual(ro.torn_rows(self.PRINTED, kept), 0)
-        self.assertEqual(ro.torn_rows(self.PRINTED, torn), 2)
+        self.assertEqual(ro.torn_rows(self.PRINTED, kept, self.TAGS), 0)
+        self.assertEqual(ro.torn_rows(self.PRINTED, torn, self.TAGS), 1)
+
+    def test_columns_the_tags_read_apart_are_not_torn(self):
+        # geometry glues the two columns; that keeps the printed row, but the tags never read it as one run
+        glued = "17: e ← NTT(e) ▷ run NTT k times\nLeft column line one Right column line one\nLeft column line two"
+        self.assertEqual(ro.torn_rows(self.PRINTED, glued, self.TAGS), 0)
+        self.assertEqual(ro.torn_rows(self.PRINTED, self.TAGS, self.TAGS), 0)
 
     def test_a_row_on_two_output_lines_next_to_each_other_is_not_torn(self):
         # white space is not scored: only a pair with other text between its halves is torn
-        self.assertEqual(ro.torn_rows("Left column line one     Right column line one", "Left column line one\nRight column line one"), 0)
+        row = "Left column line one     Right column line one"
+        self.assertEqual(ro.torn_rows(row, "Left column line one\nRight column line one", row), 0)
+
+    def test_no_reference_tears_nothing(self):
+        self.assertEqual(ro.page_measures("x", self.PRINTED)[3], 0)
+        self.assertEqual(ro.page_measures("x", self.PRINTED, reference=self.TAGS)[3], 1)
+        # with a truth, the reference is its blocks joined in their order
+        self.assertEqual(ro.page_measures("x", self.PRINTED, ["17: e ← NTT(e)", "▷ run NTT k times"])[3], 1)
 
     def test_an_accent_is_not_part_of_the_line(self):
         # NFKC would compose e and U+0302 into one letter and miss the row
-        self.assertEqual(ro.bare("ê"), "e")
+        self.assertEqual(ro.bare("ê"), "e")
         self.assertEqual(ro.bare("\U0001d41e"), "e")
 
-    def test_worse_pages(self):
-        geometry = [(1, 0, 0, 0), (0, 2, 0, 0), (0, 0, 0, 3)]
-        auto = [(0, 0, 0, 0), (0, 2, 1, 0), (0, 0, 0, 4)]
-        self.assertEqual(ro.worse_pages(geometry, auto), 2)
-        self.assertEqual(ro.worse_pages(geometry, geometry), 0)
+    def test_worse_pages_go_by_block_errors_first(self):
+        geometry = [(1, 0, 0, 0), (0, 2, 0, 0), (0, 0, 0, 3), (5, 0, 0, 0)]
+        auto = [(0, 9, 9, 9), (0, 2, 1, 0), (0, 0, 0, 4), (6, 0, 0, 0)]
+        self.assertEqual(ro.worse_pages(geometry, auto), [2, 3, 4])
+        self.assertEqual(ro.worse_pages(geometry, geometry), [])
 
-    def test_metrics_are_ratcheted(self):
-        self.assertLessEqual({"torn_rows", "worse_pages"}, ro.LOWER_IS_BETTER)
-        self.assertLessEqual({"torn_rows", "worse_pages"}, set(ro.TAGGED_METRICS))
-        self.assertEqual(set(ro.WITNESS_METRICS), {"torn_rows", "worse_pages"})
+    def test_torn_rows_ratchet_and_worse_pages_do_not(self):
+        self.assertIn("torn_rows", ro.LOWER_IS_BETTER)
+        self.assertIn("torn_rows", ro.TAGGED_METRICS)
+        self.assertNotIn("worse_pages", ro.LOWER_IS_BETTER)
+        self.assertNotIn("worse_pages", ro.TAGGED_METRICS)
+
+    def test_rows_source_is_part_of_the_tagged_scorer(self):
+        self.assertTrue(ro.ROWS_SRC.exists())
+        saved = ro.ROWS_SRC
+        try:
+            ro.ROWS_SRC = ro.BLOCK_SCORE
+            other = ro.tagged_scorer_hash()
+        finally:
+            ro.ROWS_SRC = saved
+        self.assertNotEqual(ro.tagged_scorer_hash(), other)
 
 
-class Witness(unittest.TestCase):
-    """The torn rows depend on the pdftotext they were measured with."""
+class Rescored(unittest.TestCase):
+    """A changed scorer that drops or adds a number of its rows is a relabel, not a shape change."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -576,19 +602,13 @@ class Witness(unittest.TestCase):
         ro.in_ci = lambda: False
         ro.ROOT = Path(self.tmp.name)
         ro.BASELINE = ro.ROOT / "baseline.json"
-        ro.BASELINE.write_text(ro.dump_baseline(ro.baseline_of(self.run_with("pdftotext version 24.02.0", 26, 5))))
+        old = result()
+        old["tagged-auto"]["p17.pdf"]["worse_pages"] = 5
+        ro.BASELINE.write_text(ro.dump_baseline(ro.baseline_of(old) | {"tagged-auto": {"p17.pdf": {**old["tagged-auto"]["p17.pdf"]}}}))
 
     def tearDown(self):
         ro.ROOT, ro.BASELINE, ro.in_ci = self.saved
         self.tmp.cleanup()
-
-    @staticmethod
-    def run_with(witness: str, torn: int, worse: int) -> dict:
-        r = result()
-        r["witness"] = witness
-        r["tagged-geometry"]["p17.pdf"]["torn_rows"] = 20
-        r["tagged-auto"]["p17.pdf"].update(torn_rows=torn, worse_pages=worse)
-        return r
 
     def quiet(self, fn, *args) -> tuple[int, str]:
         out = io.StringIO()
@@ -599,45 +619,21 @@ class Witness(unittest.TestCase):
     def base(self) -> dict:
         return json.loads(ro.BASELINE.read_text())
 
-    def test_baseline_names_its_witness(self):
-        self.assertEqual(self.base()["witness"], "pdftotext version 24.02.0")
+    def test_same_scorer_dropping_a_number_is_missing(self):
+        d = ro.compare(self.base(), ro.baseline_of(result()))
+        self.assertIn("MISSING tagged-auto:p17.pdf worse_pages: in the baseline, not in this run", d.shape)
 
-    def test_same_witness_is_enforced(self):
-        d = ro.compare(self.base(), ro.baseline_of(self.run_with("pdftotext version 24.02.0", 42, 5)))
-        self.assertIn("WORSE tagged-auto:p17.pdf torn_rows 26 -> 42", d.worse)
-        d = ro.compare(self.base(), ro.baseline_of(self.run_with("pdftotext version 24.02.0", 26, 6)))
-        self.assertIn("WORSE tagged-auto:p17.pdf worse_pages 5 -> 6", d.worse)
-
-    def test_another_witness_only_warns_locally(self):
-        code, out = self.quiet(ro.check, self.base(), self.run_with("pdftotext version 26.12.0", 42, 9))
-        self.assertEqual(code, 0, out)
-        self.assertIn("warning: tagged-auto:p17.pdf torn_rows 26 -> 42", out)
-
-    def test_another_witness_fails_in_ci(self):
-        ro.in_ci = lambda: True
-        code, out = self.quiet(ro.check, self.base(), self.run_with("pdftotext version 26.12.0", 26, 5))
-        self.assertEqual(code, 1)
-        self.assertIn("pdftotext", out)
-
-    def test_update_keeps_the_witness_numbers_of_another_pdftotext(self):
-        r = self.run_with("pdftotext version 26.12.0", 42, 9)
-        r["tagged-auto"]["p17.pdf"]["broken"] = 0
+    def test_new_scorer_dropping_a_number_needs_relabel(self):
+        r = result()
+        r["scorers"]["tagged"] = "000000000000f003"
+        d = ro.compare(self.base(), ro.baseline_of(r))
+        self.assertEqual(d.shape, [])
+        self.assertIn("tagged-auto:p17.pdf", {ro.row_of(x) for x in d.labels})
         code, out = self.quiet(ro.update, self.base(), r, set())
+        self.assertEqual(code, 1, out)
+        code, out = self.quiet(ro.update, self.base(), r, set(), {"tagged-auto:p17.pdf"})
         self.assertEqual(code, 0, out)
-        b = self.base()
-        self.assertEqual(b["witness"], "pdftotext version 24.02.0")
-        self.assertEqual((b["tagged-auto"]["p17.pdf"]["torn_rows"], b["tagged-auto"]["p17.pdf"]["worse_pages"]), (26, 5))
-
-    def test_update_from_a_results_file_takes_its_witness(self):
-        code, out = self.quiet(ro.update, self.base(), self.run_with("pdftotext version 25.03.0", 24, 4), set(), set(), False, True)
-        self.assertEqual(code, 0, out)
-        self.assertEqual(self.base()["witness"], "pdftotext version 25.03.0")
-        self.assertEqual(self.base()["tagged-auto"]["p17.pdf"]["torn_rows"], 24)
-        self.assertIn("WITNESS", out)
-
-    def test_diff_names_a_new_witness(self):
-        new = ro.baseline_of(self.run_with("pdftotext version 25.03.0", 26, 5))
-        self.assertIn("WITNESS pdftotext version 24.02.0 -> pdftotext version 25.03.0", ro.baseline_diff(self.base(), new))
+        self.assertNotIn("worse_pages", self.base()["tagged-auto"]["p17.pdf"])
 
 
 @unittest.skipUnless(ro.CLI.exists() and (ro.DL / "p17.pdf").exists(), "needs the release CLI and the reading-order corpus")
