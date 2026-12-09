@@ -33,7 +33,7 @@ The test files and the scoring come from [pdf-bench](https://pdf-bench.zakiego.c
 
 ## Reading order
 
-Each layout family is 20,000 generated pages, and the generator writes down the order a reader expects for each one. A page counts as wrong when any two pieces that belong together come out apart, when any text is missing or printed twice, or when two rows of a table, a form or a list, two cards, or a heading and the text under it run together on one line. The second column reads the same pages top to bottom, left to right, which is the floor any reader should beat. GitHub Actions, Linux x86_64 ([CI run 47912778172](https://github.com/zakiego/prasasti/actions/runs/47912778172)), both columns from that run.
+Each layout family is 20,000 generated pages, and the generator writes down the order a reader expects for each one. A page counts as wrong when any two pieces that belong together come out apart, when any text is missing or printed twice, or when two rows of a table, a form or a list, two cards, or a heading and the text under it run together on one line. The second column reads the same pages top to bottom, left to right, which is the floor any reader should beat. GitHub Actions, Linux x86_64 ([CI run 48413604984](https://github.com/zakiego/prasasti/actions/runs/48413604984)), both columns from that run.
 
 | Layout | What the page looks like | Pages with a mistake | Read top to bottom |
 |---|---|---|---|
@@ -55,9 +55,9 @@ Each layout family is 20,000 generated pages, and the generator writes down the 
 | Resume | A name banner, dated entries, a sidebar at the right off the main grid | 20.0% | 100% |
 | CV | One column of dated entries and a skills block in two columns | 32.4% | 67.3% |
 
-Real files with tags, where the author's own order is stored in the file. A block is a paragraph, heading or cell, scored when its text is long enough to appear only once on the page. It's broken when its text doesn't come out in one piece, it's an order break when the next block in the output isn't the next one in the tags, and it's repeated when it comes out twice. These numbers come from the same CI run.
+Real files with tags, where the author's own order is stored in the file. A block is a paragraph, heading or cell, scored when its text is long enough to appear only once on the page. It's broken when its text doesn't come out in one piece, it's an order break when the next block in the output isn't the next one in the tags, and it's repeated when it comes out twice. These numbers come from the same CI run. Lines of one or two characters and loose accents (accents with no letter before them) are counted from the output alone, and torn rows against the tags. All three are explained below the tables.
 
-The last three files have tags that are wrong inside some blocks: a link tagged in front of the paragraph it ends, for example. Scored against their own tags, a reader that follows the tags would look perfect there. So they're scored against the same blocks with the text inside each block in the order the page draws it, which matches the printed page.
+NIST SP 800-63-3, NIST SP 800-63B and NIST FIPS 203 have tags that are wrong inside some blocks: a link tagged in front of the paragraph it ends, for example. Scored against their own tags, a reader that follows the tags would look perfect there. So they're scored against the same blocks with the text inside each block in the order the page draws it, which matches the printed page.
 
 Read by position (`order="geometry"`):
 
@@ -75,24 +75,42 @@ Following the tags where they can be trusted (`order="auto"`, the default):
 
 | File | Pages | Pages with a mistake | Blocks | Broken blocks | Order breaks | Repeated blocks |
 |---|---|---|---|---|---|---|
-| IRS Publication 17 (2025) | 132 | 0 | 6,093 | 0 | 0 | 0 |
+| IRS Publication 17 (2025) | 132 | 3 | 6,093 | 3 | 0 | 0 |
 | IRS Form W-9 (2024) | 6 | 0 | 242 | 0 | 0 | 0 |
 | IRS Form 1040 (2024) | 2 | 0 | 124 | 0 | 0 | 0 |
 | NIST CSWP 29 | 32 | 0 | 364 | 0 | 0 | 0 |
 | NIST SP 800-63-3 | 76 | 0 | 794 | 0 | 0 | 0 |
 | NIST SP 800-63B | 80 | 3 | 1,032 | 29 | 13 | 0 |
-| NIST FIPS 203 | 56 | 2 | 730 | 3 | 0 | 0 |
+| NIST FIPS 203 | 56 | 14 | 730 | 52 | 0 | 0 |
 
-The check is what keeps the wrong tags out. Following the tags on every page (`order="tags"`) gives NIST SP 800-63-3 10 pages with a mistake and 25 broken blocks, and NIST SP 800-63B 31 pages and 42 broken blocks.
+Short lines (lines of 1 or 2 characters), loose accents and torn rows, by position and following the tags where they can be trusted:
 
-Five things to keep in mind when reading these numbers:
+| File | Short lines, position | Short lines, tags | Loose accents, position | Loose accents, tags | Torn rows, position | Torn rows, tags |
+|---|---|---|---|---|---|---|
+| IRS Publication 17 (2025) | 168 | 137 | 0 | 0 | 34 | 0 |
+| IRS Form W-9 (2024) | 4 | 8 | 0 | 0 | 12 | 0 |
+| IRS Form 1040 (2024) | 0 | 0 | 0 | 0 | 0 | 0 |
+| NIST CSWP 29 | 30 | 31 | 0 | 0 | 1 | 0 |
+| NIST SP 800-63-3 | 69 | 70 | 0 | 0 | 0 | 0 |
+| NIST SP 800-63B | 78 | 78 | 0 | 0 | 3 | 2 |
+| NIST FIPS 203 | 96 | 83 | 83 | 103 | 0 | 0 |
+| PDF 32000-1:2008 (756 pages) | 865 | 825 | 0 | 0 | 136 | 10 |
+
+Across the seven scored files that's 20 pages with a mistake when following the tags, against 157 by position. PDF 32000 has no record of its order to score blocks against, so it only has the line counts, and its torn rows are judged against `order="tags"`.
+
+The check is what keeps the wrong tags out. Following the tags on every page (`order="tags"`) gives NIST SP 800-63-3 10 pages with a mistake and 25 broken blocks, and NIST SP 800-63B 31 pages and 42 broken blocks. On the other five scored files it gives 0 pages with a mistake, except NIST FIPS 203 with 2 pages and 3 broken blocks.
+
+The default order checks every page's tags, which costs some time. On a Mac (Apple silicon, the CLI, medians of 25 runs), following the tags took 12.8% longer than reading by position on IRS Publication 17 with one thread and 23.4% longer with eight, 28.3% and 10.0% longer on PDF 32000, and 21.2% and 7.6% longer on NIST FIPS 203. `order="geometry"` skips the tags.
+
+Seven things to keep in mind when reading these numbers:
 
 - The generated pages are synthetic and weight every variant of a layout equally, so a percentage is not how often real documents go wrong.
 - Rows moved in December 2026 because the scoring changed, not prasasti. Some went up where it got stricter (every block ordered, every piece of text checked, rows and headings on their own lines). Others went down where a second right reading is now accepted, like a footnote read where it sits.
 - Where two orders are both fine, both are accepted. A row of boxes with a label over each value can be read box by box, or as all the labels, then all the values. A grid of short items, like cards or a block of skills, is the exception: it's scored column by column, because the [reading order](/docs/reading-order) page lists reading it across as a mistake.
 - Tags place a table or figure where the text mentions it, not where it sits on the page, so a reader that follows the page pays a few order breaks per table.
-- On the first four tagged files the record is the tags themselves, so following them scores perfectly by construction. Those rows guard the check and where untagged text goes. The last three are the ones a tag reader can lose on.
-- The tagged scores ignore spacing and line breaks, so a word cut into one piece per line scores as a whole word. On the last three files the record inside a block is the order the page draws its text, which in a formula isn't the printed order, so the NIST FIPS 203 row says little about its math. CI also counts, per file and per order, lines of one or two characters and accents with no letter before them, and fails when either rises.
+- On the first four tagged files the record is the tags themselves, so following the tags on every page would score perfectly there. A mistake in those rows comes from a page the check sent to the position of the text, or from text outside the tags. The three NIST SP and FIPS files are the ones a tag reader can lose on.
+- The tagged scores ignore spacing and line breaks, so a word cut into one piece per line scores as a whole word. On those three files the record inside a block is the order the page draws its text, which in a formula isn't the printed order, so the NIST FIPS 203 row says little about its math. CI also counts, per file and per order, lines of one or two characters and accents with no letter before them, and fails when either rises.
+- Torn rows count where a printed line holds two pieces with a gap between them, the tags read the two as one run, and the output puts other text between them: a line of code torn from its comment, for example. Two columns or two cells that the tags read one after the other don't count. CI fails when the count rises.
 
 These numbers come from `uv run bench/reading_order.py`. CI fails when any row gets worse, and asks for the committed numbers to be updated when one gets better. A change to the pages or the scoring has to be named as one, so it can't pass for an improvement.
 
