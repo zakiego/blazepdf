@@ -1189,6 +1189,25 @@ mod tests {
     }
 
     #[test]
+    fn tags_long_line_of_blocks_going_back_is_not_quadratic() {
+        // review-2-3 finding 4 (back_N.pdf): blocks of one word on one
+        // baseline, each starting 30 points left of the one before, all joined
+        // into one group. Looking for the start of the line again for every
+        // block was quadratic: 128,000 blocks took 8 s in a release build.
+        let n = 80_000u32;
+        let c: String = (0..n).map(|i| tl(i, 1_000_000.0 - 30.0 * i as f32, 700.0, "abcdefgh")).collect();
+        let t = tree(&(0..n).map(|i| ("P", vec![i])).collect::<Vec<_>>());
+        let d = Document::from_bytes(make_pdf_cat(TAG_CAT, &[(&c, "", "")], &[t])).unwrap();
+        d.struct_tree();
+        let started = std::time::Instant::now();
+        let auto = d.page_text_with(0, &TextOptions::with_order(Order::Auto)).unwrap();
+        let took = started.elapsed();
+        assert_eq!(auto.matches("abcdefgh").count(), n as usize);
+        // linear here is under a second unoptimized, quadratic about half a minute
+        assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+    }
+
+    #[test]
     fn tags_link_two_blocks_ahead_of_its_sentence() {
         // CSWP 29 p. 11: "Fig. 3" tagged before a paragraph and the sentence it sits in
         let mut c = tl(0, 166.0, 600.0, "Fig. 3");

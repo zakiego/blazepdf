@@ -348,20 +348,47 @@ fn marks_only(t: &str) -> bool {
     t.chars().any(combining) && t.chars().all(|c| c.is_whitespace() || combining(c))
 }
 
-/// Where the line of `last`, the last piece with letters of `ids`, starts:
-/// the leftmost piece with letters on that line, walking back from the end.
-fn line_start(pieces: &[Piece], ids: &[(u32, u32)], last: &Run) -> f32 {
+/// The start of the last line of a group of blocks that grows at its end,
+/// kept as it grows so each block that joins costs only its own pieces.
+struct LineStart {
+    /// The group's end when `x` was found.
+    end: usize,
+    /// Its last piece with letters then.
+    last: Run,
+    x: f32,
+}
+
+/// Where the last line of `body[k..end]` starts: the leftmost piece with
+/// letters on the line of `last`, its last piece with letters, walking back
+/// from the end. Only the pieces added since `cache` was kept are read: the
+/// walk stops at the first piece off the line of `last`, and when it gets
+/// through the new pieces the next one is the cached `last`. When that one is
+/// on the line too, the cached start stands for the rest (each line compared
+/// with its own last piece). So a long line of blocks that each start back
+/// inside the one before costs linear time, not quadratic (review-2-3
+/// finding 4).
+fn line_start_kept(pieces: &[Piece], body: &[(u32, u32)], k: usize, end: usize, last: &Run, cache: &mut Option<LineStart>) -> f32 {
+    let kept = cache.take().filter(|c| c.end > k && c.end <= end);
+    let from = kept.as_ref().map_or(k, |c| c.end);
     let mut x = last.x0;
-    for e in ids.iter().rev() {
+    let mut whole = true;
+    for e in body[from..end].iter().rev() {
         let r = pieces[e.0 as usize].run;
         if pieces[e.0 as usize].letters == 0 {
             continue;
         }
         if !same_line(last, &r) {
+            whole = false;
             break;
         }
         x = x.min(r.x0);
     }
+    if whole {
+        if let Some(c) = kept.filter(|c| same_line(last, &c.last)) {
+            x = x.min(c.x);
+        }
+    }
+    *cache = Some(LineStart { end, last: *last, x });
     x
 }
 
@@ -422,6 +449,7 @@ fn emit(page: &mut PageRuns, pieces: &[Piece], o: &Ordered, check: bool) -> Stri
         // tagged after its title, is a reading of its own and stays.
         let mut end = block_end(k);
         let mut last_block = k;
+        let mut start: Option<LineStart> = None;
         while check && end < body.len() {
             let next = block_end(end);
             if joins.binary_search(&last_block).is_ok() {
@@ -433,7 +461,7 @@ fn emit(page: &mut PageRuns, pieces: &[Piece], o: &Ordered, check: bool) -> Stri
             let (_, first) = inked(pieces, &body[end..next]);
             last_block = end;
             match (last, first) {
-                (Some(p), Some(r)) if back_on_line(&p, &r) && r.x1 > line_start(pieces, &body[k..end], &p) =>
+                (Some(p), Some(r)) if back_on_line(&p, &r) && r.x1 > line_start_kept(pieces, body, k, end, &p, &mut start) =>
                 {
                     end = next
                 }
