@@ -483,6 +483,10 @@ fn emit(page: &mut PageRuns, pieces: &[Piece], o: &Ordered, check: bool) -> Stri
     out
 }
 
+/// A body with blocks moved, and the starts of the blocks whose group goes
+/// on into the next one.
+type Moved = (Vec<(u32, u32)>, Vec<usize>);
+
 /// Blocks a block may look ahead to for a printed line it sits inside.
 const INLINE_AHEAD: usize = 3;
 
@@ -537,7 +541,7 @@ fn beside(pieces: &[Piece], b: (Run, f32, f32), c: &[(u32, u32)]) -> (bool, bool
 /// A block wholly left of the line, such as a table's number tagged after its
 /// title, has nothing of the line on its left and stays.
 /// `None` when no block moves.
-fn inline_blocks(pieces: &[Piece], body: &[(u32, u32)]) -> Option<(Vec<(u32, u32)>, Vec<usize>)> {
+fn inline_blocks(pieces: &[Piece], body: &[(u32, u32)]) -> Option<Moved> {
     let mut ranges = Vec::new();
     let mut k = 0;
     while k < body.len() {
