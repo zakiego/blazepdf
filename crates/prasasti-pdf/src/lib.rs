@@ -994,9 +994,13 @@ mod tests {
             c.push_str(&format!("BT /F1 10 Tf 1 0 0 1 72 {y} Tm (Left column line {i} of the text) Tj ET BT /F1 10 Tf 1 0 0 1 330 {y} Tm (Right column line {i} of the text) Tj ET\n"));
         }
         c.push_str("EMC\n");
-        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[tree(&[("P", vec![0])])]);
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[tree(&[("P", vec![0])])]);
         assert!(geometry.starts_with("Left column line 0 of the text\nLeft column line 1"), "{geometry}");
-        assert_eq!(auto, geometry);
+        // a known limit (review-2-3 finding 2): a gap along a line doesn't
+        // flag a block, so the drawing order is kept, row by row. No page of
+        // the corpus has this shape; code with a comment on each line does.
+        assert!(auto.starts_with("Left column line 0 of the text Right column line 0 of the text\n"), "{auto}");
+        assert_eq!(auto, tags);
     }
 
     #[test]
@@ -1106,14 +1110,14 @@ mod tests {
 
     #[test]
     fn tags_algorithm_in_one_block_keeps_each_comment_on_its_row() {
-        // the gutter flags the block; laid out alone it looked like two
-        // columns (statements, then comments) where the page reads rows
+        // laid out alone the block looked like two columns (statements, then
+        // comments) where the page reads rows
         let (c, t, rows) = algorithm(10, true, true);
         let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[t]);
         for r in &rows {
             assert!(geometry.contains(&format!("{r}\n")), "{geometry}");
+            assert!(auto.contains(&format!("{r}\n")), "{auto}");
         }
-        assert_eq!(auto, geometry);
     }
 
     #[test]
@@ -1239,6 +1243,28 @@ mod tests {
 
     #[test]
     #[ignore = "needs bench/corpus/download"]
+    fn corpus_pdf32000_code_comments_stay_on_their_lines() {
+        // review-2-3 finding 2: a line that starts with the comment sign is a
+        // comment torn off its code line; the tags keep them on their lines
+        let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/corpus/download/PDF32000_2008.pdf");
+        let d = Document::open(&f).expect("bench/corpus/download");
+        let torn = |s: &str| s.lines().filter(|l| l.trim_start().starts_with('%')).count();
+        for page in [186, 188, 580] {
+            let t = |o| d.page_text_with(page - 1, &TextOptions::with_order(o)).unwrap();
+            let (auto, tags) = (t(Order::Auto), t(Order::Tags));
+            assert!(torn(&auto) <= torn(&tags), "p. {page}:\n{auto}");
+        }
+        // p. 598 draws the statements of a block, then its comments: the
+        // block is out of drawing order and read as the whole page reads it,
+        // statements then comments (a known limit), as geometry does
+        let t = |o| d.page_text_with(597, &TextOptions::with_order(o)).unwrap();
+        assert!(torn(&t(Order::Auto)) <= torn(&t(Order::Geometry)));
+        let auto = d.page_text_with(579, &TextOptions::with_order(Order::Auto)).unwrap();
+        assert!(auto.contains("/ParentTree 400 0 R % Number tree for parent elements"), "{auto}");
+    }
+
+    #[test]
+    #[ignore = "needs bench/corpus/download"]
     fn corpus_sp800_63_3_margin_notice_stays_whole() {
         // review-2-2 finding 3: cut after "N", "https://doi" and "from" before
         for page in [40, 43, 45] {
@@ -1262,13 +1288,17 @@ mod tests {
     }
 
     #[test]
-    fn tags_algorithm_in_one_block_reads_as_geometry_does() {
+    fn tags_algorithm_in_one_block_keeps_its_rows() {
         // algo_block_10.pdf: comments in a straight column. Geometry reads two
-        // columns, and so does auto: the shape of one_mcid_columns, which
-        // wants columns. Lap 1 followed the drawing order here.
-        let (c, t, _) = algorithm(10, true, false);
-        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[t]);
-        assert_eq!(auto, geometry);
+        // columns (statements, then comments); the tags and auto read rows
+        // (review-2-3 finding 2).
+        let (c, t, rows) = algorithm(10, true, false);
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[t]);
+        assert!(!geometry.contains(&format!("{}\n", rows[0])), "{geometry}");
+        for r in &rows {
+            assert!(auto.contains(&format!("{r}\n")), "{auto}");
+        }
+        assert_eq!(auto, tags);
     }
 
     #[test]

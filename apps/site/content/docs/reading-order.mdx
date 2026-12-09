@@ -77,6 +77,8 @@ Tags are followed only as far as they can be checked:
 - Tags that put two blocks in the wrong order once or twice on a page, such as a right column tagged before the left one, pass the check, since a figure or a table placed where the text mentions it looks the same.
 - Replacement text stored with the tags, for a formula or an abbreviation, isn't used, and neither is the description of a figure. The text drawn on the page is.
 - Inside a block, the order the text is drawn in is checked too. A block whose text is turned or vertical, drawn right to left, or drawn out of order, such as a formula drawn one font at a time, is read by position, and so is a printed line the tags cut in two with the second part first. The blocks around it still follow the tags.
+- A block drawn out of order is read the way the whole page reads by position. Code drawn as all its statements, then all its comments, comes out that way too: the statements, then the comments.
+- A wide gap along a line doesn't count against the tags, since code with a comment on each line and the cells of a row are drawn that way. So two columns drawn row by row inside one tagged sequence come out row by row, across both columns.
 - The order between blocks of turned or vertical text isn't checked, so wrong tags there are followed.
 - A block tagged before the line it is printed in, such as a link or a formula, is read with that line when the line is within the next three blocks. One tagged further ahead still comes out before its line.
 

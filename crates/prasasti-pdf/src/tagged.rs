@@ -25,9 +25,6 @@ const LEFT: f32 = 1.0;
 const MAX_BETWEEN_SHARE: f32 = 0.25;
 /// Backward steps between blocks allowed whatever their share.
 const MIN_BETWEEN: u32 = 3;
-/// Inside a block, a gap wider than this many ems on one line is a gutter
-/// between two columns of text drawn row by row.
-const GUTTER: f32 = 6.0;
 
 /// A run, or the part of one, in one marked-content sequence.
 #[derive(Clone, Copy, Debug)]
@@ -292,10 +289,13 @@ fn lay(page: &mut PageRuns, pieces: &[Piece], ids: &[u32]) -> String {
 /// drawn by font (a formula), right to left, row by row over two columns or
 /// shuffled would be written in that order. A piece that goes back on its
 /// line (more than an em left of where the one before ended, and not drawn
-/// over it like an accent or a bold copy), up a line (not as the top of a
-/// column to the right), or across a gutter, says the block is better read by
-/// position. Text that isn't upright always is: lines are formed from upright
-/// baselines below.
+/// over it like an accent or a bold copy) or up a line (not as the top of a
+/// column to the right) says the block is better read by position. Text that
+/// isn't upright always is: lines are formed from upright baselines below.
+///
+/// A wide gap along a line is not a sign: a statement and its comment, or the
+/// cells of a row, are drawn that way and read that way. So two columns drawn
+/// row by row inside one sequence are written row by row (a known limit).
 fn in_order(pieces: &[Piece], ids: &[(u32, u32)], check: bool) -> bool {
     let mut prev: Option<Run> = None;
     for &(i, _) in ids {
@@ -308,7 +308,7 @@ fn in_order(pieces: &[Piece], ids: &[(u32, u32)], check: bool) -> bool {
         }
         if let Some(p) = prev {
             let em = p.size.max(r.size);
-            if back_on_line(&p, &r) || (same_line(&p, &r) && r.x0 - p.x1 > GUTTER * em) {
+            if back_on_line(&p, &r) {
                 return false;
             }
             // up a line, and not as the top of a column right of the piece before
