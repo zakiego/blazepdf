@@ -408,13 +408,10 @@ fn emit(page: &mut PageRuns, pieces: &[Piece], o: &Ordered, check: bool) -> Stri
     let mut k = 0;
     // with `check`, a block that sits inside a printed line of a block near it
     // is moved next to that block and read with it
-    let moved;
-    let (body, joins): (&[(u32, u32)], Vec<usize>) = if check {
-        let (b, j) = inline_blocks(pieces, &o.body);
-        moved = b;
-        (&moved, j)
-    } else {
-        (&o.body, Vec::new())
+    let moved = if check { inline_blocks(pieces, &o.body) } else { None };
+    let (body, joins): (&[(u32, u32)], &[usize]) = match &moved {
+        Some((b, j)) => (b, j),
+        None => (&o.body, &[]),
     };
     let block_end = |k: usize| k + body[k..].iter().take_while(|e| e.1 == body[k].1).count();
     while k < body.len() {
@@ -539,7 +536,8 @@ fn beside(pieces: &[Piece], b: (Run, f32, f32), c: &[(u32, u32)]) -> (bool, bool
 /// encryption key ekPKE .", CSWP 29 "Fig. 3" two blocks before its sentence).
 /// A block wholly left of the line, such as a table's number tagged after its
 /// title, has nothing of the line on its left and stays.
-fn inline_blocks(pieces: &[Piece], body: &[(u32, u32)]) -> (Vec<(u32, u32)>, Vec<usize>) {
+/// `None` when no block moves.
+fn inline_blocks(pieces: &[Piece], body: &[(u32, u32)]) -> Option<(Vec<(u32, u32)>, Vec<usize>)> {
     let mut ranges = Vec::new();
     let mut k = 0;
     while k < body.len() {
@@ -578,6 +576,9 @@ fn inline_blocks(pieces: &[Piece], body: &[(u32, u32)]) -> (Vec<(u32, u32)>, Vec
             target[j] = None;
         }
     }
+    if target.iter().all(Option::is_none) {
+        return None;
+    }
     let mut ahead: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (j, t) in target.iter().enumerate() {
         if let Some(c) = *t {
@@ -603,7 +604,7 @@ fn inline_blocks(pieces: &[Piece], body: &[(u32, u32)]) -> (Vec<(u32, u32)>, Vec
         }
         out.extend_from_slice(&body[ranges[c].0..ranges[c].1]);
     }
-    (out, joins)
+    Some((out, joins))
 }
 
 /// End the text written so far with a line break, trailing spaces dropped.
