@@ -1055,6 +1055,146 @@ mod tests {
         assert_eq!(auto, geometry);
     }
 
+    // review-2-2 finding 1: a flagged block is read as geometry reads the whole page
+
+    /// Full-width paragraphs around an algorithm of `n` rows, each a numbered
+    /// statement at x=90 and a comment, drawn row by row. The comments start
+    /// at x=330 or, `ragged`, where their statement ends plus a gutter, so no
+    /// gap runs down the block (FIPS 203). With `one_block` the rows are one
+    /// P (MCID 1), else one P per row.
+    fn algorithm(n: u32, one_block: bool, ragged: bool) -> (String, String, Vec<String>) {
+        let para = |mcid: u32, y: f32, stem: &str| -> String {
+            let lines: String = (0..4).map(|i| format!("BT /F1 10 Tf 1 0 0 1 72 {} Tm ({stem} line {i} runs across the whole width of the page and goes on and on until it reaches the right margin) Tj ET\n", y - 12.0 * i as f32)).collect();
+            format!("/P <</MCID {mcid}>> BDC\n{lines}EMC\n")
+        };
+        let mut c = para(0, 720.0, "Intro");
+        let mut rows = Vec::new();
+        let mut kids = vec![("P", vec![0])];
+        if one_block {
+            c.push_str("/P <</MCID 1>> BDC\n");
+            kids.push(("P", vec![1]));
+        }
+        for i in 0..n {
+            let y = 650.0 - 13.0 * i as f32;
+            // ragged: short and long statements in turn, each comment set off
+            // from its own statement by more than the gutter, so the long
+            // statements run past where the short ones' comments start
+            let (s, x, k) = if !ragged {
+                (format!("{}: value{i} = compute alpha{i} beta{i}", i + 1), 330, format!("> comment about step {} of the algorithm", i + 1))
+            } else if i % 2 == 0 {
+                (format!("{}: v{i} = f(a{i})", i + 1), 260, format!("> comment about step {}", i + 1))
+            } else {
+                (format!("{}: v{i} = compute the long expression alpha{i} plus beta{i}", i + 1), 450, format!("> note {}", i + 1))
+            };
+            let row = format!("BT /F1 10 Tf 1 0 0 1 90 {y} Tm ({s}) Tj ET BT /F1 10 Tf 1 0 0 1 {x} {y} Tm ({k}) Tj ET\n");
+            if one_block {
+                c.push_str(&row);
+            } else {
+                c.push_str(&format!("/P <</MCID {}>> BDC\n{row}EMC\n", 1 + i));
+                kids.push(("P", vec![1 + i]));
+            }
+            rows.push(format!("{s} {k}"));
+        }
+        if one_block {
+            c.push_str("EMC\n");
+        }
+        let last = if one_block { 2 } else { 1 + n };
+        c.push_str(&para(last, 650.0 - 13.0 * n as f32 - 20.0, "Outro"));
+        kids.push(("P", vec![last]));
+        (c, tree(&kids), rows)
+    }
+
+    #[test]
+    fn tags_algorithm_in_one_block_keeps_each_comment_on_its_row() {
+        // the gutter flags the block; laid out alone it looked like two
+        // columns (statements, then comments) where the page reads rows
+        let (c, t, rows) = algorithm(10, true, true);
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[t]);
+        for r in &rows {
+            assert!(geometry.contains(&format!("{r}\n")), "{geometry}");
+        }
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_algorithm_rows_flagged_together_keep_their_comments() {
+        // FIPS 203 p. 38, steps 17 to 19: a few rows tagged as one block, whose
+        // comments line up by chance (a gutter flags the block), among rows
+        // whose statements cross that gutter. Laid out alone, the block was
+        // two columns; the page around it reads rows.
+        let mut c = String::new();
+        let mut kids = Vec::new();
+        let mut rows = Vec::new();
+        for i in 0..10u32 {
+            let y = 700.0 - 13.0 * i as f32;
+            let (s, x, k) = if (5..8).contains(&i) {
+                (format!("{}: w{i} = SamplePoly(PRF(s{i}, N))", i + 1), 330, format!("> run the transform {} times, one per coordinate", i + 1))
+            } else if i < 4 && i % 2 == 0 {
+                (format!("{}: v{i} = f(a{i})", i + 1), 260, format!("> comment about step {}", i + 1))
+            } else {
+                (format!("{}: v{i} = compute the long expression alpha{i} plus beta{i}", i + 1), 450, format!("> note {}", i + 1))
+            };
+            let row = format!("BT /F1 10 Tf 1 0 0 1 90 {y} Tm ({s}) Tj ET BT /F1 10 Tf 1 0 0 1 {x} {y} Tm ({k}) Tj ET\n");
+            let mcid = if i < 5 { i } else if i < 8 { 5 } else { i - 2 };
+            c.push_str(&format!("/P <</MCID {mcid}>> BDC\n{row}EMC\n"));
+            if kids.last().is_none_or(|(_, m): &(&str, Vec<u32>)| m[0] != mcid) {
+                kids.push(("P", vec![mcid]));
+            }
+            rows.push(format!("{s} {k}"));
+        }
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[tree(&kids)]);
+        for r in &rows {
+            assert!(geometry.contains(r.as_str()), "{geometry}");
+            assert!(auto.contains(r.as_str()), "{auto}");
+        }
+    }
+
+    /// A page of a corpus file in two orders, after
+    /// `uv run --project bench bench/fetch.py --set reading-order`.
+    fn corpus_page(name: &str, page: usize) -> (String, String) {
+        let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/corpus/download").join(name);
+        let d = Document::open(&f).expect("bench/corpus/download");
+        let t = |o| d.page_text_with(page - 1, &TextOptions::with_order(o)).unwrap();
+        (t(Order::Auto), t(Order::Geometry))
+    }
+
+    #[test]
+    #[ignore = "needs bench/corpus/download"]
+    fn corpus_fips203_comments_stay_on_their_rows() {
+        // review-2-2 finding 1: lines that start with the comment sign are a
+        // comment torn off its statement (geometry has none on these pages)
+        for page in [32, 35, 36, 38, 39] {
+            let (auto, geometry) = corpus_page("NIST.FIPS.203.pdf", page);
+            let torn = |s: &str| s.lines().filter(|l| l.trim_start().starts_with('\u{25b7}')).count();
+            assert_eq!(torn(&auto), torn(&geometry), "p. {page}:\n{auto}");
+        }
+        let (auto, _) = corpus_page("NIST.FIPS.203.pdf", 38);
+        assert!(auto.contains("18: 𝐭̂ ← 𝐀̂ ∘ 𝐬̂ +𝐞̂ ▷ noisy linear system in NTT domain"), "{auto}");
+    }
+
+    #[test]
+    fn tags_algorithm_in_one_block_reads_as_geometry_does() {
+        // algo_block_10.pdf: comments in a straight column. Geometry reads two
+        // columns, and so does auto: the shape of one_mcid_columns, which
+        // wants columns. Lap 1 followed the drawing order here.
+        let (c, t, _) = algorithm(10, true, false);
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[t]);
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_algorithm_one_block_per_row() {
+        for ragged in [false, true] {
+            let (c, t, rows) = algorithm(10, false, ragged);
+            let (auto, _, tags) = orders(TAG_CAT, &c, "", &[t]);
+            for s in [&auto, &tags] {
+                for r in &rows {
+                    assert!(s.contains(&format!("{r}\n")), "{s}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn order_names_round_trip() {
         for o in [Order::Auto, Order::Geometry, Order::Tags] {

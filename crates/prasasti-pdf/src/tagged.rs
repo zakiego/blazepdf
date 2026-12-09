@@ -380,10 +380,11 @@ struct Line {
 }
 
 /// Loose text above the body, the body in tree order, the rest of the loose
-/// text. A block that isn't `in_order` is laid out by position on its own, in
-/// its place in tree order. With `check`, so is a block together with the
-/// blocks after it that start back inside its last line, and with the accents
-/// on that line tagged as blocks of their own.
+/// text. A block that isn't `in_order` is written in its place in tree order
+/// the way the whole page laid out by position reads it (`Whole`). With
+/// `check`, so is a block together with the blocks after it that start back
+/// inside its last line, and with the accents on that line tagged as blocks
+/// of their own.
 fn emit(page: &mut PageRuns, pieces: &[Piece], o: &Ordered, check: bool) -> String {
     let mut out = String::with_capacity(page.text.len() + page.text.len() / 8);
     let body_top = o
@@ -396,6 +397,8 @@ fn emit(page: &mut PageRuns, pieces: &[Piece], o: &Ordered, check: bool) -> Stri
         .iter()
         .partition(|&&i| pieces[i as usize].run.y0 > body_top);
     out.push_str(&lay(page, pieces, &head));
+    // the page laid out by position, made the first time a block needs it
+    let mut whole: Option<Whole> = None;
     let mut line: Option<Line> = None;
     let mut prev: Option<(Run, u32)> = None;
     let mut k = 0;
@@ -437,18 +440,14 @@ fn emit(page: &mut PageRuns, pieces: &[Piece], o: &Ordered, check: bool) -> Stri
             }
             continue;
         }
-        let ids: Vec<u32> = ids.iter().map(|e| e.0).collect();
-        let t = lay(page, pieces, &ids);
-        if t.is_empty() {
+        let whole = whole.get_or_insert_with(|| Whole::new(page, pieces));
+        let mut ids: Vec<u32> = ids.iter().map(|e| e.0).filter(|&i| whole.at[i as usize] != u32::MAX).collect();
+        if ids.is_empty() {
             continue;
         }
-        while out.ends_with(' ') {
-            out.pop();
-        }
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
-        out.push_str(&t);
+        ids.sort_unstable_by_key(|&i| whole.at[i as usize]);
+        new_line(&mut out);
+        whole.write(pieces, &ids, &mut out);
         // the next piece starts a line of its own
         line = None;
         prev = None;
@@ -464,6 +463,74 @@ fn emit(page: &mut PageRuns, pieces: &[Piece], o: &Ordered, check: bool) -> Stri
         out.pop();
     }
     out
+}
+
+/// End the text written so far with a line break, trailing spaces dropped.
+fn new_line(out: &mut String) {
+    while out.ends_with(' ') {
+        out.pop();
+    }
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+}
+
+/// The whole page, every piece of it, laid out by position as geometry reads
+/// it: a block that isn't in order is written as this reads it, so it keeps
+/// the columns, rows and lines the page around it gives it. Laid out on its
+/// own, a few rows whose comments line up by chance looked like two columns
+/// (review-2-2 finding 1).
+struct Whole {
+    text: String,
+    /// Per piece: where its text starts in `text`, or `u32::MAX` when the
+    /// layout dropped it (a duplicate drawn for a bold effect).
+    at: Vec<u32>,
+    end: Vec<u32>,
+}
+
+impl Whole {
+    fn new(page: &mut PageRuns, pieces: &[Piece]) -> Whole {
+        let sub = PageRuns {
+            text: std::mem::take(&mut page.text),
+            runs: pieces.iter().map(|p| p.run).collect(),
+            marks: Vec::new(),
+        };
+        let (text, spans) = layout::layout_spans(&sub);
+        page.text = sub.text;
+        let mut at = vec![u32::MAX; pieces.len()];
+        let mut end = vec![0; pieces.len()];
+        for sp in spans {
+            at[sp.run as usize] = sp.start;
+            end[sp.run as usize] = sp.end;
+        }
+        Whole { text, at, end }
+    }
+
+    /// Write pieces `ids`, sorted by where the layout put them, with the
+    /// breaks it put between them: a new line where a line ends between two
+    /// of them, a space where other text or a space stands between them. Two
+    /// pieces in a row on one printed line stay on one line: a block of one
+    /// row whose two halves the page reads as two columns (a statement and
+    /// its comment, each row tagged on its own) is still one row.
+    fn write(&self, pieces: &[Piece], ids: &[u32], out: &mut String) {
+        let mut prev: Option<u32> = None;
+        for &i in ids {
+            let (a, b) = (self.at[i as usize] as usize, self.end[i as usize] as usize);
+            if let Some(p) = prev {
+                let gap = &self.text[self.end[p as usize] as usize..a];
+                if gap.contains('\n') && !same_line(&pieces[p as usize].run, &pieces[i as usize].run) {
+                    while out.ends_with(' ') {
+                        out.pop();
+                    }
+                    out.push('\n');
+                } else if !gap.is_empty() && !out.ends_with(' ') && !self.text[a..b].starts_with(' ') {
+                    out.push(' ');
+                }
+            }
+            out.push_str(&self.text[a..b]);
+            prev = Some(i);
+        }
+    }
 }
 
 /// Write one piece of the body: on the line being written, or on a new one.

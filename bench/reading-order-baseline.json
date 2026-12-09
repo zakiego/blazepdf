@@ -1,4 +1,4 @@
-{"schema": 1, "pages": 20000, "platform": "linux-x86_64", "library": "dd975a81c98bdb0b", "scorers": {"tagged": "1d6ecdd426d1cd6a", "families": "ca53b1d0b1460e19"}, "witness": "pdftotext version 24.02.0",
+{"schema": 1, "pages": 20000, "platform": "linux-x86_64", "library": "c95bd18eee8f6b27", "scorers": {"tagged": "1d6ecdd426d1cd6a", "families": "ca53b1d0b1460e19"}, "witness": "pdftotext version 24.02.0",
  "families": {
   "prose-columns": {"bad_pages": 1143, "breaks": 11547, "missing": 0, "fingerprint": "06b06ab932ce5e2a", "raster_bad_pages": 20000, "raster_breaks": 1095739},
   "cards": {"bad_pages": 2654, "breaks": 25351, "missing": 0, "fingerprint": "3609292b24cbd487", "raster_bad_pages": 20000, "raster_breaks": 584257},
@@ -37,14 +37,14 @@
   "PDF32000_2008.pdf": {"short_lines": 865, "detached_marks": 0, "torn_rows": 214}
  },
  "tagged-auto": {
-  "p17.pdf": {"pages": 132, "blocks": 6093, "bad_pages": 3, "broken": 3, "order_breaks": 0, "repeated": 0, "short_lines": 137, "detached_marks": 0, "torn_rows": 11935, "worse_pages": 68, "reversed_bad_pages": 131, "reversed_order_breaks": 5961, "truth": "2b229476e26a746e"},
+  "p17.pdf": {"pages": 132, "blocks": 6093, "bad_pages": 3, "broken": 3, "order_breaks": 0, "repeated": 0, "short_lines": 137, "detached_marks": 0, "torn_rows": 11931, "worse_pages": 68, "reversed_bad_pages": 131, "reversed_order_breaks": 5961, "truth": "2b229476e26a746e"},
   "fw9--2024.pdf": {"pages": 6, "blocks": 242, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 8, "detached_marks": 0, "torn_rows": 274, "worse_pages": 4, "reversed_bad_pages": 6, "reversed_order_breaks": 236, "truth": "2266f435955fbb57"},
   "f1040--2024.pdf": {"pages": 2, "blocks": 124, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 0, "detached_marks": 0, "torn_rows": 29, "worse_pages": 2, "reversed_bad_pages": 2, "reversed_order_breaks": 122, "truth": "436faa7fd6455827"},
   "NIST.CSWP.29.pdf": {"pages": 32, "blocks": 364, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 31, "detached_marks": 0, "torn_rows": 52, "worse_pages": 4, "reversed_bad_pages": 32, "reversed_order_breaks": 332, "truth": "355598d6c6db6a8b"},
   "NIST.SP.800-63-3.pdf": {"pages": 76, "blocks": 794, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 70, "detached_marks": 0, "torn_rows": 8, "worse_pages": 3, "reversed_bad_pages": 74, "reversed_order_breaks": 718, "truth": "d1127cfa44fdcff4"},
   "NIST.SP.800-63b.pdf": {"pages": 80, "blocks": 1032, "bad_pages": 3, "broken": 29, "order_breaks": 13, "repeated": 0, "short_lines": 78, "detached_marks": 0, "torn_rows": 108, "worse_pages": 7, "reversed_bad_pages": 80, "reversed_order_breaks": 952, "truth": "60a6d4254006205c"},
-  "NIST.FIPS.203.pdf": {"pages": 56, "blocks": 730, "bad_pages": 14, "broken": 58, "order_breaks": 0, "repeated": 0, "short_lines": 103, "detached_marks": 103, "torn_rows": 44, "worse_pages": 18, "reversed_bad_pages": 55, "reversed_order_breaks": 674, "truth": "219003d39e842d52"},
-  "PDF32000_2008.pdf": {"short_lines": 888, "detached_marks": 0, "torn_rows": 535, "worse_pages": 122}
+  "NIST.FIPS.203.pdf": {"pages": 56, "blocks": 730, "bad_pages": 14, "broken": 54, "order_breaks": 0, "repeated": 0, "short_lines": 82, "detached_marks": 103, "torn_rows": 32, "worse_pages": 16, "reversed_bad_pages": 55, "reversed_order_breaks": 674, "truth": "219003d39e842d52"},
+  "PDF32000_2008.pdf": {"short_lines": 804, "detached_marks": 0, "torn_rows": 484, "worse_pages": 108}
  },
  "clusters": {
   "prose-columns": {"caption-centred on_grid=false": [931, 35], "caption-centred on_grid=true": [898, 40], "caption-left on_grid=false": [900, 49], "caption-left on_grid=true": [921, 50], "equation on_grid=false": [894, 40], "equation on_grid=true": [931, 51], "footnote on_grid=false": [889, 24], "footnote on_grid=true": [888, 34], "heading-centred on_grid=false": [920, 44], "heading-centred on_grid=true": [840, 28], "list-indented on_grid=false": [964, 106], "list-indented on_grid=true": [886, 99], "none on_grid=-": [1883, 74], "para-blank-lines on_grid=-": [1816, 78], "right-aligned-line on_grid=false": [900, 36], "right-aligned-line on_grid=true": [882, 48], "short-column on_grid=-": [1821, 72], "two-line-items on_grid=-": [1836, 235]},

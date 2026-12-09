@@ -44,6 +44,26 @@ struct Seg {
 
 /// Lay out a page's runs as text.
 pub fn layout(page: &PageRuns) -> String {
+    layout_with(page, None)
+}
+
+/// Where a run's text landed in the output of [`layout`]: the run's index and
+/// the byte range of its text. Runs dropped as a duplicate have none.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Span {
+    pub run: u32,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// [`layout`], and where each run's text landed, in output order.
+pub(crate) fn layout_spans(page: &PageRuns) -> (String, Vec<Span>) {
+    let mut spans = Vec::with_capacity(page.runs.len());
+    let out = layout_with(page, Some(&mut spans));
+    (out, spans)
+}
+
+fn layout_with(page: &PageRuns, mut spans: Option<&mut Vec<Span>>) -> String {
     let runs = &page.runs;
     if runs.is_empty() {
         return String::new();
@@ -98,7 +118,7 @@ pub fn layout(page: &PageRuns) -> String {
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }
-        layout_group(page, items, &mut out);
+        layout_group(page, items, &mut out, spans.as_deref_mut());
     }
     while out.ends_with('\n') {
         out.pop();
@@ -164,7 +184,7 @@ fn median(mut v: Vec<f32>) -> f32 {
     v[mid]
 }
 
-fn layout_group(page: &PageRuns, mut items: Vec<Item>, out: &mut String) {
+fn layout_group(page: &PageRuns, mut items: Vec<Item>, out: &mut String, mut spans: Option<&mut Vec<Span>>) {
     let runs = &page.runs;
     // 1. lines
     for it in &mut items {
@@ -251,7 +271,7 @@ fn layout_group(page: &PageRuns, mut items: Vec<Item>, out: &mut String) {
                 }
             }
             prev_line = s.line;
-            emit_segment(page, &items, &order[s.a..s.b], out);
+            emit_segment(page, &items, &order[s.a..s.b], out, spans.as_deref_mut());
         }
     }
 }
@@ -409,7 +429,7 @@ fn run_text<'a>(page: &'a PageRuns, r: &Run) -> &'a str {
     page.text.get(r.start as usize..r.end as usize).unwrap_or("")
 }
 
-fn emit_segment(page: &PageRuns, items: &[Item], order: &[usize], out: &mut String) {
+fn emit_segment(page: &PageRuns, items: &[Item], order: &[usize], out: &mut String, mut spans: Option<&mut Vec<Span>>) {
     let mut prev: Option<&Item> = None;
     for &k in order {
         let it = &items[k];
@@ -422,6 +442,9 @@ fn emit_segment(page: &PageRuns, items: &[Item], order: &[usize], out: &mut Stri
             if gap > thr && !out.ends_with(' ') && !text.starts_with(' ') {
                 out.push(' ');
             }
+        }
+        if let Some(v) = spans.as_deref_mut() {
+            v.push(Span { run: it.run as u32, start: out.len() as u32, end: (out.len() + text.len()) as u32 });
         }
         out.push_str(text);
         prev = Some(it);
