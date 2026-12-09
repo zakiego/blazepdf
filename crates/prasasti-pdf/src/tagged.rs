@@ -392,10 +392,14 @@ fn emit(page: &mut PageRuns, pieces: &[Piece], o: &Ordered, check: bool) -> Stri
         .iter()
         .map(|&(i, _)| pieces[i as usize].run.y0)
         .fold(f32::NEG_INFINITY, f32::max);
+    // Upright loose text above the body goes before it. Text that isn't
+    // upright goes after it as a whole, as geometry puts it: a line that runs
+    // up the margin has a new baseline start for every piece, and split at the
+    // top body line its first half came before the body (review-2-2 finding 3).
     let (head, tail): (Vec<u32>, Vec<u32>) = o
         .loose
         .iter()
-        .partition(|&&i| pieces[i as usize].run.y0 > body_top);
+        .partition(|&&i| upright(&pieces[i as usize].run) && pieces[i as usize].run.y0 > body_top);
     out.push_str(&lay(page, pieces, &head));
     // the page laid out by position, made the first time a block needs it
     let mut whole: Option<Whole> = None;

@@ -1149,6 +1149,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn tags_artifact_line_up_the_margin_stays_whole() {
+        // review-2-2 finding 3 (SP 800-63-3 p. 40): a notice printed up the
+        // left margin, as an artifact, on a page whose body starts low. Its
+        // pieces were split at the top body baseline, half before the body.
+        // two runs up the page: the first starts below the top body line, the second above it
+        let note = "/Artifact BMC BT /F1 8 Tf 0 1 -1 0 30 300 Tm (This publication is available free of charge from:) Tj 0 1 -1 0 30 492 Tm (https://doi.org/10.6028/NIST.SP.800-63-3) Tj ET EMC\n";
+        let body: String = (0..6).map(|i| tl(i, 72.0, 480.0 - 12.0 * i as f32, &format!("Body line {i} of the page"))).collect();
+        let c = format!("{note}{body}");
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[tree(&[("P", (0..6).collect())])]);
+        let whole = "This publication is available free of charge from: https://doi.org/10.6028/NIST.SP.800-63-3";
+        assert!(geometry.contains(whole), "{geometry}");
+        assert!(auto.contains(whole), "{auto}");
+        assert!(tags.contains(whole), "{tags}");
+        assert!(auto.starts_with("Body line 0"), "{auto}");
+    }
+
     /// A page of a corpus file in two orders, after
     /// `uv run --project bench bench/fetch.py --set reading-order`.
     fn corpus_page(name: &str, page: usize) -> (String, String) {
@@ -1170,6 +1187,18 @@ mod tests {
         }
         let (auto, _) = corpus_page("NIST.FIPS.203.pdf", 38);
         assert!(auto.contains("18: 𝐭̂ ← 𝐀̂ ∘ 𝐬̂ +𝐞̂ ▷ noisy linear system in NTT domain"), "{auto}");
+    }
+
+    #[test]
+    #[ignore = "needs bench/corpus/download"]
+    fn corpus_sp800_63_3_margin_notice_stays_whole() {
+        // review-2-2 finding 3: cut after "N", "https://doi" and "from" before
+        for page in [40, 43, 45] {
+            let (auto, geometry) = corpus_page("NIST.SP.800-63-3.pdf", page);
+            let notice = "This publication is available free of charge from: https://doi.org/10.6028/NIST.SP.800-63-3";
+            assert!(geometry.contains(notice), "p. {page}:\n{geometry}");
+            assert!(auto.contains(notice), "p. {page}:\n{auto}");
+        }
     }
 
     #[test]
