@@ -1284,6 +1284,43 @@ mod tests {
         }
     }
 
+    /// A page kept in an object stream whose index gives the object after it
+    /// offset `next` (review-2-2 finding 6, objstm_bad_next_offset.pdf). No
+    /// usable cross-reference table: the file is read by scanning.
+    fn page_in_object_stream(next: Option<usize>) -> Vec<u8> {
+        let content = b"BT /F1 12 Tf 72 700 Td (hello from a page kept in an object stream) Tj ET";
+        let page = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 3 0 R >> >> >>";
+        let head = format!("4 0 7 {} ", next.unwrap_or(page.len() + 1));
+        let mut body = head.clone().into_bytes();
+        body.extend_from_slice(page);
+        body.extend_from_slice(b" << /Producer (x) >>");
+        let objs: Vec<Vec<u8>> = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Count 1 /Kids [4 0 R] >>".to_vec(),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec(),
+            [format!("<< /Length {} >>\nstream\n", content.len()).into_bytes(), content.to_vec(), b"\nendstream".to_vec()].concat(),
+            [format!("<< /Type /ObjStm /N 2 /First {} /Length {} >>\nstream\n", head.len(), body.len()).into_bytes(), body, b"\nendstream".to_vec()].concat(),
+        ];
+        let mut out = b"%PDF-1.7\n".to_vec();
+        for (n, o) in [1, 2, 3, 5, 6].iter().zip(objs) {
+            out.extend_from_slice(format!("{n} 0 obj\n").as_bytes());
+            out.extend_from_slice(&o);
+            out.extend_from_slice(b"\nendobj\n");
+        }
+        out.extend_from_slice(b"trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n999999\n%%EOF\n");
+        out
+    }
+
+    #[test]
+    fn object_stream_with_a_too_small_next_offset_still_reads() {
+        for next in [None, Some(12)] {
+            let d = Document::from_bytes(page_in_object_stream(next)).unwrap();
+            for o in [Order::Auto, Order::Geometry, Order::Tags] {
+                assert_eq!(d.page_text_with(0, &TextOptions::with_order(o)).unwrap(), "hello from a page kept in an object stream", "{next:?} {o:?}");
+            }
+        }
+    }
+
     #[test]
     fn order_names_round_trip() {
         for o in [Order::Auto, Order::Geometry, Order::Tags] {

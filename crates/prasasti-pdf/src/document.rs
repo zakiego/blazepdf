@@ -244,7 +244,7 @@ impl Document {
         if let Some(o) = self.cache.get(r.num as usize).and_then(|c| c.get()) {
             return o.clone();
         }
-        Arc::new(self.load_object(r).unwrap_or(Object::Null))
+        Arc::new(self.load_object_bounded(r, true).unwrap_or(Object::Null))
     }
 
     /// Where the unparsed value of object `r` starts. `last` holds the object
@@ -371,25 +371,32 @@ impl Document {
     }
 
     fn load_object(&self, r: ObjRef) -> Result<Object> {
+        self.load_object_bounded(r, false)
+    }
+
+    /// `bounded`: an object of an object stream is read only up to the next
+    /// object's offset (the structure walk, which must not read a damaged
+    /// element into the next one).
+    fn load_object_bounded(&self, r: ObjRef, bounded: bool) -> Result<Object> {
         match self.xref.get(r.num as usize).copied() {
             Some(XrefEntry::Offset(off, _)) => match self.parse_at(off, r.num) {
                 Ok(o) => Ok(o),
-                Err(_) => self.load_from_scan(r),
+                Err(_) => self.load_from_scan(r, bounded),
             },
-            Some(XrefEntry::Compressed(stm, idx)) => match self.load_compressed(stm, idx, r.num) {
+            Some(XrefEntry::Compressed(stm, idx)) => match self.load_compressed(stm, idx, r.num, bounded) {
                 Ok(o) => Ok(o),
-                Err(_) => self.load_from_scan(r),
+                Err(_) => self.load_from_scan(r, bounded),
             },
             Some(XrefEntry::Free) => Ok(Object::Null),
-            None => self.load_from_scan(r),
+            None => self.load_from_scan(r, bounded),
         }
     }
 
-    fn load_from_scan(&self, r: ObjRef) -> Result<Object> {
+    fn load_from_scan(&self, r: ObjRef, bounded: bool) -> Result<Object> {
         let idx = self.scan_index.get_or_init(|| scan_objects(self.data()).0);
         match idx.get(&r.num).copied() {
             Some(XrefEntry::Offset(off, _)) => self.parse_at(off, r.num),
-            Some(XrefEntry::Compressed(stm, i)) => self.load_compressed(stm, i, r.num),
+            Some(XrefEntry::Compressed(stm, i)) => self.load_compressed(stm, i, r.num, bounded),
             _ => Ok(Object::Null),
         }
     }
@@ -457,7 +464,7 @@ impl Document {
         Ok(s)
     }
 
-    fn load_compressed(&self, stm: u32, idx: u32, expect: u32) -> Result<Object> {
+    fn load_compressed(&self, stm: u32, idx: u32, expect: u32, bounded: bool) -> Result<Object> {
         let s = self.objstm(stm)?;
         let i = match s.entries.get(idx as usize) {
             Some(&(n, _)) if n == expect => idx as usize,
@@ -470,8 +477,13 @@ impl Document {
         if off >= s.data.len() {
             return parse_err("object stream offset out of range");
         }
-        // up to the next object of the stream: a damaged object isn't read into it
-        Parser::new(&s.data[..end], off).parse()
+        // The structure walk reads up to the next object of the stream, so a
+        // damaged element isn't read into it. Everything else reads to the end
+        // of the value: an index whose next offset is too small would cut a
+        // good object short (review-2-2 finding 6), and a page lost that way
+        // is lost for every order.
+        let data = if bounded { &s.data[..end] } else { &s.data[..] };
+        Parser::new(data, off).parse()
     }
 
     /// Raw (still encoded) stream bytes, decrypted.
