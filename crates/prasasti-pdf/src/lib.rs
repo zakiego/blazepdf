@@ -1166,6 +1166,54 @@ mod tests {
         assert!(auto.starts_with("Body line 0"), "{auto}");
     }
 
+    // review-2-2 finding 4: a block that sits inside a printed line of a block after it
+
+    #[test]
+    fn tags_block_inside_the_line_of_the_next_block() {
+        // FIPS 203 p. 38: "∈ B384" tagged before "Output: encryption key ek ."
+        let c = format!(
+            "{}{}{}{}",
+            tl(0, 72.0, 720.0, "Algorithm 13 generates a key pair from the seed"),
+            tl(1, 200.0, 700.0, "in B384k"),
+            tl(2, 72.0, 700.0, "Output: encryption key ek"),
+            tl(2, 250.0, 700.0, ".")
+        );
+        let t = format!("<< /Type /StructTreeRoot /K [{}] >>", ["<< /S /P /Pg 4 0 R /K 0 >>", "<< /S /Formula /Pg 4 0 R /K 1 >>", "<< /S /P /Pg 4 0 R /K 2 >>"].join(" "));
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[t]);
+        assert_eq!(geometry, "Algorithm 13 generates a key pair from the seed\nOutput: encryption key ek in B384k .");
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_link_two_blocks_ahead_of_its_sentence() {
+        // CSWP 29 p. 11: "Fig. 3" tagged before a paragraph and the sentence it sits in
+        let mut c = tl(0, 166.0, 600.0, "Fig. 3");
+        let mut kids = vec!["<< /S /Link /Pg 4 0 R /K 0 >>".to_string()];
+        let mut want = Vec::new();
+        for i in 0..4u32 {
+            let l = format!("Paragraph line {i} above the sentence with the figure");
+            c.push_str(&tl(1, 72.0, 660.0 - 12.0 * i as f32, &l));
+            want.push(l);
+        }
+        kids.push("<< /S /P /Pg 4 0 R /K 1 >>".into());
+        c.push_str(&tl(2, 72.0, 600.0, "The steps shown in"));
+        c.push_str(&tl(2, 196.0, 600.0, "and summarized below illustrate the flow"));
+        kids.push("<< /S /P /Pg 4 0 R /K 2 >>".into());
+        want.push("The steps shown in Fig. 3 and summarized below illustrate the flow".into());
+        let t = format!("<< /Type /StructTreeRoot /K [{}] >>", kids.join(" "));
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[t]);
+        assert_eq!(geometry, want.join("\n"));
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_table_number_left_of_its_title_stays() {
+        // a block wholly left of the next block's line is a reading of its own
+        let c = format!("{}{}{}", tl(0, 72.0, 700.0, "Table 1-2."), tl(1, 140.0, 700.0, "Who must file a return"), tl(2, 72.0, 680.0, "Body text under the table title"));
+        let (auto, _, tags) = orders(TAG_CAT, &c, "", &[tree(&[("Caption", vec![1]), ("Lbl", vec![0]), ("P", vec![2])])]);
+        assert_eq!(auto, tags);
+    }
+
     /// A page of a corpus file in two orders, after
     /// `uv run --project bench bench/fetch.py --set reading-order`.
     fn corpus_page(name: &str, page: usize) -> (String, String) {
@@ -1199,6 +1247,18 @@ mod tests {
             assert!(geometry.contains(notice), "p. {page}:\n{geometry}");
             assert!(auto.contains(notice), "p. {page}:\n{auto}");
         }
+    }
+
+    #[test]
+    #[ignore = "needs bench/corpus/download"]
+    fn corpus_blocks_inside_a_line_of_a_later_block() {
+        // review-2-2 finding 4
+        let (auto, _) = corpus_page("NIST.CSWP.29.pdf", 11);
+        assert!(auto.contains("The steps shown in Fig. 3 and summarized below"), "{auto}");
+        let (auto, _) = corpus_page("NIST.FIPS.203.pdf", 38);
+        assert!(auto.contains("Output: decryption key dkPKE ∈ 𝔹384𝑘 ."), "{auto}");
+        let (auto, _) = corpus_page("NIST.FIPS.203.pdf", 40);
+        assert!(auto.contains("Input: decryption key dkPKE ∈ 𝔹384𝑘 ."), "{auto}");
     }
 
     #[test]

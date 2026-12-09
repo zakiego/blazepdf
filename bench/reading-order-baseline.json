@@ -1,4 +1,4 @@
-{"schema": 1, "pages": 20000, "platform": "linux-x86_64", "library": "5b2e7fd14b908c63", "scorers": {"tagged": "1d6ecdd426d1cd6a", "families": "ca53b1d0b1460e19"}, "witness": "pdftotext version 24.02.0",
+{"schema": 1, "pages": 20000, "platform": "linux-x86_64", "library": "831f777a7d5b7ace", "scorers": {"tagged": "1d6ecdd426d1cd6a", "families": "ca53b1d0b1460e19"}, "witness": "pdftotext version 24.02.0",
  "families": {
   "prose-columns": {"bad_pages": 1143, "breaks": 11547, "missing": 0, "fingerprint": "06b06ab932ce5e2a", "raster_bad_pages": 20000, "raster_breaks": 1095739},
   "cards": {"bad_pages": 2654, "breaks": 25351, "missing": 0, "fingerprint": "3609292b24cbd487", "raster_bad_pages": 20000, "raster_breaks": 584257},
@@ -43,7 +43,7 @@
   "NIST.CSWP.29.pdf": {"pages": 32, "blocks": 364, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 31, "detached_marks": 0, "torn_rows": 52, "worse_pages": 4, "reversed_bad_pages": 32, "reversed_order_breaks": 332, "truth": "355598d6c6db6a8b"},
   "NIST.SP.800-63-3.pdf": {"pages": 76, "blocks": 794, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 70, "detached_marks": 0, "torn_rows": 8, "worse_pages": 3, "reversed_bad_pages": 74, "reversed_order_breaks": 718, "truth": "d1127cfa44fdcff4"},
   "NIST.SP.800-63b.pdf": {"pages": 80, "blocks": 1032, "bad_pages": 3, "broken": 29, "order_breaks": 13, "repeated": 0, "short_lines": 78, "detached_marks": 0, "torn_rows": 108, "worse_pages": 7, "reversed_bad_pages": 80, "reversed_order_breaks": 952, "truth": "60a6d4254006205c"},
-  "NIST.FIPS.203.pdf": {"pages": 56, "blocks": 730, "bad_pages": 14, "broken": 54, "order_breaks": 0, "repeated": 0, "short_lines": 82, "detached_marks": 103, "torn_rows": 32, "worse_pages": 16, "reversed_bad_pages": 55, "reversed_order_breaks": 674, "truth": "219003d39e842d52"},
+  "NIST.FIPS.203.pdf": {"pages": 56, "blocks": 730, "bad_pages": 14, "broken": 56, "order_breaks": 0, "repeated": 0, "short_lines": 81, "detached_marks": 103, "torn_rows": 32, "worse_pages": 16, "reversed_bad_pages": 55, "reversed_order_breaks": 674, "truth": "219003d39e842d52"},
   "PDF32000_2008.pdf": {"short_lines": 804, "detached_marks": 0, "torn_rows": 484, "worse_pages": 108}
  },
  "clusters": {

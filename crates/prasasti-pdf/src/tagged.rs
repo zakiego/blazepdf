@@ -406,20 +406,37 @@ fn emit(page: &mut PageRuns, pieces: &[Piece], o: &Ordered, check: bool) -> Stri
     let mut line: Option<Line> = None;
     let mut prev: Option<(Run, u32)> = None;
     let mut k = 0;
-    let block_end = |k: usize| k + o.body[k..].iter().take_while(|e| e.1 == o.body[k].1).count();
-    while k < o.body.len() {
+    // with `check`, a block that sits inside a printed line of a block near it
+    // is moved next to that block and read with it
+    let moved;
+    let (body, joins): (&[(u32, u32)], Vec<usize>) = if check {
+        let (b, j) = inline_blocks(pieces, &o.body);
+        moved = b;
+        (&moved, j)
+    } else {
+        (&o.body, Vec::new())
+    };
+    let block_end = |k: usize| k + body[k..].iter().take_while(|e| e.1 == body[k].1).count();
+    while k < body.len() {
         // a block, with the blocks after it that start back inside its last
         // line: tags that cut one printed line in two and put the second part
         // first, or follow a drawing order that goes back (a formula drawn by
         // font). A block wholly left of that line, such as a table's number
         // tagged after its title, is a reading of its own and stays.
         let mut end = block_end(k);
-        while check && end < o.body.len() {
+        let mut last_block = k;
+        while check && end < body.len() {
             let next = block_end(end);
-            let (last, _) = inked(pieces, &o.body[k..end]);
-            let (_, first) = inked(pieces, &o.body[end..next]);
+            if joins.binary_search(&last_block).is_ok() {
+                last_block = end;
+                end = next;
+                continue;
+            }
+            let (last, _) = inked(pieces, &body[k..end]);
+            let (_, first) = inked(pieces, &body[end..next]);
+            last_block = end;
             match (last, first) {
-                (Some(p), Some(r)) if back_on_line(&p, &r) && r.x1 > line_start(pieces, &o.body[k..end], &p) =>
+                (Some(p), Some(r)) if back_on_line(&p, &r) && r.x1 > line_start(pieces, &body[k..end], &p) =>
                 {
                     end = next
                 }
@@ -429,14 +446,14 @@ fn emit(page: &mut PageRuns, pieces: &[Piece], o: &Ordered, check: bool) -> Stri
                         && upright(&r)
                         && same_line(&p, &r)
                         && (marks_only(text_of(page, &p))
-                            || o.body[end..next].iter().all(|e| marks_only(text_of(page, &pieces[e.0 as usize].run)))) =>
+                            || body[end..next].iter().all(|e| marks_only(text_of(page, &pieces[e.0 as usize].run)))) =>
                 {
                     end = next
                 }
                 _ => break,
             }
         }
-        let ids = &o.body[k..end];
+        let ids = &body[k..end];
         k = end;
         if in_order(pieces, ids, check) {
             for &(i, block) in ids {
@@ -467,6 +484,126 @@ fn emit(page: &mut PageRuns, pieces: &[Piece], o: &Ordered, check: bool) -> Stri
         out.pop();
     }
     out
+}
+
+/// Blocks a block may look ahead to for a printed line it sits inside.
+const INLINE_AHEAD: usize = 3;
+
+/// The inked pieces of `ids`, when they are all upright and on the line of
+/// the first one: (first piece, left edge, right edge).
+fn on_one_line(pieces: &[Piece], ids: &[(u32, u32)]) -> Option<(Run, f32, f32)> {
+    let mut first: Option<Run> = None;
+    let (mut x0, mut x1) = (f32::INFINITY, f32::NEG_INFINITY);
+    for &(i, _) in ids {
+        let p = &pieces[i as usize];
+        if p.letters == 0 {
+            continue;
+        }
+        if !upright(&p.run) || first.is_some_and(|f| !same_line(&f, &p.run)) {
+            return None;
+        }
+        first.get_or_insert(p.run);
+        x0 = x0.min(p.run.x0);
+        x1 = x1.max(p.run.x1);
+    }
+    first.map(|f| (f, x0, x1))
+}
+
+/// In ems, how far from a block the text of the line around it may stop or
+/// start: a word space and some, not the gap between two cells of a form.
+const NEAR: f32 = 1.5;
+
+/// Whether `c` has text of `b`'s size on its line that ends right before
+/// it, and text that starts right after it.
+fn beside(pieces: &[Piece], b: (Run, f32, f32), c: &[(u32, u32)]) -> (bool, bool) {
+    let (first, x0, x1) = b;
+    let em = first.size;
+    let (mut left, mut right) = (false, false);
+    for e in c {
+        let p = &pieces[e.0 as usize];
+        // text of the same size: a form's big year beside its title is no word of it
+        let alike = (p.run.size - first.size).abs() <= 0.25 * p.run.size.max(first.size);
+        if p.letters > 0 && upright(&p.run) && same_line(&first, &p.run) && alike {
+            left |= p.run.x1 <= x0 + 0.5 * em && p.run.x1 >= x0 - NEAR * em;
+            right |= p.run.x0 >= x1 - 0.5 * em && p.run.x0 <= x1 + NEAR * em;
+        }
+    }
+    (left, right)
+}
+
+/// The body with every block that sits inside a printed line of the next
+/// `INLINE_AHEAD` blocks moved right before the block that line starts in, and
+/// the starts of the blocks (in the new body) whose group goes on into the
+/// block after them: a moved block, and the blocks up to where its line ends. Tags put a formula or a link ahead of the sentence it is
+/// printed in (review-2-2 finding 4: FIPS 203 "∈ 𝔹384𝑘+32" before "Output:
+/// encryption key ekPKE .", CSWP 29 "Fig. 3" two blocks before its sentence).
+/// A block wholly left of the line, such as a table's number tagged after its
+/// title, has nothing of the line on its left and stays.
+fn inline_blocks(pieces: &[Piece], body: &[(u32, u32)]) -> (Vec<(u32, u32)>, Vec<usize>) {
+    let mut ranges = Vec::new();
+    let mut k = 0;
+    while k < body.len() {
+        let e = k + body[k..].iter().take_while(|e| e.1 == body[k].1).count();
+        ranges.push((k, e));
+        k = e;
+    }
+    let n = ranges.len();
+    let line: Vec<_> = ranges.iter().map(|&(a, b)| on_one_line(pieces, &body[a..b])).collect();
+    // target[j]: the block j moves in front of. The line it sits in can be
+    // one block, or the end of one and the start of a later one (CSWP 29
+    // p. 11 tags "The steps shown in" and "and summarized below" apart):
+    // then the blocks up to that later one are read as one group (`through`).
+    let mut target: Vec<Option<usize>> = vec![None; n];
+    let mut through: Vec<usize> = (0..n).collect();
+    for j in 0..n {
+        let Some(b) = line[j] else { continue };
+        let mut left = None;
+        for c in j + 1..n.min(j + 1 + INLINE_AHEAD) {
+            let (l, r) = beside(pieces, b, &body[ranges[c].0..ranges[c].1]);
+            if l && left.is_none() {
+                left = Some(c);
+            }
+            if r {
+                if let Some(lc) = left {
+                    target[j] = Some(lc);
+                    through[lc] = c;
+                }
+                break;
+            }
+        }
+    }
+    // a block that moves takes no others with it
+    for j in 0..n {
+        if target[j].is_some_and(|c| target[c].is_some()) {
+            target[j] = None;
+        }
+    }
+    let mut ahead: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (j, t) in target.iter().enumerate() {
+        if let Some(c) = *t {
+            ahead[c].push(j);
+        }
+    }
+    let mut out = Vec::with_capacity(body.len());
+    let mut joins = Vec::new();
+    // the last block a group that has started reaches
+    let mut reach = 0;
+    for c in 0..n {
+        if target[c].is_some() {
+            continue;
+        }
+        for &j in &ahead[c] {
+            joins.push(out.len());
+            out.extend_from_slice(&body[ranges[j].0..ranges[j].1]);
+        }
+        // inside a line that runs on into a later block
+        reach = reach.max(through[c]);
+        if reach > c {
+            joins.push(out.len());
+        }
+        out.extend_from_slice(&body[ranges[c].0..ranges[c].1]);
+    }
+    (out, joins)
 }
 
 /// End the text written so far with a line break, trailing spaces dropped.
