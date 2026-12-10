@@ -102,12 +102,14 @@ The check is what keeps the wrong tags out. Following the tags on every page (`o
 
 The default order checks every page's tags, which costs some time. On a Mac (Apple silicon, the CLI, medians of 25 runs), following the tags took 12.8% longer than reading by position on IRS Publication 17 with one thread and 23.4% longer with eight, 28.3% and 10.0% longer on PDF 32000, and 21.2% and 7.6% longer on NIST FIPS 203. `order="geometry"` skips the tags.
 
-Eight things to keep in mind when reading these numbers:
+Eleven things to keep in mind when reading these numbers:
 
 - The generated pages are synthetic and weight every variant of a layout equally, so a percentage is not how often real documents go wrong.
 - Since December 2026 a row read line by line across its cells also needs each cell in one piece, and each file counts torn cells and keeps its mistakes per page, so a page newly broken shows even when another page of the same file gets better.
+- A short cell found more than once in its row, like "N/A" whose letters are also in "Unauthorized", is tried at each place it's found, so a row read on its printed line isn't called broken for it. That took 4 broken rows off IRS Publication 17 by position, 1 off NIST SP 800-63-3 and 4 off NIST SP 800-63B.
 - A tagged table row is scored as one block since December 2026. Before, each cell was a block of its own, so a table read row by row with cells of several lines looked broken in every cell, and a table cut into columns looked fine.
 - Rows moved in December 2026 because the scoring changed, not prasasti. Some went up where it got stricter (every block ordered, every piece of text checked, rows and headings on their own lines). Others went down where a second right reading is now accepted, like a footnote read where it sits.
+- About half of the bad pages of prose-columns have their running header over the right column, and on almost all of those the only mistake is the header coming out after the left column instead of first. That happens with or without drawn lines, so it isn't a cost of reading them.
 - Where two orders are both fine, both are accepted. A row of boxes with a label over each value can be read box by box, or as all the labels, then all the values. A grid of short items, like cards or a block of skills, is the exception: it's scored column by column, because the [reading order](/docs/reading-order) page lists reading it across as a mistake.
 - Tags place a table or figure where the text mentions it, not where it sits on the page, so a reader that follows the page pays a few order breaks per table.
 - On the first four tagged files the record is the tags themselves, so following the tags on every page would score perfectly there. A mistake in those rows comes from a page the check sent to the position of the text, or from text outside the tags. The three NIST SP and FIPS files are the ones a tag reader can lose on.
