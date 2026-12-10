@@ -1,4 +1,4 @@
-{"schema": 1, "pages": 20000, "platform": "linux-x86_64", "library": "5d3d66239a76bf94", "scorers": {"tagged": "ffb17200b96e9045", "families": "ca53b1d0b1460e19"},
+{"schema": 1, "pages": 20000, "platform": "linux-x86_64", "library": "fab9f6b4b75ed407", "scorers": {"tagged": "ffb17200b96e9045", "families": "ca53b1d0b1460e19"},
  "families": {
   "prose-columns": {"bad_pages": 1143, "breaks": 11547, "missing": 0, "fingerprint": "06b06ab932ce5e2a", "raster_bad_pages": 20000, "raster_breaks": 1095739},
   "cards": {"bad_pages": 2654, "breaks": 25351, "missing": 0, "fingerprint": "3609292b24cbd487", "raster_bad_pages": 20000, "raster_breaks": 584257},

@@ -11,7 +11,7 @@
 
 #![allow(clippy::too_many_arguments)]
 
-pub use prasasti_pdf::text::{Mark, PageRuns, Run};
+pub use prasasti_pdf::text::{Mark, PageRuns, Rule, Run};
 
 use crate::rng::Rng;
 
@@ -335,7 +335,12 @@ impl Page {
             cluster,
             desc,
         } = self;
-        let PageRuns { text, runs, marks } = runs;
+        let PageRuns {
+            text,
+            runs,
+            rules,
+            marks,
+        } = runs;
         s.clear();
         let _ = write!(s, "{cluster}\n{desc}\n{text}\n");
         for r in runs {
@@ -365,6 +370,11 @@ impl Page {
                 scope,
             } = m;
             let _ = writeln!(s, "mark {at} {x:?} {y:?} {mcid} {scope}");
+        }
+        // drawn rules: only when a page has them, for the same reason
+        for r in rules {
+            let Rule { x0, y0, x1, y1 } = r;
+            let _ = writeln!(s, "rule {x0:?} {y0:?} {x1:?} {y1:?}");
         }
         let _ = write!(s, "{truths:?}");
     }
@@ -457,6 +467,7 @@ impl Page {
         let PageRuns {
             text,
             runs,
+            rules: _,
             marks: _,
         } = &*runs;
         let longest = truths
