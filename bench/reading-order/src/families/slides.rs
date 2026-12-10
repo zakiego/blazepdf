@@ -8,6 +8,9 @@ pub fn generate(rng: &mut Rng) -> Page {
 }
 
 fn gen_slide(rng: &mut Rng) -> GenPage {
+    // rules: a rule under the title 40%
+    let mut st = style_rng(rng);
+    let title_rule = st.below(10) < 4;
     let mut g = GenPage::new();
     let mode = rng.below(5);
     let footer = rng.below(3);
@@ -34,6 +37,9 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
         names[mode]
     );
     g.l(0, "TI", title_chars, 40.0, 350.0, 28.0, false);
+    if title_rule {
+        hrule(&mut g.p, 40.0, 572.0, 337.0);
+    }
     // the axis labels of a figure, free to go anywhere
     let mut ticks = Vec::new();
     let top = 290.0f32;
@@ -213,5 +219,6 @@ fn gen_slide(rng: &mut Rng) -> GenPage {
         }
         _ => {}
     }
+    rules_desc(&mut g.desc, if title_rule { "title" } else { "none" });
     g
 }

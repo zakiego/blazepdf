@@ -162,6 +162,23 @@ pub fn vrule(p: &mut PageRuns, x: f32, y0: f32, y1: f32) {
     });
 }
 
+/// An underline exactly under the last run drawn: its width, 1.5 under its
+/// baseline.
+pub fn underline_last(p: &mut PageRuns) {
+    if let Some(r) = p.runs.last().copied() {
+        hrule(p, r.x0, r.x1, r.y0 - 1.5);
+    }
+}
+
+/// The parts of a page's rule style joined, or "none".
+pub fn style_of(parts: &[&str]) -> String {
+    if parts.is_empty() {
+        "none".to_string()
+    } else {
+        parts.join("+")
+    }
+}
+
 pub fn boxrule(p: &mut PageRuns, x0: f32, y0: f32, x1: f32, y1: f32) {
     hrule(p, x0, x1, y0);
     hrule(p, x0, x1, y1);

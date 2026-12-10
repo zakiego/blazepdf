@@ -8,6 +8,9 @@ pub fn generate(rng: &mut Rng) -> Page {
 }
 
 fn gen_sidebar_cv(rng: &mut Rng) -> GenPage {
+    // rules: a vertical rule between the sidebar and the body 30%
+    let mut st = style_rng(rng);
+    let divider = st.below(10) < 3;
     let mut g = GenPage::new();
     let size = pick(rng, &[9.0f32, 10.0, 11.0]);
     let pitch = (size * pick(rng, &[1.2f32, 1.3, 1.45]) * 2.0).round() / 2.0;
@@ -103,5 +106,10 @@ fn gen_sidebar_cv(rng: &mut Rng) -> GenPage {
         }
         sy -= pitch;
     }
+    if divider {
+        let x = if side_left { 190.0 } else { 420.0 };
+        vrule(&mut g.p, x, y.min(sy) + 0.3 * pitch, 762.0 + size);
+    }
+    rules_desc(&mut g.desc, if divider { "divider" } else { "none" });
     g
 }

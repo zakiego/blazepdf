@@ -948,7 +948,20 @@ mod rule_tests {
                 assert_eq!(again, p.runs.rules, "{} page {i}", f.id);
                 ruled += !p.runs.rules.is_empty() as usize;
             }
-            let drawn = ["letter", "form", "invoice", "bank-statement", "gov-form", "contract"].contains(&f.id);
+            let drawn = [
+                "letter",
+                "form",
+                "invoice",
+                "bank-statement",
+                "gov-form",
+                "contract",
+                "prose-columns",
+                "paper",
+                "newsletter",
+                "cv-sidebar",
+                "slides",
+            ]
+            .contains(&f.id);
             assert_eq!(ruled > 0, drawn, "{}: {ruled} of {PAGES} pages have rules", f.id);
         }
     }
@@ -964,6 +977,11 @@ mod rule_tests {
             ("invoice", 0x117f5b99bbfa0d25),
             ("bank-statement", 0x7c110e25e6bb9bf1),
             ("gov-form", 0x4c7d4b87751824ce),
+            ("prose-columns", 0x93791357fd543946),
+            ("paper", 0xe83f0eea1082c0ac),
+            ("newsletter", 0x9bc4e88cf9fd8cc1),
+            ("cv-sidebar", 0xd5b1c75ba8eb5461),
+            ("slides", 0x3e55e3bda9652af9),
             ("contract", 0xe55be096e9d842c8),
         ];
         let got: Vec<(&str, u64)> = before.iter().map(|(id, _)| (*id, without_rules(family(id)))).collect();

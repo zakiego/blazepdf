@@ -18,6 +18,11 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
         _ => 2,
     };
     let mut def_rules = "none";
+    // a line to sign on in each signature block 50%, an underline under the
+    // first clause heading 15%
+    let (sig_line, underline) = (st.below(2) == 0, st.below(20) < 3);
+    let mut underlined = false;
+    let mut parts: Vec<&str> = Vec::new();
     let mut g = Gen5::new();
     let size = pick(rng, &[10.0f32, 11.0, 12.0]);
     let pitch = (size * pick(rng, &[1.2f32, 1.35, 1.5]) * 2.0).round() / 2.0;
@@ -97,6 +102,11 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
                     g.g.l(0, &format!("H{c}"), 10 + rng.below(20), tx, y, size, true);
                 } else {
                     g.g.l(0, &format!("H{c}"), 12 + rng.below(20), tx, y, size, NL);
+                }
+                if underline && !underlined {
+                    underline_last(&mut g.g.p);
+                    underlined = true;
+                    parts.push("underline");
                 }
                 last_body = format!("H{c}");
                 y -= pitch * (1.0 + para_gap * 0.5);
@@ -330,8 +340,16 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
                     false,
                 );
             }
+            if sig_line {
+                // in the space over the third line
+                let yy = y - pitch * 2.0 - space;
+                hrule(&mut g.g.p, x, x + 200.0, yy + size * 1.3);
+            }
             g.order(&last_body, &format!("{tag}0"));
             sig_ends.push(format!("{tag}{}", n - 1));
+        }
+        if sig_line {
+            parts.push("signature");
         }
         if sign == 1 {
             g.order(&format!("SA{}", n - 1), "SB0");
@@ -357,6 +375,7 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
         }
         _ => {}
     }
-    rules_desc(&mut g.g.desc, &format!("defs-{def_rules}"));
+    parts.insert(0, if def_rules == "none" { "defs-none" } else if def_rules == "rows" { "defs-rows" } else { "defs-grid" });
+    rules_desc(&mut g.g.desc, &parts.join("+"));
     g
 }
