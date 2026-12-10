@@ -91,6 +91,14 @@ impl Rules {
     }
 }
 
+/// The lines of `v` (sorted by baseline) strictly between `lo` and `hi`
+/// and within `y0..=y1`.
+fn band(v: &[(usize, f32, f32)], lo: f32, hi: f32, y0: f32, y1: f32) -> &[(usize, f32, f32)] {
+    let from = v.partition_point(|l| l.1 <= lo || l.1 < y0);
+    let to = v.partition_point(|l| l.1 < hi && l.1 <= y1);
+    &v[from..to.max(from)]
+}
+
 /// x and y extent of a region: (x0, x1, lowest baseline, highest baseline).
 fn extent(segs: &[Seg], idx: &[usize]) -> (f32, f32, f32, f32) {
     idx.iter().fold((f32::MAX, f32::MIN, f32::MAX, f32::MIN), |(x0, x1, lo, hi), &i| {
@@ -106,9 +114,11 @@ impl Cx<'_> {
     /// columns. Only when one of them has two lines or more over and under it
     /// on both sides: a bar under a running header or over a footer line
     /// alone has one line on its far side, and walls nothing. Heights high to
-    /// low.
-    fn walls(&self, idx: &[usize], cur: f32, a: f32, med: f32, need: usize) -> Vec<f32> {
-        if self.rules.h.is_empty() {
+    /// low. `span` is the region's (top, bottom) baseline.
+    fn walls(&self, idx: &[usize], cur: f32, a: f32, med: f32, need: usize, span: (f32, f32)) -> Vec<f32> {
+        // most gutters have no rule across them: say so before sorting lines
+        let across = |h: &&Rule| h.x0 < cur - med && h.x1 > a + med;
+        if !self.rules.h_at(span.1 + 0.8 * med, span.0 - 0.25 * med).iter().any(|h| across(&h)) {
             return Vec::new();
         }
         let segs = self.segs;
@@ -136,10 +146,7 @@ impl Cx<'_> {
         let (lo, hi) = (l[0].max(r[0]), l[l.len() - 1].min(r[r.len() - 1]));
         let mut strong = false;
         let mut out = Vec::new();
-        for h in self.rules.h_at(lo + 0.8 * med, hi - 0.25 * med) {
-            if h.x0 >= cur - med || h.x1 <= a + med {
-                continue;
-            }
+        for h in self.rules.h_at(lo + 0.8 * med, hi - 0.25 * med).iter().filter(across) {
             let (lu, lo_) = parts(&l, h.y0);
             let (ru, ro) = parts(&r, h.y0);
             if lu.min(lo_).min(ru).min(ro) >= 1 {
@@ -165,12 +172,13 @@ impl Cx<'_> {
     /// baselines like the columns of a table (a term beside its wrapped
     /// description, a box round one column); crossed at its ends only (a
     /// frame, one row of a grid), geometry decides.
-    fn gutter(&self, idx: &[usize], cur: f32, a: f32, med: f32) -> Option<(Verdict, f32)> {
+    /// `sides` are the heights (bottom, top) of the text left and right of
+    /// the gap.
+    fn gutter(&self, idx: &[usize], cur: f32, a: f32, med: f32, sides: ((f32, f32), (f32, f32))) -> Option<(Verdict, f32)> {
         let segs = self.segs;
         let q = self.rules.v_at(cur - 0.5, a + 0.5).iter().max_by(|p, q| (p.y1 - p.y0).total_cmp(&(q.y1 - q.y0)))?;
         let x = q.x0;
-        let ext = |left: bool| idx.iter().filter(|&&i| (segs[i].x1 <= x + 0.5) == left).fold((f32::MAX, f32::MIN), |(lo, hi), &i| (lo.min(segs[i].y - 0.25 * segs[i].size), hi.max(segs[i].y + 0.8 * segs[i].size)));
-        let (l, r) = (ext(true), ext(false));
+        let (l, r) = sides;
         if l.0 > l.1 || r.0 > r.1 {
             return None;
         }
@@ -258,60 +266,59 @@ impl Cx<'_> {
             }
             return Some((Verdict::Columns, x));
         }
+        if !crossing().any(|y| y > lo && y < hi) {
+            // one row of a grid: geometry decides (cutting its cells apart
+            // was tried, and read figures and form boxes as columns of
+            // fragments)
+            if covers(l) && covers(r) && crossing().any(|y| y >= hi) && crossing().any(|y| y <= lo) {
+                return None;
+            }
+            if crossing().any(|y| y > q.y0 + med && y < q.y1 - med) {
+                return Some((Verdict::Rows, x));
+            }
+            return None;
+        }
         // a rule across says rows only with text over and under it on both
         // sides: the rule a column rule hangs from (under a running header
         // on one side, a masthead) or a frame's edge does not, unless the
-        // cells along the rule read whole line by line
+        // cells along the rule read whole line by line. Each side's lines:
+        // (baseline, widest segment), low to high
         let side = |left: bool| {
             let mut v: Vec<(usize, f32, f32)> = idx.iter().filter(|&&i| (segs[i].x1 <= x + 0.5) == left).map(|&i| (segs[i].line, segs[i].y, segs[i].x1 - segs[i].x0)).collect();
             v.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.2.total_cmp(&a.2)));
             v.dedup_by_key(|l| l.0);
+            v.sort_by(|a, b| a.1.total_cmp(&b.1));
             v
         };
         let (ls, rs) = (side(true), side(false));
         let between = |y: f32| {
-            let n = |v: &[(usize, f32, f32)]| (v.iter().filter(|l| l.1 < y - 0.8 * med).count(), v.iter().filter(|l| l.1 > y + 0.25 * med).count());
+            let n = |v: &[(usize, f32, f32)]| (v.partition_point(|l| l.1 < y - 0.8 * med), v.len() - v.partition_point(|l| l.1 <= y + 0.25 * med));
             let ((lu, lo_), (ru, ro)) = (n(&ls), n(&rs));
             lu.min(lo_).min(ru).min(ro) >= 1
         };
+        if crossing().any(|y| y > lo && y < hi && between(y)) {
+            return Some((Verdict::Rows, x));
+        }
         // cells that read whole line by line: in each band between the
         // rules across, one side has one line, or the lines are rows of
         // short cells on shared baselines (a row of boxes with a label over
         // each value). Two sides of wrapped text are not (columns in a frame
         // under a heading over one of them)
-        let rows = || {
-            let mut ys: Vec<f32> = crossing().collect();
-            ys.push(f32::MIN);
-            ys.push(f32::MAX);
-            ys.sort_by(f32::total_cmp);
-            ys.windows(2).all(|w| {
-                let band = |v: &[(usize, f32, f32)]| v.iter().filter(|l| l.1 > w[0] && l.1 < w[1] && l.1 >= q.y0 - med && l.1 <= q.y1 + med).copied().collect::<Vec<_>>();
-                let (bl, br) = (band(&ls), band(&rs));
-                if bl.len() < 2 || br.len() < 2 {
-                    return true;
-                }
-                let shared = bl.iter().filter(|a| br.iter().any(|b| b.0 == a.0)).count();
-                let wide = |v: &[(usize, f32, f32)]| median(v.iter().map(|l| l.2).collect()) >= 6.0 * med;
-                2 * shared >= bl.len().max(br.len()) && (bl.len().max(br.len()) <= 2 || !(wide(&bl) && wide(&br)))
-            })
-        };
-        if crossing().any(|y| y > lo && y < hi) {
-            // a rule across with text over and under it on both sides, or
-            // cells that read whole line by line: rows
-            if crossing().any(|y| y > lo && y < hi && between(y)) || rows() {
-                return Some((Verdict::Rows, x));
+        let mut ys: Vec<f32> = crossing().collect();
+        ys.push(f32::MIN);
+        ys.push(f32::MAX);
+        ys.sort_by(f32::total_cmp);
+        let (y0, y1) = (q.y0 - med, q.y1 + med);
+        let rows = ys.windows(2).all(|w| {
+            let (bl, br) = (band(&ls, w[0], w[1], y0, y1), band(&rs, w[0], w[1], y0, y1));
+            if bl.len() < 2 || br.len() < 2 {
+                return true;
             }
-            return None;
-        }
-        // one row of a grid: geometry decides (cutting its cells apart was
-        // tried, and read figures and form boxes as columns of fragments)
-        if covers(l) && covers(r) && crossing().any(|y| y >= hi) && crossing().any(|y| y <= lo) {
-            return None;
-        }
-        if crossing().any(|y| y > q.y0 + med && y < q.y1 - med) {
-            return Some((Verdict::Rows, x));
-        }
-        None
+            let shared = bl.iter().filter(|a| br.iter().any(|b| b.0 == a.0)).count();
+            let wide = |v: &[(usize, f32, f32)]| median(v.iter().map(|l| l.2).collect()) >= 6.0 * med;
+            2 * shared >= bl.len().max(br.len()) && (bl.len().max(br.len()) <= 2 || !(wide(bl) && wide(br)))
+        });
+        rows.then_some((Verdict::Rows, x))
     }
 
     /// Whether a vertical rule runs inside the region, so a region too small
@@ -335,6 +342,13 @@ impl Cx<'_> {
             return None;
         }
         let (x0, x1, lo, hi) = extent(segs, idx);
+        // two rules across the region at most two of its largest ems short of
+        // its edges, before the median em is worked out
+        let big = idx.iter().fold(1.0f32, |m, &i| m.max(segs[i].size));
+        let near = r.h_at(lo - 2.0 * big, hi + 2.0 * big).iter().filter(|q| q.x0 <= x0 + 2.0 * big && q.x1 >= x1 - 2.0 * big).take(2).count();
+        if near < 2 {
+            return None;
+        }
         let med = median(idx.iter().map(|&i| segs[i].size).collect()).max(1.0);
         let t = 2.0 * med;
         let meets = |h: &Rule| r.v_at(x0.max(h.x0) + med, x1.min(h.x1) - med).iter().any(|v| v.x0 > x0 + med && v.x0 < x1 - med && v.x0 > h.x0 + med && v.x0 < h.x1 - med && v.y0 - 1.5 <= h.y0 && h.y0 <= v.y1 + 1.5);
@@ -828,12 +842,30 @@ fn vertical_cut_walled(cx: &Cx, idx: &[usize], bans: &mut Vec<Ban>, min_lines: u
         return None;
     }
     let med = median(idx.iter().map(|&i| segs[i].size).collect()).max(1.0);
-    let mut iv: Vec<(f32, f32)> = idx.iter().map(|&i| (segs[i].x0, segs[i].x1)).collect();
+    let mut iv: Vec<(f32, f32, usize)> = idx.iter().map(|&i| (segs[i].x0, segs[i].x1, i)).collect();
     iv.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // the height of the text left of each gap and right of it, for the
+    // rules' test of a gutter (the text before a gap in this order is the
+    // text left of it), worked out at the first gap with a rule in it
+    let mut heights: Option<(Vec<Height>, Vec<Height>)> = None;
+    let heights_of = || {
+        let ext = |e: (f32, f32), i: usize| (e.0.min(segs[i].y - 0.25 * segs[i].size), e.1.max(segs[i].y + 0.8 * segs[i].size));
+        let none = (f32::MAX, f32::MIN);
+        let pre: Vec<(f32, f32)> = iv.iter().scan(none, |e, v| {
+            *e = ext(*e, v.2);
+            Some(*e)
+        }).collect();
+        let mut suf: Vec<(f32, f32)> = iv.iter().rev().scan(none, |e, v| {
+            *e = ext(*e, v.2);
+            Some(*e)
+        }).collect();
+        suf.reverse();
+        (pre, suf)
+    };
     let mut cur = iv[0].1;
     let mut best: Option<(f32, f32)> = None; // (width, cut)
     let mut extent: Option<(f32, f32)> = None; // (top, bottom) of this region
-    for &(a, b) in &iv[1..] {
+    for (k, &(a, b, _)) in iv.iter().enumerate().skip(1) {
         if a - cur >= 1.0 * med {
             let cut = (a + cur) / 2.0;
             let width = a - cur;
@@ -841,12 +873,25 @@ fn vertical_cut_walled(cx: &Cx, idx: &[usize], bans: &mut Vec<Ban>, min_lines: u
                 let (top, bottom) = *extent.get_or_insert_with(|| idx.iter().fold((f32::MIN, f32::MAX), |(t, b), &i| (t.max(segs[i].y), b.min(segs[i].y))));
                 let banned = bans.iter().any(|n| n.x0 < a && cur < n.x1 && top <= n.top && bottom >= n.bottom);
                 if !banned {
-                    let walls = cx.walls(idx, cur, a, med, need);
-                    let walled = (!walls.is_empty()).then_some(walls);
-                    let verdict = match cx.gutter(idx, cur, a, med) {
+                    let ruled = !cx.rules.v_at(cur - 0.5, a + 0.5).is_empty();
+                    let gutter = if ruled {
+                        let (pre, suf) = heights.get_or_insert_with(heights_of);
+                        cx.gutter(idx, cur, a, med, (pre[k - 1], suf[k]))
+                    } else {
+                        None
+                    };
+                    let verdict = match gutter {
                         Some((v, x)) => Some((v, x)),
                         None if rules_only => None,
                         None => Some((valid_columns(segs, idx, cut, med, min_lines), cut)),
+                    };
+                    // walls change only a verdict of columns or rows
+                    let walled = match verdict {
+                        Some((Verdict::Columns | Verdict::Rows, _)) => {
+                            let walls = cx.walls(idx, cur, a, med, need, (top, bottom));
+                            (!walls.is_empty()).then_some(walls)
+                        }
+                        _ => None,
                     };
                     match (verdict, walled) {
                         (Some((Verdict::Columns, _)), Some(ys)) => {
@@ -863,6 +908,9 @@ fn vertical_cut_walled(cx: &Cx, idx: &[usize], bans: &mut Vec<Ban>, min_lines: u
     }
     best.map(|(_, c)| c)
 }
+
+/// A height (bottom, top) of some text.
+type Height = (f32, f32);
 
 /// The region split at walls `ys` (high to low), top to bottom, or `None`
 /// when it stays one part.
