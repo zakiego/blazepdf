@@ -321,6 +321,15 @@ impl Cx<'_> {
         rows.then_some((Verdict::Rows, x))
     }
 
+    /// Whether rules across the whole region run over it and under it
+    /// it (within 2 ems under its last line, 8 over its first, room for a
+    /// header): the region is inside a frame, a table.
+    fn framed(&self, idx: &[usize], med: f32) -> bool {
+        let (x0, x1, lo, hi) = extent(self.segs, idx);
+        let spans = |h: &&Rule| h.x0 <= x0 + 0.5 * med && h.x1 >= x1 - 0.5 * med;
+        self.rules.h_at(lo - 2.0 * med, lo).iter().any(|h| spans(&h)) && self.rules.h_at(hi + med, hi + 8.0 * med).iter().any(|h| spans(&h))
+    }
+
     /// Whether a vertical rule runs inside the region, so a region too small
     /// or too narrow for columns may still hold cells.
     fn cell_rule(&self, idx: &[usize]) -> bool {
@@ -883,6 +892,12 @@ fn vertical_cut_walled(cx: &Cx, idx: &[usize], bans: &mut Vec<Ban>, min_lines: u
                     let verdict = match gutter {
                         Some((v, x)) => Some((v, x)),
                         None if rules_only => None,
+                        // the rules in the gap all end over the region's text
+                        // (short rules in a table's header, over its rows), in
+                        // a frame: when every line of each side has its
+                        // partner on the other, the sides are cells of rows,
+                        // not columns
+                        None if ruled && cx.rules.v_at(cur - 0.5, a + 0.5).iter().all(|q| q.y0 > top + med) && cx.framed(idx, med) && paired(segs, idx, cut) => None,
                         None => Some((valid_columns(segs, idx, cut, med, min_lines), cut)),
                     };
                     // walls change only a verdict of columns or rows
@@ -921,6 +936,18 @@ fn walled_parts(segs: &[Seg], idx: &[usize], ys: &[f32]) -> Option<Vec<Vec<usize
     }
     parts.retain(|p| !p.is_empty());
     (parts.len() >= 2).then_some(parts)
+}
+
+/// Whether the two sides of `cut` have text on the same lines, two or more.
+fn paired(segs: &[Seg], idx: &[usize], cut: f32) -> bool {
+    let lines = |left: bool| {
+        let mut v: Vec<usize> = idx.iter().filter(|&&i| if left { segs[i].x1 <= cut } else { segs[i].x0 >= cut }).map(|&i| segs[i].line).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    let l = lines(true);
+    l.len() >= 2 && l == lines(false)
 }
 
 /// Cheap test that rules most regions out: columns need two wide segments
@@ -3224,6 +3251,65 @@ mod rule_tests {
         let want = want.join("\n");
         assert_eq!(layout(&with(&items, &[])), want);
         assert_eq!(layout(&with(&items, &boxed(358.0, 625.0, 427.0, 712.0))), want);
+    }
+
+    /// Review-3-2 finding 2: p17 page 113, the sample tax table, from the
+    /// page's runs and rules over the big table. The table's frame, a rule
+    /// between the incomes and the filing statuses, three short rules in its
+    /// header and a box round one amount. Each income range is read with its
+    /// four amounts, as with no rules.
+    #[test]
+    fn the_sample_tax_table_of_p17_keeps_its_rows() {
+        let page: &[(&str, f32, f32, f32, f32)] = &[
+            ("2025", 46.0, 736.6, 78.3, 14.0), ("T", 46.0, 720.6, 54.6, 14.0), ("ax T", 52.8, 720.6, 80.9, 14.0), ("able", 79.1, 720.6, 107.7, 14.0),
+            ("CAUTION", 133.4, 718.3, 161.1, 5.4), ("!", 144.0, 725.3, 150.4, 19.0), ("See ", 169.6, 742.6, 183.7, 7.0), ("Line ", 184.6, 742.6, 199.4, 7.0),
+            ("16 ", 200.2, 742.6, 209.7, 7.0), ("in ", 210.6, 742.6, 217.7, 7.0), ("the ", 218.5, 742.6, 229.9, 7.0), ("Instructions ", 230.7, 742.6, 267.9, 7.0),
+            ("for ", 268.8, 742.6, 278.4, 7.0), ("Form ", 279.3, 742.6, 296.9, 7.0), ("1040 ", 297.7, 742.6, 315.0, 7.0), ("to ", 315.8, 742.6, 323.4, 7.0),
+            ("see ", 324.2, 742.6, 337.2, 7.0), ("if ", 338.0, 742.6, 343.2, 7.0), ("you ", 344.0, 742.6, 356.7, 7.0), ("must ", 357.6, 742.6, 374.4, 7.0),
+            ("use ", 375.2, 742.6, 388.1, 7.0), ("the T", 169.6, 735.1, 185.3, 7.0), ("ax T", 184.4, 735.1, 197.7, 7.0), ("able below to figure your tax.", 196.8, 735.1, 284.5, 7.0),
+            ("At ", 397.3, 723.8, 406.0, 6.8), ("Least", 397.3, 716.8, 414.4, 6.8), ("But ", 420.4, 723.8, 433.3, 6.8), ("Less ", 420.4, 716.8, 436.9, 6.8),
+            ("Than", 420.4, 709.8, 435.9, 6.8), ("Single", 453.4, 723.8, 472.7, 6.8), ("Married ", 479.5, 723.8, 505.3, 6.8), ("filing", 479.5, 716.8, 494.1, 6.8),
+            ("jointly*", 479.5, 709.8, 500.8, 6.8), ("Married ", 507.6, 723.8, 533.4, 6.8), ("filing", 507.6, 716.8, 522.1, 6.8), ("sepa-", 507.6, 709.8, 525.4, 6.8),
+            ("rately", 507.6, 702.8, 524.6, 6.8), ("Head ", 535.8, 723.8, 554.4, 6.8), ("of a ", 535.8, 716.8, 549.5, 6.8), ("house-", 535.8, 709.8, 557.5, 6.8),
+            ("hold", 535.8, 702.8, 549.3, 6.8), ("Your ", 479.1, 690.3, 499.3, 7.7), ("tax ", 499.8, 690.3, 513.7, 7.7), ("is-", 514.2, 690.3, 528.5, 7.7),
+            ("25,200", 396.8, 680.8, 419.6, 7.7), ("25,250", 396.8, 673.1, 419.6, 7.7), ("25,300", 396.8, 665.4, 419.6, 7.7), ("25,350", 396.8, 657.7, 419.6, 7.7),
+            ("2,789", 453.6, 680.8, 473.5, 7.7), ("2,795", 453.6, 673.1, 473.5, 7.7), ("2,801", 453.6, 665.4, 473.5, 7.7), ("2,807", 453.6, 657.7, 473.5, 7.7),
+            ("Sample T", 394.4, 737.2, 439.3, 9.7), ("able", 438.2, 737.2, 458.3, 9.7), ("25,250", 424.4, 680.8, 447.3, 7.7), ("25,300", 424.4, 673.1, 447.3, 7.7),
+            ("25,350", 424.4, 665.4, 447.3, 7.7), ("25,400", 424.4, 657.7, 447.3, 7.7), ("2,550", 482.7, 680.8, 502.6, 7.7), ("2,556", 482.7, 673.1, 502.6, 7.7),
+            ("2,568", 482.7, 657.7, 502.6, 7.7), ("2,789", 511.0, 680.8, 530.9, 7.7), ("2,795", 511.0, 673.1, 530.9, 7.7), ("2,801", 511.0, 665.4, 530.9, 7.7),
+            ("2,807", 511.0, 657.7, 530.9, 7.7), ("2,687", 537.7, 680.8, 557.7, 7.7), ("2,693", 537.7, 673.1, 557.7, 7.7), ("2,699", 537.7, 665.4, 557.7, 7.7),
+            ("2,705", 537.7, 657.7, 557.7, 7.7), ("2,562", 482.7, 665.4, 502.6, 7.7), ("Example. ", 131.9, 698.5, 164.4, 7.0), ("A ", 165.0, 698.5, 171.3, 7.0),
+            ("married ", 171.9, 698.5, 197.2, 7.0), ("couple ", 197.7, 698.5, 220.2, 7.0), ("are ", 220.7, 698.5, 232.3, 7.0), ("filing ", 232.9, 698.5, 248.9, 7.0),
+            ("a ", 249.5, 698.5, 255.0, 7.0), ("joint ", 255.6, 698.5, 270.1, 7.0), ("return. ", 270.6, 698.5, 292.3, 7.0), ("Their ", 292.8, 698.5, 310.3, 7.0),
+            ("taxable ", 310.9, 698.5, 335.0, 7.0), ("income ", 335.5, 698.5, 359.8, 7.0), ("on ", 360.3, 698.5, 369.8, 7.0), ("Form ", 370.4, 698.5, 388.1, 7.0),
+            ("1040, ", 131.9, 691.0, 151.1, 7.0), ("line ", 151.7, 691.0, 164.2, 7.0), ("15, ", 164.7, 691.0, 176.2, 7.0), ("is ", 176.7, 691.0, 183.5, 7.0),
+            ("$25,300. ", 184.0, 691.0, 212.9, 7.0), ("First, ", 213.5, 691.0, 230.6, 7.0), ("they ", 231.1, 691.0, 245.8, 7.0), ("find ", 246.3, 691.0, 259.4, 7.0),
+            ("the ", 259.9, 691.0, 271.3, 7.0), ("$25,300-25,350 ", 271.8, 691.0, 323.7, 7.0), ("taxable ", 324.3, 691.0, 348.4, 7.0), ("income ", 348.9, 691.0, 373.2, 7.0),
+            ("line. ", 373.7, 691.0, 388.1, 7.0), ("Next, ", 131.9, 683.5, 149.8, 7.0), ("they ", 150.2, 683.5, 164.9, 7.0), ("find ", 165.3, 683.5, 178.3, 7.0),
+            ("the ", 178.7, 683.5, 190.1, 7.0), ("column ", 190.5, 683.5, 214.8, 7.0), ("for ", 215.2, 683.5, 224.9, 7.0), ("married ", 225.3, 683.5, 250.6, 7.0),
+            ("filing ", 251.0, 683.5, 267.1, 7.0), ("jointly ", 267.5, 683.5, 287.0, 7.0), ("and ", 287.4, 683.5, 300.8, 7.0), ("read ", 301.2, 683.5, 316.8, 7.0),
+            ("down ", 317.2, 683.5, 335.6, 7.0), ("the ", 336.0, 683.5, 347.4, 7.0), ("column. ", 347.8, 683.5, 374.0, 7.0), ("The ", 374.4, 683.5, 388.1, 7.0),
+            ("amount ", 131.9, 676.0, 156.8, 7.0), ("shown ", 158.4, 676.0, 180.2, 7.0), ("where ", 181.7, 676.0, 202.3, 7.0), ("the ", 203.9, 676.0, 215.3, 7.0),
+            ("taxable ", 216.8, 676.0, 240.9, 7.0), ("income ", 242.5, 676.0, 266.8, 7.0), ("line ", 268.3, 676.0, 280.9, 7.0), ("and ", 282.4, 676.0, 295.8, 7.0),
+            ("filing ", 297.4, 676.0, 313.4, 7.0), ("status ", 315.0, 676.0, 335.2, 7.0), ("column ", 336.8, 676.0, 361.0, 7.0), ("meet ", 362.6, 676.0, 379.8, 7.0),
+            ("is ", 381.3, 676.0, 388.1, 7.0), ("$2,562. This is the tax amount they should enter in the entry space on Form 1040, ", 131.9, 668.5, 388.1, 7.0), ("line 16.", 131.9, 661.0, 154.2, 7.0),
+        ];
+        let mut p = PageRuns::default();
+        for &(s, x0, y, x1, size) in page {
+            let start = p.text.len() as u32;
+            p.text.push_str(s);
+            p.runs.push(Run { start, end: p.text.len() as u32, x0, y0: y, x1, y1: y, size, space: size * 0.25 });
+        }
+        let rows = ["25,200 25,250 2,789 2,550 2,789 2,687", "25,250 25,300 2,795 2,556 2,795 2,693", "25,300 25,350 2,801 2,562 2,801 2,699", "25,350 25,400 2,807 2,568 2,807 2,705"];
+        let rules = vec![
+            h(394.38, 561.69, 654.33), h(483.57, 501.57, 663.74), h(483.57, 501.57, 671.63), h(394.38, 561.69, 732.57), h(42.0, 570.0, 753.0),
+            v(394.38, 654.33, 732.57), v(450.27, 654.33, 732.57), v(476.66, 697.8, 732.57), v(505.04, 697.8, 732.57), v(533.42, 697.8, 732.57), v(561.69, 654.33, 732.57),
+        ];
+        p.rules = merge_rules(rules, &[0.0, 0.0, 612.0, 792.0]);
+        let ruled = layout(&p);
+        for r in rows {
+            assert!(ruled.contains(r), "{ruled}");
+        }
     }
 
     /// Review-3-1 finding 3: terms beside descriptions of three lines, one
