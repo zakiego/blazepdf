@@ -1,4 +1,4 @@
-{"schema": 1, "pages": 20000, "platform": "linux-x86_64", "library": "fab9f6b4b75ed407", "scorers": {"tagged": "ffb17200b96e9045", "families": "ca53b1d0b1460e19"},
+{"schema": 1, "pages": 20000, "platform": "linux-x86_64", "library": "fab9f6b4b75ed407", "scorers": {"tagged": "2bc8856553006a7b", "families": "ca53b1d0b1460e19"},
  "families": {
   "prose-columns": {"bad_pages": 1143, "breaks": 11547, "missing": 0, "fingerprint": "06b06ab932ce5e2a", "raster_bad_pages": 20000, "raster_breaks": 1095739},
   "cards": {"bad_pages": 2654, "breaks": 25351, "missing": 0, "fingerprint": "3609292b24cbd487", "raster_bad_pages": 20000, "raster_breaks": 584257},
@@ -27,23 +27,23 @@
   "shuffled": {"order": 1.0, "content": 1.0}
  },
  "tagged-geometry": {
-  "p17.pdf": {"pages": 132, "blocks": 6093, "bad_pages": 103, "broken": 448, "order_breaks": 315, "repeated": 0, "short_lines": 168, "detached_marks": 0, "torn_rows": 34, "reversed_bad_pages": 131, "reversed_order_breaks": 5961, "truth": "2b229476e26a746e"},
-  "fw9--2024.pdf": {"pages": 6, "blocks": 242, "bad_pages": 4, "broken": 12, "order_breaks": 34, "repeated": 0, "short_lines": 4, "detached_marks": 0, "torn_rows": 12, "reversed_bad_pages": 6, "reversed_order_breaks": 236, "truth": "2266f435955fbb57"},
-  "f1040--2024.pdf": {"pages": 2, "blocks": 124, "bad_pages": 2, "broken": 19, "order_breaks": 16, "repeated": 0, "short_lines": 0, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 2, "reversed_order_breaks": 122, "truth": "436faa7fd6455827"},
-  "NIST.CSWP.29.pdf": {"pages": 32, "blocks": 364, "bad_pages": 6, "broken": 24, "order_breaks": 5, "repeated": 0, "short_lines": 30, "detached_marks": 0, "torn_rows": 1, "reversed_bad_pages": 32, "reversed_order_breaks": 332, "truth": "355598d6c6db6a8b"},
-  "NIST.SP.800-63-3.pdf": {"pages": 76, "blocks": 794, "bad_pages": 3, "broken": 10, "order_breaks": 0, "repeated": 0, "short_lines": 69, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 74, "reversed_order_breaks": 718, "truth": "d1127cfa44fdcff4"},
-  "NIST.SP.800-63b.pdf": {"pages": 80, "blocks": 1032, "bad_pages": 13, "broken": 84, "order_breaks": 22, "repeated": 0, "short_lines": 78, "detached_marks": 0, "torn_rows": 3, "reversed_bad_pages": 80, "reversed_order_breaks": 952, "truth": "60a6d4254006205c"},
-  "NIST.FIPS.203.pdf": {"pages": 56, "blocks": 730, "bad_pages": 26, "broken": 102, "order_breaks": 5, "repeated": 0, "short_lines": 96, "detached_marks": 83, "torn_rows": 0, "reversed_bad_pages": 55, "reversed_order_breaks": 674, "truth": "219003d39e842d52"},
+  "p17.pdf": {"pages": 142, "blocks": 8145, "bad_pages": 108, "broken": 461, "order_breaks": 2286, "repeated": 0, "short_lines": 168, "detached_marks": 0, "torn_rows": 34, "reversed_bad_pages": 142, "reversed_order_breaks": 8003, "truth": "475f6e9116ff8cf7"},
+  "fw9--2024.pdf": {"pages": 6, "blocks": 229, "bad_pages": 2, "broken": 21, "order_breaks": 8, "repeated": 0, "short_lines": 4, "detached_marks": 0, "torn_rows": 12, "reversed_bad_pages": 6, "reversed_order_breaks": 223, "truth": "44867443576bd50e"},
+  "f1040--2024.pdf": {"pages": 2, "blocks": 122, "bad_pages": 2, "broken": 20, "order_breaks": 16, "repeated": 0, "short_lines": 0, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 2, "reversed_order_breaks": 120, "truth": "94086c54b85321f5"},
+  "NIST.CSWP.29.pdf": {"pages": 32, "blocks": 344, "bad_pages": 5, "broken": 3, "order_breaks": 5, "repeated": 0, "short_lines": 30, "detached_marks": 0, "torn_rows": 1, "reversed_bad_pages": 32, "reversed_order_breaks": 312, "truth": "014fd2263f3cebe2"},
+  "NIST.SP.800-63-3.pdf": {"pages": 76, "blocks": 799, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 69, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 74, "reversed_order_breaks": 723, "truth": "054cc2480495b8e9"},
+  "NIST.SP.800-63b.pdf": {"pages": 80, "blocks": 973, "bad_pages": 8, "broken": 20, "order_breaks": 0, "repeated": 0, "short_lines": 78, "detached_marks": 0, "torn_rows": 3, "reversed_bad_pages": 80, "reversed_order_breaks": 893, "truth": "34028ebab5fca1ef"},
+  "NIST.FIPS.203.pdf": {"pages": 56, "blocks": 763, "bad_pages": 26, "broken": 99, "order_breaks": 5, "repeated": 0, "short_lines": 96, "detached_marks": 83, "torn_rows": 0, "reversed_bad_pages": 56, "reversed_order_breaks": 707, "truth": "08e2227a97dd9098"},
   "PDF32000_2008.pdf": {"short_lines": 865, "detached_marks": 0, "torn_rows": 136}
  },
  "tagged-auto": {
-  "p17.pdf": {"pages": 132, "blocks": 6093, "bad_pages": 3, "broken": 3, "order_breaks": 0, "repeated": 0, "short_lines": 137, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 131, "reversed_order_breaks": 5961, "truth": "2b229476e26a746e"},
-  "fw9--2024.pdf": {"pages": 6, "blocks": 242, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 8, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 6, "reversed_order_breaks": 236, "truth": "2266f435955fbb57"},
-  "f1040--2024.pdf": {"pages": 2, "blocks": 124, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 0, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 2, "reversed_order_breaks": 122, "truth": "436faa7fd6455827"},
-  "NIST.CSWP.29.pdf": {"pages": 32, "blocks": 364, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 31, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 32, "reversed_order_breaks": 332, "truth": "355598d6c6db6a8b"},
-  "NIST.SP.800-63-3.pdf": {"pages": 76, "blocks": 794, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 70, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 74, "reversed_order_breaks": 718, "truth": "d1127cfa44fdcff4"},
-  "NIST.SP.800-63b.pdf": {"pages": 80, "blocks": 1032, "bad_pages": 3, "broken": 29, "order_breaks": 13, "repeated": 0, "short_lines": 78, "detached_marks": 0, "torn_rows": 2, "reversed_bad_pages": 80, "reversed_order_breaks": 952, "truth": "60a6d4254006205c"},
-  "NIST.FIPS.203.pdf": {"pages": 56, "blocks": 730, "bad_pages": 14, "broken": 52, "order_breaks": 0, "repeated": 0, "short_lines": 83, "detached_marks": 103, "torn_rows": 0, "reversed_bad_pages": 55, "reversed_order_breaks": 674, "truth": "219003d39e842d52"},
+  "p17.pdf": {"pages": 142, "blocks": 8145, "bad_pages": 2, "broken": 2, "order_breaks": 0, "repeated": 0, "short_lines": 137, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 142, "reversed_order_breaks": 8003, "truth": "475f6e9116ff8cf7"},
+  "fw9--2024.pdf": {"pages": 6, "blocks": 229, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 8, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 6, "reversed_order_breaks": 223, "truth": "44867443576bd50e"},
+  "f1040--2024.pdf": {"pages": 2, "blocks": 122, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 0, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 2, "reversed_order_breaks": 120, "truth": "94086c54b85321f5"},
+  "NIST.CSWP.29.pdf": {"pages": 32, "blocks": 344, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 31, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 32, "reversed_order_breaks": 312, "truth": "014fd2263f3cebe2"},
+  "NIST.SP.800-63-3.pdf": {"pages": 76, "blocks": 799, "bad_pages": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "short_lines": 70, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 74, "reversed_order_breaks": 723, "truth": "054cc2480495b8e9"},
+  "NIST.SP.800-63b.pdf": {"pages": 80, "blocks": 973, "bad_pages": 3, "broken": 10, "order_breaks": 0, "repeated": 0, "short_lines": 78, "detached_marks": 0, "torn_rows": 2, "reversed_bad_pages": 80, "reversed_order_breaks": 893, "truth": "34028ebab5fca1ef"},
+  "NIST.FIPS.203.pdf": {"pages": 56, "blocks": 763, "bad_pages": 14, "broken": 52, "order_breaks": 0, "repeated": 0, "short_lines": 83, "detached_marks": 103, "torn_rows": 0, "reversed_bad_pages": 56, "reversed_order_breaks": 707, "truth": "08e2227a97dd9098"},
   "PDF32000_2008.pdf": {"short_lines": 825, "detached_marks": 0, "torn_rows": 10}
  },
  "clusters": {

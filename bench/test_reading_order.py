@@ -17,6 +17,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import reading_order as ro  # noqa: E402
+import block_score as ro_score  # noqa: E402
 import tagged_truth as ro_truth  # noqa: E402
 
 
@@ -591,6 +592,81 @@ class TornRows(unittest.TestCase):
         finally:
             ro.ROWS_SRC = saved
         self.assertNotEqual(ro.tagged_scorer_hash(), other)
+
+
+class TableRows(unittest.TestCase):
+    """A tagged table row scored as one block: its cells cell by cell, or line by line across the cells."""
+
+    # one row of two cells of two lines each, and a second row of one line
+    ROW = "Name of the taxpayer" + "Street address and city"
+    CELLS = ["Name of the taxpayer", "Street address and city"]
+    NEXT = "Second row first cell and its neighbour"
+    BLOCKS = ["Heading of the table", ROW, NEXT]
+    ROWS = [None, CELLS, ["Second row first cell", "and its neighbour"]]
+
+    def score(self, text: str) -> tuple:
+        return ro_score.page_score(self.BLOCKS, text, "", self.ROWS)
+
+    def test_row_read_cell_by_cell_is_whole(self):
+        text = "Heading of the table\nName of the\ntaxpayer\nStreet address\nand city\nSecond row first cell and its neighbour"
+        self.assertEqual(self.score(text), (3, 0, 0, 0))
+
+    def test_row_read_line_by_line_across_its_cells_is_whole(self):
+        text = "Heading of the table\nName of the Street address\ntaxpayer and city\nSecond row first cell and its neighbour"
+        self.assertEqual(self.score(text), (3, 0, 0, 0))
+        # without the row the same block is broken, as before
+        self.assertEqual(ro_score.page_score(self.BLOCKS, text, "")[1], 1)
+
+    def test_table_cut_into_columns_breaks_every_row(self):
+        text = "Heading of the table\nName of the\ntaxpayer\nSecond row first cell\nStreet address\nand city\nand its neighbour"
+        self.assertEqual(self.score(text)[1], 2)
+
+    def test_two_rows_swapped_is_one_order_break(self):
+        text = "Second row first cell and its neighbour\nName of the Street address\ntaxpayer and city"
+        self.assertEqual(ro_score.page_score(self.BLOCKS[1:], text, "", self.ROWS[1:]), (2, 0, 1, 0))
+
+    def test_row_with_a_foreign_word_inside_is_broken(self):
+        text = "Heading of the table\nName of the Street address\nfootnote\ntaxpayer and city\nSecond row first cell and its neighbour"
+        self.assertEqual(self.score(text)[1], 1)
+
+    def test_order_of_the_cells_inside_a_row_is_not_checked(self):
+        # a label set in the middle of its row's height is read on the line it sits on
+        text = "Heading of the table\nStreet address\nName of the taxpayer\nand city\nSecond row first cell and its neighbour"
+        self.assertEqual(self.score(text), (3, 0, 0, 0))
+
+    def test_file_score_reads_the_rows_of_a_page(self):
+        text = "Heading of the table\nName of the Street address\ntaxpayer and city\nSecond row first cell and its neighbour"
+        page = {"blocks": self.BLOCKS, "rows": self.ROWS}
+        self.assertEqual(ro.file_score([page], [text])["broken"], 0)
+        self.assertEqual(ro.file_score([{"blocks": self.BLOCKS}], [text])["broken"], 1)
+
+    def test_truth_keeps_the_cells_of_a_row(self):
+        # (mcid, block, cell): block 2 is a row of two cells, the first in two sequences
+        leaves = [(0, 1, None), (1, 2, 1), (2, 2, 1), (3, 2, 2), (4, 3, None)]
+        texts = {0: "Title", 1: "Name of ", 2: "the taxpayer", 3: "Street", 4: "After"}
+        blocks, rows = ro_truth.page_rows(leaves, texts, "tags", {2})
+        self.assertEqual(blocks, ["Title", "Name of the taxpayerStreet", "After"])
+        self.assertEqual(rows, [None, ["Name of the taxpayer", "Street"], None])
+        self.assertEqual(ro.page_blocks([(m, b) for m, b, _ in leaves], texts, "tags"), blocks)
+
+    def test_walker_makes_a_row_one_block(self):
+        from pdfminer.psparser import LIT
+
+        def el(role, kids):
+            return {"S": LIT(role), "K": kids}
+
+        tree = el("Table", [el("TR", [el("TH", [0]), el("TD", [el("P", [1]), el("P", [2])])]), el("TR", [el("TD", [3])])])
+        w = ro_truth.Walker({}, {})
+        w.walk(tree, 0, None, None)
+        # (page, mcid, block, cell) in tree order
+        self.assertEqual([m for _, m, _, _ in w.out], [0, 1, 2, 3])
+        blocks = [b for _, _, b, _ in w.out]
+        cells = [c for _, _, _, c in w.out]
+        self.assertEqual(blocks[0], blocks[2])
+        self.assertNotEqual(blocks[2], blocks[3])
+        self.assertEqual(w.rows, set(blocks))
+        self.assertEqual(cells[1], cells[2])
+        self.assertEqual(len({cells[0], cells[1], cells[3]}), 3)
 
 
 class Rescored(unittest.TestCase):

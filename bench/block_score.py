@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 
 MIN_LETTERS = 12
 
@@ -43,12 +44,47 @@ def scored_blocks(blocks: list[str], artifact: str = "") -> list[tuple[int, str]
     return out
 
 
-def page_score(blocks: list[str], out_text: str, artifact: str = "") -> tuple[int, int, int, int]:
+def row_window(out: str, s: str) -> int:
+    """Where a table row is in `out` read line by line across its cells, or -1.
+
+    `s` is the row's squashed text. The row is whole at the first window of
+    `out` as long as `s` that holds exactly the letters of `s`, in any order:
+    the lines of its cells interleaved. A foreign word inside the row, or a
+    table cut into columns (other rows' cells inside every row's window),
+    leaves no such window.
+
+    The order of the cells inside the window is not checked. Requiring the
+    start of each cell in cell order was tried: it flags a cell set in the
+    middle of its row's height (a row label beside three lines) and read on
+    the line it sits on, which is a fair reading of the printed row.
+    """
+    n = len(s)
+    if n == 0 or n > len(out):
+        return -1
+    need = Counter(s)
+    have = Counter(out[:n])
+    diff = sum(1 for c in need.keys() | have.keys() if need[c] != have[c])
+    if diff == 0:
+        return 0
+    for k in range(n, len(out)):
+        for c, d in ((out[k], 1), (out[k - n], -1)):
+            before = have[c] == need[c]
+            have[c] += d
+            diff += before - (have[c] == need[c])
+        if diff == 0:
+            return k - n + 1
+    return -1
+
+
+def page_score(blocks: list[str], out_text: str, artifact: str = "", rows: list | None = None) -> tuple[int, int, int, int]:
     """(scored blocks, broken, order breaks, repeated) for one page.
 
-    Broken: a block's letters are not one run in the output. Order break:
+    Broken: a block's letters are not one run in the output, and for a table
+    row (`rows`, from the truth: per block None, or the row's cells) not
+    either read line by line across its cells (row_window). Order break:
     among the blocks found, the next one in the output is not the next one in
-    the truth. Repeated: a block that is in the output more than once.
+    the truth; a row read line by line is where its window starts. Repeated:
+    a block that is in the output more than once.
     """
     out = squash(out_text)
     scored: list[tuple[int, int | None]] = []
@@ -57,6 +93,8 @@ def page_score(blocks: list[str], out_text: str, artifact: str = "") -> tuple[in
         pos = out.find(s)
         if pos >= 0 and out.find(s, pos + 1) >= 0:
             repeated += 1
+        if pos < 0 and rows and i < len(rows) and rows[i]:
+            pos = row_window(out, s)
         scored.append((i, pos if pos >= 0 else None))
     broken = sum(1 for _, p in scored if p is None)
     found = sorted((p, i) for i, p in scored if p is not None)
@@ -70,7 +108,7 @@ def file_score(pages: list[dict], texts: list[str], artifacts: list[str] | None 
     tot = {"pages": 0, "bad_pages": 0, "blocks": 0, "broken": 0, "order_breaks": 0, "repeated": 0}
     for i, t in enumerate(pages):
         artifact = artifacts[i] if artifacts and i < len(artifacts) else ""
-        n, broken, breaks, repeated = page_score(t["blocks"], texts[i] if i < len(texts) else "", artifact)
+        n, broken, breaks, repeated = page_score(t["blocks"], texts[i] if i < len(texts) else "", artifact, t.get("rows"))
         if n == 0:
             continue
         tot["pages"] += 1
@@ -141,13 +179,14 @@ def torn_rows(printed: str, text: str, reference: str) -> int:
     return sum(1 for p in row_pairs(printed) if p in ref and p not in out)
 
 
-def page_measures(text: str, printed: str, blocks: list[str] | None = None, artifact: str = "", reference: str | None = None) -> tuple[int, int, int, int]:
+def page_measures(text: str, printed: str, blocks: list[str] | None = None, artifact: str = "", reference: str | None = None, rows: list | None = None) -> tuple[int, int, int, int]:
     """(block errors, short lines, detached marks, torn rows) of one page.
     The block errors (broken, order breaks and repeated) are 0 without a
-    truth. Torn rows are judged against `reference`, the tag reading of the
-    page; by default the truth's blocks joined in their order, and nothing
-    (no torn rows) without a truth."""
-    errors = sum(page_score(blocks, text, artifact)[1:]) if blocks is not None else 0
+    truth; `rows` are the truth's table rows (page_score). Torn rows are
+    judged against `reference`, the tag reading of the page; by default the
+    truth's blocks joined in their order, and nothing (no torn rows) without
+    a truth."""
+    errors = sum(page_score(blocks, text, artifact, rows)[1:]) if blocks is not None else 0
     if reference is None:
         reference = "".join(blocks) if blocks is not None else ""
     return errors, short_lines(text), detached_marks(text), torn_rows(printed, text, reference)

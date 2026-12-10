@@ -101,6 +101,16 @@ agrees on all 11 pages. A file is admitted on the drawn truth the same way
 (content order within 1 error per 100 blocks), and its rows are the ones a
 tag reader can lose on.
 
+A table row (TR) is one block in both truths: nothing under it starts
+another, and the truth keeps the text of each of its cells ("rows"). A row is
+whole when its letters are one run of the output (read cell by cell), or
+when some stretch of the output as long as the row holds exactly its letters
+(read line by line across its cells); its place for order breaks is where
+that stretch starts. A table cut into columns breaks every row, and a table
+read across two tables side by side breaks their order. Scored per cell, a
+table read row by row with cells of several lines was broken in every cell
+and one cut into columns scored fine.
+
 On the files whose truth is their tags, a tagged-auto row measures agreement
 with the truth reader, not correctness: it guards the gate, where untagged and
 artifact text go, and the cut of runs that cross two sequences. The rows a tag
@@ -229,24 +239,26 @@ SECTIONS = ("families", "files", "tagged")
 # tagged row also keeps the digest ("truth"), so moving a pin here, whatever
 # the new truth's order, is `LABELS tagged-geometry:<file> truth` and needs
 # --relabel.
-# --admit, content order (pdftotext -raw), errors per 100 blocks on b208cb7:
+# --admit, content order (pdftotext -raw), errors per 100 blocks, with a
+# table row scored as one block (truth schema 2):
 # Each file maps to (digest, truth): "tags" or "drawn" (see the usage text).
 TAGGED = {
-    # 0.08 (5 of 6,093 blocks)
-    "p17.pdf": ("2b229476e26a746e2377965f819b32e7256a68d07128763a0f1509939e4d647f", "tags"),
+    # 0.06 (5 of 8,145 blocks)
+    "p17.pdf": ("475f6e9116ff8cf7f5f57597f7a3d9d7a90a6b158d7eea45eae4497ef1c005eb", "tags"),
     # 0.00
-    "fw9--2024.pdf": ("2266f435955fbb5702041035e273f0ed3d0bc38632b588afc39a28027466a433", "tags"),
+    "fw9--2024.pdf": ("44867443576bd50e1dd1952cf3810c60606bef04dffa014afc09d8d1fb5e8449", "tags"),
     # 0.00
-    "f1040--2024.pdf": ("436faa7fd6455827436f2e9afbb7829d1518a650382e53ba779bf4b81553377a", "tags"),
-    # 0.55 (2 of 364 blocks)
-    "NIST.CSWP.29.pdf": ("355598d6c6db6a8b27df1f88a6078ea881cd5e6a5301ddd0843daaee35a7001f", "tags"),
+    "f1040--2024.pdf": ("94086c54b85321f5bc65f6a2a7264e0d717b9a890d06afb0b2a1a029ffa595f1", "tags"),
+    # 0.58 (2 of 344 blocks)
+    "NIST.CSWP.29.pdf": ("014fd2263f3cebe2ea08e627558bf4d273a1a80d34f222880b0d5fbd05c8c416", "tags"),
     # Tags wrong inside a block (links hoisted), scored on the drawn truth.
-    # --admit --inside drawn: 0.00 (on the tag truth 3.15, refused: 25 broken of 794)
-    "NIST.SP.800-63-3.pdf": ("d1127cfa44fdcff43ece9f92b071aa565806c4708210ff61fa76e5862133c6fe", "drawn"),
+    # --admit --inside drawn: 0.00 (on the tag truth with cells as blocks on
+    # b208cb7 3.15, refused: 25 broken of 794)
+    "NIST.SP.800-63-3.pdf": ("054cc2480495b8e941bc1090b8d00a32ea8bf9ebfe5bbdce05ff98f518d48ec3", "drawn"),
     # 0.00
-    "NIST.SP.800-63b.pdf": ("60a6d4254006205c8cbc021442463251f28c3834cb49805ee85bcf905ae4f819", "drawn"),
-    # 0.96 (7 of 730 blocks; math: accents and scripts drawn apart from their letters)
-    "NIST.FIPS.203.pdf": ("219003d39e842d52f2d13fea83f646270b97ed43aedf832d93f65757b62b7230", "drawn"),
+    "NIST.SP.800-63b.pdf": ("34028ebab5fca1ef1efaf2eab7c49f062be885481183acd6d3106c9bafd882d2", "drawn"),
+    # 0.92 (7 of 763 blocks; math: accents and scripts drawn apart from their letters)
+    "NIST.FIPS.203.pdf": ("08e2227a97dd90985dd450d5898682c8d0750cd86ad5ae5f2238d5ca332ee316", "drawn"),
 }
 ADMIT_MAX = 1.0
 # Tagged files with line-shape numbers only, no truth and no block scores (in
@@ -395,9 +407,10 @@ def shaped(pdf: Path, t: dict | None) -> tuple[dict, list[int]]:
         per[section] = []
         for i, text in enumerate(texts):
             blocks = t["pages"][i]["blocks"] if t and i < len(t["pages"]) else None
+            table_rows = t["pages"][i].get("rows") if t and i < len(t["pages"]) else None
             artifact = t["artifacts"][i] if t and i < len(t["artifacts"]) else ""
             reference = tags[i] if tags is not None and i < len(tags) else None
-            per[section].append(page_measures(text, printed[i] if i < len(printed) else "", blocks, artifact, reference))
+            per[section].append(page_measures(text, printed[i] if i < len(printed) else "", blocks, artifact, reference, table_rows))
         row["torn_rows"] = sum(m[3] for m in per[section])
         rows[section] = row
     return rows, worse_pages(per["tagged-geometry"], per["tagged-auto"])
