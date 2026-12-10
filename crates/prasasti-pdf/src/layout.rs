@@ -912,6 +912,14 @@ fn vertical_cut_walled(cx: &Cx, idx: &[usize], bans: &mut Vec<Ban>, min_lines: u
                         (Some((Verdict::Columns, _)), Some(ys)) => {
                             wall.get_or_insert(ys);
                         }
+                        // rules that wall rows of two lines or more on each
+                        // side (the cut of xy_cut): the parts between them
+                        // are cut again. In a band of horizontal_cut (one
+                        // line will do) splitting read a letterhead over a
+                        // table apart, so a band leaves it to other bands
+                        (Some((Verdict::Rows, _)), Some(ys)) if need >= 2 => {
+                            wall.get_or_insert(ys);
+                        }
                         (_, Some(_)) | (None, _) | (Some((Verdict::Neither, _)), _) => {}
                         (Some((Verdict::Columns, cut)), None) => best = Some((width, cut)),
                         (Some((Verdict::Rows, _)), None) => bans.push(Ban { x0: cur, x1: a, top, bottom }),
