@@ -13,4 +13,4 @@ name = "prasasti"
 path = "src/main.rs"
 
 [dependencies]
-prasasti = { path = "../prasasti", version = "0.1.0" }
+prasasti = { path = "../prasasti", version = "0.1.1" }
