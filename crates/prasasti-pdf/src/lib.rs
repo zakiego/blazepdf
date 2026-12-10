@@ -1545,6 +1545,9 @@ mod tests {
         let n = |c: &str| runs_of(&format!("{c} 72 600 m 272 600 l S"), res, &extra).rules.len();
         assert_eq!(n("/L CS 100 0 0 SC"), 0);
         assert_eq!(n("/L CS 30 0 0 SC"), 1);
+        // review-3-2 finding 8: L 100 with a strong tint is a light colour
+        assert_eq!(n("/L CS 100 80 60 SC"), 1);
+        assert_eq!(n("/L CS 100 0.5 -0.5 SC"), 0);
         assert_eq!(n("/No CS 1 SCN"), 0);
         assert_eq!(n("/Dn CS 1 1 SCN"), 0);
     }

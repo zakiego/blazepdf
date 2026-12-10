@@ -132,7 +132,8 @@ enum Space {
     Tint,
     /// A pattern is never white.
     Pattern,
-    /// Lab: white when L is 100.
+    /// Lab: white when L is 100 and a and b are near 0 (L 100 with a
+    /// strong a or b is a light colour).
     Lab,
     /// A separation or DeviceN of colourant /None: nothing is painted.
     Invisible,
@@ -149,7 +150,7 @@ impl Space {
             Space::Cmyk => v.len() == 4 && v.iter().all(|&c| c <= 0.001),
             Space::Tint => !v.is_empty() && v.iter().all(|&c| c <= 0.001),
             Space::Pattern => false,
-            Space::Lab => v.len() == 3 && v[0] >= 99.9,
+            Space::Lab => v.len() == 3 && v[0] >= 99.9 && v[1].abs() < 1.0 && v[2].abs() < 1.0,
             Space::Invisible => true,
             Space::Other => match v.len() {
                 3 => v.iter().all(|&c| c >= 0.999),
