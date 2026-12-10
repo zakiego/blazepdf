@@ -23,8 +23,10 @@
 //!    region is read in parts between such rules instead. A rule in a gutter
 //!    that no rule crosses is a column boundary (a boxed block beside an
 //!    address), and one crossed between the lines is a cell boundary, so the
-//!    sides stay rows. The rules of a grid split a region inside it into its
-//!    rows. Underlines are not rules.
+//!    sides stay rows. A rule that meets a column rule at its end with text
+//!    over it on one side only (a rule under a one-sided running header, a
+//!    masthead rule, a frame) says nothing about rows. The rules of a grid
+//!    split a region inside it into its rows. Underlines are not rules.
 
 use crate::text::{PageRuns, Rule, Run};
 
@@ -154,11 +156,15 @@ impl Cx<'_> {
 
     /// What the rules say about the gutter from `cur` to `a`, and the cut they
     /// give. Its longest vertical rule that runs the height of one side's
-    /// text: crossed by a horizontal rule between the region's lines, or
-    /// between its own ends, the sides are cells of rows; crossed by none, it
-    /// is a column boundary, unless the sides along it share their baselines
-    /// like the columns of a table; crossed at its ends only (a frame, one
-    /// row of a grid), geometry decides.
+    /// text: crossed by a horizontal rule with text over and under it on both
+    /// sides, or between its own ends, the sides are cells of rows; crossed
+    /// between the region's lines by a rule with text on one side only (the
+    /// rule it hangs from under a one-sided header, a frame's edge), rows
+    /// only when the cells along it read whole line by line; crossed by
+    /// none, it is a column boundary, unless the sides along it share their
+    /// baselines like the columns of a table (a term beside its wrapped
+    /// description, a box round one column); crossed at its ends only (a
+    /// frame, one row of a grid), geometry decides.
     fn gutter(&self, idx: &[usize], cur: f32, a: f32, med: f32) -> Option<(Verdict, f32)> {
         let segs = self.segs;
         let q = self.rules.v_at(cur - 0.5, a + 0.5).iter().max_by(|p, q| (p.y1 - p.y0).total_cmp(&(q.y1 - q.y0)))?;
@@ -196,8 +202,50 @@ impl Cx<'_> {
             // along it has a partner on the other side in a small box of a
             // few lines: the labels of a figure)
             let small = ll.len().min(rl.len()) < 4 && q.y1 - q.y0 < 10.0 * med;
+            // a box round one column of a table (the money paid out, the
+            // reader's filing status): every line along it has a partner on
+            // the other side, and the table goes on past the box's far edge
+            if boxed && shared > 0 && 2 * shared >= ll.len().max(rl.len()) {
+                let far = self.rules.h_at(q.y0 - 1.5, q.y1 + 1.5).iter().find_map(|h| {
+                    if (h.x0 - x).abs() <= 1.5 && h.x1 > x + med {
+                        Some((true, h.x1))
+                    } else if (h.x1 - x).abs() <= 1.5 && h.x0 < x - med {
+                        Some((false, h.x0))
+                    } else {
+                        None
+                    }
+                });
+                // every line in the box is one cell with its partner outside
+                // the box (a wrapped description beside it may add lines)
+                let whole = far.is_some_and(|(right, e)| {
+                    let (b0, b1) = if right { (x, e) } else { (e, x) };
+                    let other = if right { &ll } else { &rl };
+                    let mut inside: Vec<usize> = idx.iter().filter(|&&i| segs[i].x0 >= b0 - 0.5 && segs[i].x1 <= b1 + 0.5 && segs[i].y >= q.y0 && segs[i].y <= q.y1).map(|&i| segs[i].line).collect();
+                    let n = inside.len();
+                    inside.dedup();
+                    // one cell per line: a column, not a whole table in its frame
+                    n > 0 && inside.len() == n && inside.iter().all(|k| other.binary_search(k).is_ok())
+                });
+                let beyond = whole && far.is_some_and(|(right, e)| idx.iter().any(|&i| segs[i].y >= q.y0 && segs[i].y <= q.y1 && if right { segs[i].x0 >= e - 0.5 } else { segs[i].x1 <= e + 0.5 }));
+                if beyond {
+                    return None;
+                }
+            }
             let block = boxed && (shared < ll.len().max(rl.len()) || !small);
-            if !block && shared > 0 && 2 * shared >= ll.len().max(rl.len()) {
+            // most lines shared, or every line of the shorter side with the
+            // other side's lines wrapped between them: a term beside a
+            // description of three lines shares one in three. Dates beside
+            // a few lines of a sidebar that runs on past them are not rows
+            let wrapped = || {
+                let (short, long) = if ll.len() <= rl.len() { (&ll, &rl) } else { (&rl, &ll) };
+                if shared < 2 || shared != short.len() {
+                    return false;
+                }
+                let at: Vec<usize> = long.iter().enumerate().filter(|(_, k)| short.binary_search(k).is_ok()).map(|(n, _)| n).collect();
+                let between = at.windows(2).map(|w| w[1] - w[0] - 1).max().unwrap_or(0).max(1);
+                at[0] <= between && long.len() - 1 - at[at.len() - 1] <= between
+            };
+            if !block && shared > 0 && (2 * shared >= ll.len().max(rl.len()) || wrapped()) {
                 return None;
             }
             // a lone label or a column of letters beside a rule (a figure),
@@ -210,8 +258,50 @@ impl Cx<'_> {
             }
             return Some((Verdict::Columns, x));
         }
+        // a rule across says rows only with text over and under it on both
+        // sides: the rule a column rule hangs from (under a running header
+        // on one side, a masthead) or a frame's edge does not, unless the
+        // cells along the rule read whole line by line
+        let side = |left: bool| {
+            let mut v: Vec<(usize, f32, f32)> = idx.iter().filter(|&&i| (segs[i].x1 <= x + 0.5) == left).map(|&i| (segs[i].line, segs[i].y, segs[i].x1 - segs[i].x0)).collect();
+            v.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.2.total_cmp(&a.2)));
+            v.dedup_by_key(|l| l.0);
+            v
+        };
+        let (ls, rs) = (side(true), side(false));
+        let between = |y: f32| {
+            let n = |v: &[(usize, f32, f32)]| (v.iter().filter(|l| l.1 < y - 0.8 * med).count(), v.iter().filter(|l| l.1 > y + 0.25 * med).count());
+            let ((lu, lo_), (ru, ro)) = (n(&ls), n(&rs));
+            lu.min(lo_).min(ru).min(ro) >= 1
+        };
+        // cells that read whole line by line: in each band between the
+        // rules across, one side has one line, or the lines are rows of
+        // short cells on shared baselines (a row of boxes with a label over
+        // each value). Two sides of wrapped text are not (columns in a frame
+        // under a heading over one of them)
+        let rows = || {
+            let mut ys: Vec<f32> = crossing().collect();
+            ys.push(f32::MIN);
+            ys.push(f32::MAX);
+            ys.sort_by(f32::total_cmp);
+            ys.windows(2).all(|w| {
+                let band = |v: &[(usize, f32, f32)]| v.iter().filter(|l| l.1 > w[0] && l.1 < w[1] && l.1 >= q.y0 - med && l.1 <= q.y1 + med).copied().collect::<Vec<_>>();
+                let (bl, br) = (band(&ls), band(&rs));
+                if bl.len() < 2 || br.len() < 2 {
+                    return true;
+                }
+                let shared = bl.iter().filter(|a| br.iter().any(|b| b.0 == a.0)).count();
+                let wide = |v: &[(usize, f32, f32)]| median(v.iter().map(|l| l.2).collect()) >= 6.0 * med;
+                2 * shared >= bl.len().max(br.len()) && (bl.len().max(br.len()) <= 2 || !(wide(&bl) && wide(&br)))
+            })
+        };
         if crossing().any(|y| y > lo && y < hi) {
-            return Some((Verdict::Rows, x));
+            // a rule across with text over and under it on both sides, or
+            // cells that read whole line by line: rows
+            if crossing().any(|y| y > lo && y < hi && between(y)) || rows() {
+                return Some((Verdict::Rows, x));
+            }
+            return None;
         }
         // one row of a grid: geometry decides (cutting its cells apart was
         // tried, and read figures and form boxes as columns of fragments)
@@ -3019,6 +3109,95 @@ mod rule_tests {
         let plain = layout(&with(&items, &[]));
         assert!(plain.starts_with("left0") && plain.contains("left5 aaaa bbbb cccc dddd eeee\nright0"), "{plain}");
         assert_eq!(layout(&with(&items, &[h(46.0, 565.0, 622.0)])), plain);
+    }
+
+    /// Two columns of prose, `n` lines each from `top`, 12 apart.
+    fn two_columns(tag: (&str, &str), top: f32, n: usize) -> Vec<(String, f32, f32)> {
+        let mut items = Vec::new();
+        for i in 0..n {
+            let y = top - 12.0 * i as f32;
+            items.push(t(&format!("{}{i} aaaa bbbb cccc dddd eeee", tag.0), 50.0, y));
+            items.push(t(&format!("{}{i} aaaa bbbb cccc dddd eeee", tag.1), 320.0, y));
+        }
+        items
+    }
+
+    /// The lines of `tag` 0 to `n`, one after the other.
+    fn column(tag: &str, n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("{tag}{i} aaaa bbbb cccc dddd eeee")).collect()
+    }
+
+    /// Review-3-1 finding 1: a running header over the left column only, a
+    /// rule under it across the page and a column rule hanging from that
+    /// rule. The rule meets the column rule at its end, with no text over it
+    /// on the right: the columns stay columns, not rows read across.
+    #[test]
+    fn a_column_rule_hanging_from_a_header_rule_keeps_the_columns() {
+        let mut items = vec![t("Smith and Jones", 50.0, 730.0)];
+        items.extend(two_columns(("left", "right"), 700.0, 12));
+        let want = ["Smith and Jones".to_string()].into_iter().chain(column("left", 12)).chain(column("right", 12)).collect::<Vec<_>>().join("\n");
+        assert_eq!(layout(&with(&items, &[])), want);
+        assert_eq!(layout(&with(&items, &[h(46.0, 565.0, 718.0), v(306.0, 560.0, 718.0)])), want);
+        // the header at the right only
+        let mut items = vec![t("Journal of Things 117", 320.0, 730.0)];
+        items.extend(two_columns(("left", "right"), 700.0, 12));
+        let ruled = layout(&with(&items, &[h(46.0, 565.0, 718.0), v(306.0, 560.0, 718.0)]));
+        assert!(ruled.contains(&column("left", 12).join("\n")), "{ruled}");
+        assert!(ruled.contains(&column("right", 12).join("\n")), "{ruled}");
+    }
+
+    /// Review-3-1 finding 1: a heading over the left side of a framed block
+    /// of two columns with a rule between them. The frame's top edge has no
+    /// text over it on the right, so it doesn't make the columns rows.
+    #[test]
+    fn a_heading_over_a_framed_pair_of_columns_keeps_the_columns() {
+        let mut items = vec![t("Heading of the box", 50.0, 730.0)];
+        items.extend(two_columns(("left", "right"), 700.0, 8));
+        let want = ["Heading of the box".to_string()].into_iter().chain(column("left", 8)).chain(column("right", 8)).collect::<Vec<_>>().join("\n");
+        assert_eq!(layout(&with(&items, &[])), want);
+        let mut rules = boxed(40.0, 610.0, 572.0, 715.0).to_vec();
+        rules.push(v(306.0, 610.0, 715.0));
+        assert_eq!(layout(&with(&items, &rules)), want);
+    }
+
+    /// Review-3-1 finding 2: a table with a box round one of its columns
+    /// (every line in the box has its partner on both sides, and the table
+    /// goes on past the box). The rows stay rows.
+    #[test]
+    fn a_box_round_one_column_of_a_table_keeps_the_rows() {
+        let mut items = Vec::new();
+        let mut want = Vec::new();
+        for i in 0..6 {
+            let y = 700.0 - 14.0 * i as f32;
+            let d = format!("d{i} aaaa bbbb cccc dddd{}", " eeee".repeat(i % 3));
+            items.extend([t(&d, 50.0, y), tr(&format!("m{i} aaaa"), 420.0, y), tr(&format!("z{i} aaaa b"), 561.0, y)]);
+            want.push(format!("{d} m{i} aaaa z{i} aaaa b"));
+        }
+        let want = want.join("\n");
+        assert_eq!(layout(&with(&items, &[])), want);
+        assert_eq!(layout(&with(&items, &boxed(358.0, 625.0, 427.0, 712.0))), want);
+    }
+
+    /// Review-3-1 finding 3: terms beside descriptions of three lines, one
+    /// vertical rule between them and no rule across. Each term is read with
+    /// its description, as without the rule.
+    #[test]
+    fn a_term_beside_a_wrapped_description_stays_a_row() {
+        let mut items = Vec::new();
+        let mut want = Vec::new();
+        for k in 0..5 {
+            let y = 700.0 - 44.0 * k as f32;
+            items.push(t(&format!("Term{k} aaaa"), 50.0, y));
+            for w in 0..3 {
+                items.push(t(&format!("desc{k}.{w} aaaa bbbb cccc dddd eeee ffff"), 200.0, y - 12.0 * w as f32));
+            }
+            want.push(format!("Term{k} aaaa desc{k}.0 aaaa bbbb cccc dddd eeee ffff"));
+            want.push(format!("desc{k}.1 aaaa bbbb cccc dddd eeee ffff"));
+            want.push(format!("desc{k}.2 aaaa bbbb cccc dddd eeee ffff"));
+        }
+        let want = want.join("\n");
+        assert_eq!(layout(&with(&items, &[])), want);
+        assert_eq!(layout(&with(&items, &[v(190.0, 500.0, 712.0)])), want);
     }
 
     /// Text turned a quarter: its group is laid out turned, and rules drawn
