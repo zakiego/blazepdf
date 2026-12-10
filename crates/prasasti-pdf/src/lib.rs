@@ -1498,6 +1498,17 @@ mod tests {
     }
 
     #[test]
+    fn rules_on_one_line_join_whatever_the_drawing_order() {
+        // two pieces a hair off the first one's line, joined to each other first
+        let c = "100 190 m 100 210 l S 100.01 150 m 100.01 170 l S 100.01 170 m 100.01 190 l S";
+        assert_eq!(rules_of(c), vec![v(100.0, 150.0, 210.0)]);
+        // a merged list merges to itself
+        let once = rules_of("72 600 m 172 600 l S 172.5 600.3 m 272 600.3 l S 300 600 m 400 600 l S 100 100 m 100 200 l S");
+        assert_eq!(text::merge_rules(once.clone(), &[0.0, 0.0, 612.0, 792.0]), once);
+        assert_eq!(once.len(), 3);
+    }
+
+    #[test]
     fn rules_curves_give_none() {
         assert_eq!(rules_of("100 100 m 150 100 200 150 200 200 c S"), vec![]);
         assert_eq!(rules_of("100 100 m 200 100 300 100 v S 100 300 m 200 300 300 300 y S"), vec![]);

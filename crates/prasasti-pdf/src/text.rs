@@ -267,6 +267,11 @@ pub fn page_runs(doc: &Document, page: &PageInfo) -> PageRuns {
 /// each other on one line (the borders of neighbouring cells, the dashes of a
 /// dashed line drawn one by one). Rules shorter than `MIN_RULE` after joining
 /// are dropped.
+///
+/// A line is the rules within 0.75 of the first one (by position across the
+/// rule), and every rule of it is put at that position; along the line, rules
+/// that touch or sit within 2 are joined in one sweep. Merging the result
+/// again changes nothing.
 pub fn merge_rules(raw: Vec<Rule>, media: &[f64; 4]) -> Vec<Rule> {
     if raw.is_empty() {
         return raw;
@@ -287,26 +292,28 @@ pub fn merge_rules(raw: Vec<Rule>, media: &[f64; 4]) -> Vec<Rule> {
             v.push((vertical, at, a, b));
         }
     }
-    v.sort_by(|p, q| p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)).then(p.2.total_cmp(&q.2)));
+    v.sort_by(|p, q| p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)));
     let mut out: Vec<(bool, f32, f32, f32)> = Vec::with_capacity(v.len());
-    for r in v {
-        // on the same line (within 0.75) and touching or within 2: look back
-        // over the rules of that line
-        let mut joined = false;
-        for o in out.iter_mut().rev() {
-            if o.0 != r.0 || r.1 - o.1 > 0.75 {
-                break;
-            }
-            if r.2 <= o.3 + 2.0 && r.3 >= o.2 - 2.0 {
-                o.2 = o.2.min(r.2);
-                o.3 = o.3.max(r.3);
-                joined = true;
-                break;
+    let mut i = 0;
+    while i < v.len() {
+        let (vertical, at) = (v[i].0, v[i].1);
+        let mut j = i;
+        while j < v.len() && v[j].0 == vertical && v[j].1 - at <= 0.75 {
+            j += 1;
+        }
+        let line = &mut v[i..j];
+        line.sort_by(|p, q| p.2.total_cmp(&q.2).then(p.3.total_cmp(&q.3)));
+        let mut cur = (vertical, at, line[0].2, line[0].3);
+        for r in &line[1..] {
+            if r.2 <= cur.3 + 2.0 {
+                cur.3 = cur.3.max(r.3);
+            } else {
+                out.push(cur);
+                cur = (vertical, at, r.2, r.3);
             }
         }
-        if !joined {
-            out.push(r);
-        }
+        out.push(cur);
+        i = j;
     }
     out.into_iter()
         .filter(|r| r.3 - r.2 >= MIN_RULE as f32)
