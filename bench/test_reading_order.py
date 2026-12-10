@@ -644,6 +644,18 @@ class TableRows(unittest.TestCase):
         self.assertEqual(ro_score.page_score(blocks, text, "", [cells]), (1, 0, 0, 0))
         self.assertEqual(ro_score.torn_cells(blocks, text, "", [cells]), 0)
 
+    def test_a_short_cell_whose_letters_occur_in_its_neighbour_is_taken_out(self):
+        # review-3-2 finding 6, NIST SP 800-63-3 p. 38: "N/A" squashes to "na", also in "uNAuthorized"
+        cells = ["Unauthorized release of sensitive information", "N/A", "Low/Mod", "High"]
+        blocks = ["".join(cells)]
+        text = "Unauthorized release of sensitive N/A Low/Mod High\ninformation"
+        self.assertEqual(ro_score.page_score(blocks, text, "", [cells]), (1, 0, 0, 0))
+        self.assertEqual(ro_score.torn_cells(blocks, text, "", [cells]), 0)
+        # cells of several lines read across each other stay broken with such a cell beside them
+        cells = ["Name of the taxpayer", "Street address and city", "N/A"]
+        text = "Name of the Street address N/A\ntaxpayer and city"
+        self.assertEqual(ro_score.page_score(["".join(cells)], text, "", [cells])[1], 1)
+
     def test_a_row_cut_into_columns_tears_no_cell(self):
         text = "Heading of the table\nName of the\ntaxpayer\nSecond row first cell\nStreet address\nand city\nand its neighbour"
         self.assertEqual(ro_score.torn_cells(self.BLOCKS, text, "", self.ROWS), 0)

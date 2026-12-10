@@ -1,4 +1,4 @@
-{"schema": 1, "pages": 20000, "platform": "linux-x86_64", "library": "42336eb8cb7fdb1f", "scorers": {"tagged": "6d889a000d87ae13", "families": "ca53b1d0b1460e19"},
+{"schema": 1, "pages": 20000, "platform": "linux-x86_64", "library": "42336eb8cb7fdb1f", "scorers": {"tagged": "98668a554b66f5a3", "families": "ca53b1d0b1460e19"},
  "families": {
   "prose-columns": {"bad_pages": 2002, "breaks": 11089, "missing": 0, "fingerprint": "08afe5d74541f3c0", "raster_bad_pages": 20000, "raster_breaks": 1095739},
   "cards": {"bad_pages": 2654, "breaks": 25351, "missing": 0, "fingerprint": "3609292b24cbd487", "raster_bad_pages": 20000, "raster_breaks": 584257},
@@ -27,12 +27,12 @@
   "shuffled": {"order": 1.0, "content": 1.0}
  },
  "tagged-geometry": {
-  "p17.pdf": {"pages": 142, "blocks": 8145, "bad_pages": 101, "broken": 442, "order_breaks": 227, "repeated": 0, "torn_cells": 76, "short_lines": 167, "detached_marks": 0, "torn_rows": 5, "reversed_bad_pages": 142, "reversed_order_breaks": 8003, "truth": "475f6e9116ff8cf7"},
+  "p17.pdf": {"pages": 142, "blocks": 8145, "bad_pages": 101, "broken": 438, "order_breaks": 227, "repeated": 0, "torn_cells": 72, "short_lines": 167, "detached_marks": 0, "torn_rows": 5, "reversed_bad_pages": 142, "reversed_order_breaks": 8003, "truth": "475f6e9116ff8cf7"},
   "fw9--2024.pdf": {"pages": 6, "blocks": 229, "bad_pages": 4, "broken": 15, "order_breaks": 8, "repeated": 0, "torn_cells": 6, "short_lines": 4, "detached_marks": 0, "torn_rows": 7, "reversed_bad_pages": 6, "reversed_order_breaks": 223, "truth": "44867443576bd50e"},
   "f1040--2024.pdf": {"pages": 2, "blocks": 122, "bad_pages": 2, "broken": 20, "order_breaks": 16, "repeated": 0, "torn_cells": 0, "short_lines": 0, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 2, "reversed_order_breaks": 120, "truth": "94086c54b85321f5"},
   "NIST.CSWP.29.pdf": {"pages": 32, "blocks": 344, "bad_pages": 6, "broken": 5, "order_breaks": 5, "repeated": 0, "torn_cells": 12, "short_lines": 30, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 32, "reversed_order_breaks": 312, "truth": "014fd2263f3cebe2"},
-  "NIST.SP.800-63-3.pdf": {"pages": 76, "blocks": 799, "bad_pages": 2, "broken": 2, "order_breaks": 0, "repeated": 0, "torn_cells": 3, "short_lines": 69, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 74, "reversed_order_breaks": 723, "truth": "054cc2480495b8e9"},
-  "NIST.SP.800-63b.pdf": {"pages": 80, "blocks": 973, "bad_pages": 12, "broken": 35, "order_breaks": 0, "repeated": 0, "torn_cells": 61, "short_lines": 78, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 80, "reversed_order_breaks": 893, "truth": "34028ebab5fca1ef"},
+  "NIST.SP.800-63-3.pdf": {"pages": 76, "blocks": 799, "bad_pages": 1, "broken": 1, "order_breaks": 0, "repeated": 0, "torn_cells": 2, "short_lines": 69, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 74, "reversed_order_breaks": 723, "truth": "054cc2480495b8e9"},
+  "NIST.SP.800-63b.pdf": {"pages": 80, "blocks": 973, "bad_pages": 12, "broken": 31, "order_breaks": 0, "repeated": 0, "torn_cells": 57, "short_lines": 78, "detached_marks": 0, "torn_rows": 0, "reversed_bad_pages": 80, "reversed_order_breaks": 893, "truth": "34028ebab5fca1ef"},
   "NIST.FIPS.203.pdf": {"pages": 56, "blocks": 763, "bad_pages": 26, "broken": 101, "order_breaks": 5, "repeated": 0, "torn_cells": 4, "short_lines": 96, "detached_marks": 83, "torn_rows": 0, "reversed_bad_pages": 56, "reversed_order_breaks": 707, "truth": "08e2227a97dd9098"},
   "PDF32000_2008.pdf": {"short_lines": 861, "detached_marks": 0, "torn_rows": 114}
  },
@@ -66,12 +66,12 @@
   "cv": {"": [20000, 6484]}
  },
  "page-errors": {
-  "tagged-geometry:p17.pdf": {"1": 3, "2": 2, "4": 2, "6": 3, "8": 1, "9": 21, "10": 12, "11": 3, "12": 4, "13": 7, "14": 18, "15": 16, "16": 4, "17": 14, "18": 12, "19": 6, "20": 10, "21": 2, "23": 8, "24": 1, "25": 8, "26": 3, "27": 5, "28": 13, "29": 8, "30": 2, "31": 2, "32": 9, "33": 2, "34": 2, "35": 6, "36": 1, "38": 3, "39": 15, "40": 1, "41": 8, "42": 9, "43": 3, "44": 4, "45": 1, "48": 3, "49": 9, "50": 4, "53": 17, "54": 6, "55": 2, "56": 5, "57": 7, "58": 10, "59": 2, "60": 11, "61": 3, "63": 5, "64": 1, "66": 11, "67": 2, "68": 4, "69": 2, "70": 5, "71": 11, "72": 13, "73": 9, "74": 3, "75": 1, "76": 1, "77": 1, "78": 3, "79": 5, "80": 8, "81": 13, "83": 16, "84": 11, "86": 1, "87": 9, "89": 22, "90": 1, "92": 19, "93": 7, "94": 9, "95": 19, "96": 2, "97": 4, "98": 1, "99": 22, "101": 19, "102": 12, "103": 12, "104": 9, "106": 10, "107": 3, "109": 1, "110": 9, "111": 18, "112": 10, "113": 4, "126": 7, "128": 7, "129": 8, "130": 2, "131": 18, "142": 22},
+  "tagged-geometry:p17.pdf": {"1": 3, "2": 2, "4": 2, "6": 3, "8": 1, "9": 21, "10": 12, "11": 3, "12": 4, "13": 7, "14": 18, "15": 16, "16": 4, "17": 14, "18": 12, "19": 6, "20": 10, "21": 2, "23": 8, "24": 1, "25": 8, "26": 3, "27": 5, "28": 13, "29": 8, "30": 2, "31": 2, "32": 9, "33": 2, "34": 2, "35": 6, "36": 1, "38": 3, "39": 15, "40": 1, "41": 8, "42": 9, "43": 3, "44": 4, "45": 1, "48": 3, "49": 9, "50": 4, "53": 17, "54": 6, "55": 2, "56": 5, "57": 7, "58": 10, "59": 2, "60": 9, "61": 3, "63": 5, "64": 1, "66": 7, "67": 2, "68": 4, "69": 2, "70": 5, "71": 11, "72": 13, "73": 9, "74": 3, "75": 1, "76": 1, "77": 1, "78": 3, "79": 5, "80": 8, "81": 13, "83": 16, "84": 11, "86": 1, "87": 9, "89": 22, "90": 1, "92": 19, "93": 7, "94": 9, "95": 19, "96": 2, "97": 2, "98": 1, "99": 22, "101": 19, "102": 12, "103": 12, "104": 9, "106": 10, "107": 3, "109": 1, "110": 9, "111": 18, "112": 10, "113": 4, "126": 7, "128": 7, "129": 8, "130": 2, "131": 18, "142": 22},
   "tagged-geometry:fw9--2024.pdf": {"1": 12, "3": 3, "4": 3, "5": 11},
   "tagged-geometry:f1040--2024.pdf": {"1": 25, "2": 11},
   "tagged-geometry:NIST.CSWP.29.pdf": {"1": 1, "2": 1, "9": 2, "13": 2, "29": 12, "30": 4},
-  "tagged-geometry:NIST.SP.800-63-3.pdf": {"3": 3, "38": 2},
-  "tagged-geometry:NIST.SP.800-63b.pdf": {"3": 12, "11": 5, "22": 13, "23": 10, "52": 10, "53": 6, "54": 6, "55": 11, "56": 6, "57": 15, "69": 1, "70": 1},
+  "tagged-geometry:NIST.SP.800-63-3.pdf": {"3": 3},
+  "tagged-geometry:NIST.SP.800-63b.pdf": {"3": 12, "11": 3, "22": 13, "23": 4, "52": 10, "53": 6, "54": 6, "55": 11, "56": 6, "57": 15, "69": 1, "70": 1},
   "tagged-geometry:NIST.FIPS.203.pdf": {"9": 3, "11": 2, "12": 2, "13": 2, "16": 1, "17": 2, "18": 7, "19": 12, "20": 10, "21": 1, "24": 1, "30": 6, "31": 4, "32": 2, "33": 3, "34": 1, "35": 1, "36": 6, "38": 11, "39": 15, "40": 5, "42": 1, "43": 1, "45": 3, "46": 7, "47": 1},
   "tagged-auto:p17.pdf": {"17": 1, "43": 1, "113": 2},
   "tagged-auto:NIST.SP.800-63b.pdf": {"22": 13, "56": 6, "57": 15},

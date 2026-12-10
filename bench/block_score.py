@@ -96,12 +96,36 @@ def cell_runs(window: str, cells: list[str] | None) -> bool:
     torn = [c for c in sq if len(c) >= MIN_CELL and c not in window]
     if not torn:
         return True
-    rest = window
-    for c in sorted((c for c in sq if c in window), key=len, reverse=True):
-        # a text found twice could be taken out of the wrong place
-        if rest.count(c) == 1:
-            rest = rest.replace(c, "", 1)
-    return all(c in rest for c in torn)
+    # take the whole cells out, longest first. A text found more than once
+    # ("na" of "N/A" is also in "uNAuthorized") is tried at each place, and
+    # the row is whole when some choice leaves every torn cell one run. The
+    # tries are bounded, so a long row of repeated short cells costs little.
+    whole = sorted((c for c in sq if c in window), key=len, reverse=True)
+    budget = [CELL_TRIES]
+
+    def take(rest: str, k: int) -> bool:
+        if all(c in rest for c in torn):
+            return True
+        if k == len(whole) or budget[0] <= 0:
+            return False
+        c = whole[k]
+        pos = rest.find(c)
+        if pos < 0:
+            return take(rest, k + 1)
+        many = rest.find(c, pos + 1) >= 0
+        while pos >= 0 and budget[0] > 0:
+            budget[0] -= 1
+            if take(rest[:pos] + rest[pos + len(c) :], k + 1):
+                return True
+            pos = rest.find(c, pos + 1)
+        # or left in, as before the search, when it is found more than once
+        return many and take(rest, k + 1)
+
+    return take(window, 0)
+
+
+# Ways cell_runs tries to take the whole cells out of one window.
+CELL_TRIES = 2000
 
 
 def page_score(blocks: list[str], out_text: str, artifact: str = "", rows: list | None = None) -> tuple[int, int, int, int]:
