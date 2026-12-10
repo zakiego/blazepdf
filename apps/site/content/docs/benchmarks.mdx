@@ -33,7 +33,7 @@ The test files and the scoring come from [pdf-bench](https://pdf-bench.zakiego.c
 
 ## Reading order
 
-Each layout family is 20,000 generated pages, and the generator writes down the order a reader expects for each one. A page counts as wrong when any two pieces that belong together come out apart, when any text is missing or printed twice, or when two rows of a table, a form or a list, two cards, or a heading and the text under it run together on one line. The second column reads the same pages top to bottom, left to right, which is the floor any reader should beat. GitHub Actions, Linux x86_64 ([CI run 48413604984](https://github.com/zakiego/prasasti/actions/runs/48413604984)), both columns from that run.
+Each layout family is 20,000 generated pages, and the generator writes down the order a reader expects for each one. A page counts as wrong when any two pieces that belong together come out apart, when any text is missing or printed twice, or when two rows of a table, a form or a list, two cards, or a heading and the text under it run together on one line. Letters, invoices, bank statements, forms, government forms and contracts also draw lines on part of their pages, the way such documents do: a rule under a letterhead, a line under each row, the borders of a table or a box. Other pages of the same families draw none, and columns, papers, newsletters, CVs and slides draw lines that must change nothing, so a reader is only paid for lines that are there. The second column reads the same pages top to bottom, left to right, which is the floor any reader should beat. GitHub Actions, Linux x86_64 ([CI run 48413604984](https://github.com/zakiego/prasasti/actions/runs/48413604984)), both columns from that run.
 
 | Layout | What the page looks like | Pages with a mistake | Read top to bottom |
 |---|---|---|---|
@@ -55,7 +55,7 @@ Each layout family is 20,000 generated pages, and the generator writes down the 
 | Resume | A name banner, dated entries, a sidebar at the right off the main grid | 20.0% | 100% |
 | CV | One column of dated entries and a skills block in two columns | 32.4% | 67.3% |
 
-Real files with tags, where the author's own order is stored in the file. A block is a paragraph, heading or cell, scored when its text is long enough to appear only once on the page. It's broken when its text doesn't come out in one piece, it's an order break when the next block in the output isn't the next one in the tags, and it's repeated when it comes out twice. These numbers come from the same CI run. Lines of one or two characters and loose accents (accents with no letter before them) are counted from the output alone, and torn rows against the tags. All three are explained below the tables.
+Real files with tags, where the author's own order is stored in the file. A block is a paragraph, a heading or a whole table row, scored when its text is long enough to appear only once on the page. A row is whole when its cells come out one after the other, or when its lines come out together, line by line across the cells. It's broken when its text doesn't come out in one piece, it's an order break when the next block in the output isn't the next one in the tags, and it's repeated when it comes out twice. These numbers come from the same CI run. Lines of one or two characters and loose accents (accents with no letter before them) are counted from the output alone, and torn rows against the tags. All three are explained below the tables.
 
 NIST SP 800-63-3, NIST SP 800-63B and NIST FIPS 203 have tags that are wrong inside some blocks: a link tagged in front of the paragraph it ends, for example. Scored against their own tags, a reader that follows the tags would look perfect there. So they're scored against the same blocks with the text inside each block in the order the page draws it, which matches the printed page.
 
@@ -102,9 +102,10 @@ The check is what keeps the wrong tags out. Following the tags on every page (`o
 
 The default order checks every page's tags, which costs some time. On a Mac (Apple silicon, the CLI, medians of 25 runs), following the tags took 12.8% longer than reading by position on IRS Publication 17 with one thread and 23.4% longer with eight, 28.3% and 10.0% longer on PDF 32000, and 21.2% and 7.6% longer on NIST FIPS 203. `order="geometry"` skips the tags.
 
-Seven things to keep in mind when reading these numbers:
+Eight things to keep in mind when reading these numbers:
 
 - The generated pages are synthetic and weight every variant of a layout equally, so a percentage is not how often real documents go wrong.
+- A tagged table row is scored as one block since December 2026. Before, each cell was a block of its own, so a table read row by row with cells of several lines looked broken in every cell, and a table cut into columns looked fine.
 - Rows moved in December 2026 because the scoring changed, not prasasti. Some went up where it got stricter (every block ordered, every piece of text checked, rows and headings on their own lines). Others went down where a second right reading is now accepted, like a footnote read where it sits.
 - Where two orders are both fine, both are accepted. A row of boxes with a label over each value can be read box by box, or as all the labels, then all the values. A grid of short items, like cards or a block of skills, is the exception: it's scored column by column, because the [reading order](/docs/reading-order) page lists reading it across as a mistake.
 - Tags place a table or figure where the text mentions it, not where it sits on the page, so a reader that follows the page pays a few order breaks per table.

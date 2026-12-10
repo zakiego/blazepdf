@@ -50,6 +50,17 @@ Table cells with short values (names, numbers, prices) are narrow, so they never
 
 Cells that hold whole sentences are wide enough to look like columns. Those still read row by row when the cells on each row share a baseline and the rows are spaced further apart than lines of text, the way most tables are set.
 
+## Lines drawn on the page
+
+Forms, invoices and statements often draw lines: a rule under a letterhead, a line under each row of a form, the borders of a table or of a box. prasasti reads the straight lines drawn on a page and uses them where the position of the text can't decide.
+
+- A line across a gap, with text above and below it on both sides, means the two sides aren't columns there. A letterhead over a ruled table reads block by block, then the table row by row. A form with a line under each row keeps each label with its value.
+- A line in a gap that no other line crosses is the edge of a column, such as a boxed summary beside an address. When the text on both sides shares its baselines all along the line, it's the column line of a table, and the rows stay together.
+- A line in a gap that the lines of the rows cross is the border between the cells of a row, so each row stays on one line.
+- Inside a grid of lines, each row of the grid is read on its own.
+
+An underline under a heading or a word isn't taken for a line across the page, and a bar under a running header or over a footer doesn't stop the columns under it. Lines are only read on text that isn't turned.
+
 ## A date beside a heading
 
 A CV or a report often has a date or a value at the right end of a row, set apart by a wide gap: an employer on the left, the years on the right. The two sides share their baselines and the right side has one entry per heading, so prasasti reads them as rows, not as a second column. The date stays on the line of the heading it belongs to. The same goes for dates on the left of each entry, for a date with a place under it, and for short values of different widths set flush right on three or more rows. When the same page also has a block in two columns, such as a list of skills, the dates stay on their rows, also for an entry that comes after the block, and a block of three rows or more still reads one column after the other. A heading under the block comes after both of its columns when it is at least as large as the text of the block, sits closer to its own text than to the block, and has two or more lines of text close under it.
@@ -103,12 +114,12 @@ Some layouts can't be told apart from the position of the text alone, so they do
 - A note beside a paragraph that sits exactly on one of its baselines is read as part of that line.
 - One-line list items set in from the edge of a column, with a blank line between them and each on a baseline of the other column, can split both columns into pieces of a few lines.
 - Three or more short lines set flush right beside a block of text, such as an invoice number, a date and payment terms beside the address of a letterhead, are read as values on the rows of that block.
-- A letterhead set right above a table, with no full-width text between them, can be read across, or the first cell of the table's header row can come out before the right-hand block of the letterhead.
+- A letterhead set right above a table, with no full-width text and no line between them, can be read across, or the first cell of the table's header row can come out before the right-hand block of the letterhead.
 - A single entry with a date over a place looks the same as a letterhead when nothing sets it apart: no heading above it with extra space under the heading, no bullet under it that runs across the page, and no other entry on the page whose bullets do. The date and the place then come after the lines beside them. The same goes for two rows of labels and values right under a heading at the normal line spacing, which can come out as all the labels, then all the values.
 - Two or more columns of short one-line items, a few words each and more than two and a half times the font size apart, can have their columns read across. So can three columns of cards of two lines.
 - Two rows of two columns under a heading, such as a short list of skills at the end of a page, are read across, one row at a time.
 - Entries with three rows of long values beside their labels, such as a name, a role and a team on the left and a date, a place and a contract at the right, can come out as all the labels, then all the values.
-- Pairs of a label and a value on each row of a form, as close as lines of text, can come out as all the labels, then all the values.
+- Pairs of a label and a value on each row of a form, as close as lines of text and with no line under each row, can come out as all the labels, then all the values.
 - Entries made of a heading and a single line under it, with a date beside each heading, can lose their dates to the end of the page when the entries follow each other closely (dates closer than two and a half times the font size). Dates of clearly different widths set flush right still stay on their rows.
 - A line centred over three or more columns, such as a byline or an affiliation, comes out after the first column when it sits less than twice the font size above the columns. A footer that runs under some of the columns but not all of them can also come out between the columns.
 - The last paragraph of the left column, one or two lines after a blank line, can be taken for a heading and come out after the right column when full-width text follows close under it.
@@ -116,6 +127,16 @@ Some layouts can't be told apart from the position of the text alone, so they do
 - A heading under a block in two columns comes out before the right column when it is smaller than the text of the block, sits closer to the block than to its own text, or has a single line or widely spaced table rows under it.
 - Two signature blocks side by side, three short lines each with room for the signature, are read across, one line of each block at a time.
 - Author blocks over two columns that start flush with the left edge of each column, or sit less than twice the font size above the columns, can put the second author after the whole left column.
+
+Lines drawn on the page don't help with everything:
+
+- Shaded cells, striped rows and filled header bands aren't read as separators, and a white line on a shaded table isn't seen.
+- A table with a line under its header row only reads as it would with no lines.
+- A line under each value of a form doesn't say which label goes with which value.
+- A row of a grid with a cell of several lines is read line by line across its cells, not cell by cell.
+- A grid narrower than the text above and below it doesn't get its rows read one by one, so its cells of several lines can mix.
+- A letterhead with a line under it, beside an address and a summary that aren't boxed, can still be read across.
+- Lines on a skewed or turned page, and borders drawn by form fields instead of the page itself, aren't read.
 
 ## How well it works
 
