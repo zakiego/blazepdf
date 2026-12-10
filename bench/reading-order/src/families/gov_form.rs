@@ -8,6 +8,8 @@ pub fn generate(rng: &mut Rng) -> Page {
 }
 
 fn gen_gov(rng: &mut Rng) -> Gen5 {
+    let mut st = style_rng(rng);
+    let ruled = st.below(5) != 0;
     let mut g = Gen5::new();
     let sections = 2 + rng.below(3);
     let bottom_mode = rng.below(3);
@@ -24,6 +26,9 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
     g.g.c(b, "TJ", 40 + rng.below(30), 306.0, 742.0, 8.0, false);
     g.g.r(c, "OM", 16, 572.0, 760.0, 7.0, false);
     g.g.r(c, "YR", 0, 572.0, 740.0, 20.0, false);
+    if ruled {
+        hrule(&mut g.g.p, 40.0, 572.0, 728.0);
+    }
     let mut y = 712.0f32;
     let mut first: Option<String> = None;
     let mut prev_row: Option<String> = None;
@@ -113,6 +118,18 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
                         &[0.7, 0.3],
                     ],
                 );
+                if ruled {
+                    // the boxes of the row: a rule over and under it, and one between two boxes
+                    let (top, bottom) = (y + 8.0, y + 8.0 - box_h);
+                    hrule(&mut g.g.p, 40.0, 572.0, top);
+                    hrule(&mut g.g.p, 40.0, 572.0, bottom);
+                    let mut bx = 40.0f32;
+                    vrule(&mut g.g.p, bx, bottom, top);
+                    for &f in pat {
+                        bx += 532.0 * f;
+                        vrule(&mut g.g.p, bx, bottom, top);
+                    }
+                }
                 let mut x = 40.0f32;
                 let mut group = Vec::new();
                 let (mut labels, mut values) = (Vec::new(), Vec::new());
@@ -163,6 +180,10 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
                 g.g.l(lc, &format!("u{n}"), 0, 40.0, y, 9.0, NL);
                 g.g.l(lc, &format!("t{n}"), 20 + rng.below(58), 64.0, y, 9.0, true);
                 g.g.l(lc, &format!("r{n}"), 0, 474.0, y, 7.0, true);
+                if ruled {
+                    // the entry line of the amount
+                    hrule(&mut g.g.p, 486.0, 572.0, y - 2.5);
+                }
                 if rng.below(3) != 0 {
                     g.g.r(lc, &format!("a{n}"), 6 + rng.below(4), 568.0, y, 9.0, true);
                     line.push(format!("a{n}"));
@@ -257,6 +278,9 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
         g.g.desc.push_str(" (no room for the footer)");
     }
     if footer && lowest >= 48.0 {
+        if ruled && lowest >= 56.0 {
+            hrule(&mut g.g.p, 40.0, 572.0, 46.0);
+        }
         let f = g.g.chain();
         g.g.l(f, "FA", 52, 40.0, 36.0, 7.0, false);
         g.g.c(f, "FB", 15, 330.0, 36.0, 7.0, true);
@@ -270,5 +294,6 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
             g.g.apart(end, "FA");
         }
     }
+    rules_desc(&mut g.g.desc, if ruled { "ruled" } else { "none" });
     g
 }

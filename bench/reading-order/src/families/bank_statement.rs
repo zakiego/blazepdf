@@ -8,6 +8,10 @@ pub fn generate(rng: &mut Rng) -> Page {
 }
 
 fn gen_bank(rng: &mut Rng) -> Gen5 {
+    let mut st = style_rng(rng);
+    let style = table_style(&mut st);
+    let sum_box = st.below(10) < 4;
+    let head_rule = st.below(10) < 3;
     let mut g = Gen5::new();
     let size = pick(rng, &[9.0f32, 10.0]);
     let pitch = (size * 1.3 * 2.0).round() / 2.0;
@@ -30,6 +34,7 @@ fn gen_bank(rng: &mut Rng) -> Gen5 {
             "wide"
         }
     );
+    let rules = format!("{}{}{}", TABLE_STYLES[style], if sum_box { "+box" } else { "" }, if head_rule { "+head" } else { "" });
     g.g.desc = format!("size {size} addr {n_addr} cust {n_cust} sum {n_sum} offset {sum_offset} head {sum_head} msg {msg} rows {rows} row_pitch {row_pitch} gap {gap:.1}");
     // bank name and address at the left, statement title at the right
     g.g.l(0, "BK", 12 + rng.below(10), 50.0, 780.0, 16.0, false);
@@ -63,6 +68,14 @@ fn gen_bank(rng: &mut Rng) -> Gen5 {
     }
     let sm = g.g.chain();
     let mut sy = y - pitch * sum_offset as f32;
+    if head_rule {
+        hrule(&mut g.g.p, 50.0, 561.0, 742.0 - 10.0 * n_addr.saturating_sub(1) as f32 - 5.0);
+    }
+    if sum_box {
+        let top = sy + if sum_head { pitch * 1.3 + size + 1.0 } else { size * 0.8 } + 3.0;
+        let bottom = sy - pitch * (n_sum as f32 - 1.0) - 0.4 * size;
+        boxrule(&mut g.g.p, 334.0, bottom, 567.0, top);
+    }
     if sum_head {
         g.g.l(sm, "SM", 14, 340.0, sy + pitch * 1.3, size + 1.0, false);
     }
@@ -110,6 +123,7 @@ fn gen_bank(rng: &mut Rng) -> Gen5 {
         y -= pitch * rng.range(0.5, 2.0);
     }
     // the table: every row on a new line
+    let table_top = y;
     g.g.l(rest, "Hd", 4, 50.0, y, size, NL);
     g.g.l(rest, "He", 11, 120.0, y, size, true);
     g.g.r(rest, "Hf", 5, 420.0, y, size, true);
@@ -155,6 +169,22 @@ fn gen_bank(rng: &mut Rng) -> Gen5 {
         }
         y -= row_pitch;
     }
+    {
+        // one rule per printed row: a row with a second line has its rule under that line
+        let mut ys: Vec<f32> = g.g.p.runs.iter().map(|r| r.y0).filter(|&v| v <= table_top + 0.01 && v >= y - 0.01).collect();
+        ys.push(y);
+        ys.sort_by(|a, b| b.total_cmp(a));
+        // the lowest baseline of each printed row
+        let mut low: Vec<f32> = Vec::new();
+        for v in ys {
+            match low.last_mut() {
+                Some(l) if *l - v < row_pitch - 0.01 => *l = v,
+                _ => low.push(v),
+            }
+        }
+        let ys = low;
+        table_rules(&mut g.g.p, style, 46.0, 565.0, &ys, row_pitch, &[112.0, 358.0, 427.0, 497.0]);
+    }
     g.g.l(rest, "CB", 15, 120.0, y, size, NL);
     g.g.r(rest, "CZ", 9, 561.0, y, size, true);
     // footer
@@ -181,5 +211,6 @@ fn gen_bank(rng: &mut Rng) -> Gen5 {
     g.order("BK", "SL0");
     // the statement title and period sit above the summary: before it
     g.order("SP", if sum_head { "SM" } else { "SL0" });
+    rules_desc(&mut g.g.desc, &rules);
     g
 }

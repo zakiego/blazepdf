@@ -14,6 +14,14 @@ pub fn generate(rng: &mut Rng) -> Page {
 }
 
 fn gen_form(rng: &mut Rng) -> Page {
+    let mut st = style_rng(rng);
+    // 0 none, 1 a line under each value, 2 a line under each row, 3 boxes
+    let style = match st.below(20) {
+        0..=6 => 0,
+        7..=13 => 1,
+        14..=16 => 2,
+        _ => 3,
+    };
     let mut g = GenPage::new();
     let size = pick(rng, &[9.0f32, 10.0, 10.0, 11.0]);
     let pitch = (size * pick(rng, &[1.3f32, 1.5, 1.8, 2.2]) * 2.0).round() / 2.0;
@@ -101,6 +109,7 @@ fn gen_form(rng: &mut Rng) -> Page {
                     }
                     let vc = 5 + rng.below(40);
                     g.l(hc, &format!("V{n}"), vc, tab, y, size, true);
+                    let row_top = y + 0.7 * pitch;
                     // a value that wraps (an address)
                     if rng.below(6) == 0 {
                         for w in 0..1 + rng.below(2) {
@@ -115,6 +124,18 @@ fn gen_form(rng: &mut Rng) -> Page {
                                 false,
                             );
                         }
+                    }
+                    match style {
+                        1 => hrule(&mut g.p, tab - 2.0, 561.0, y - 0.25 * size),
+                        2 => hrule(&mut g.p, 50.0, 561.0, y - 0.3 * pitch),
+                        3 => {
+                            hrule(&mut g.p, 46.0, 565.0, row_top);
+                            hrule(&mut g.p, 46.0, 565.0, y - 0.3 * pitch);
+                            for x in [46.0, tab - 6.0, 565.0] {
+                                vrule(&mut g.p, x, y - 0.3 * pitch, row_top);
+                            }
+                        }
+                        _ => {}
                     }
                     y -= pitch;
                 }
@@ -142,6 +163,12 @@ fn gen_form(rng: &mut Rng) -> Page {
                             if k == 0 { NL } else { Join::Any },
                         );
                         g.l(hc, &format!("V{n}"), 5 + rng.below(22), *vx, y, size, true);
+                        if style == 1 || style == 3 {
+                            hrule(&mut g.p, *vx - 2.0, *vx + 141.0, y - 0.25 * size);
+                        }
+                    }
+                    if style == 2 {
+                        hrule(&mut g.p, 50.0, 561.0, y - 0.3 * pitch);
                     }
                     y -= pitch;
                 }
@@ -158,6 +185,24 @@ fn gen_form(rng: &mut Rng) -> Page {
                 for _ in 0..rows.div_ceil(2) {
                     if y - size * 1.25 < floor {
                         break;
+                    }
+                    let (top, bottom) = (y + size, y - size * 1.25 - 0.3 * size);
+                    match style {
+                        1 => {
+                            for (k, &x) in xs.iter().enumerate() {
+                                let end = xs.get(k + 1).map_or(561.0, |n| n - 14.0);
+                                hrule(&mut g.p, x - 2.0, end, bottom);
+                            }
+                        }
+                        2 => hrule(&mut g.p, 50.0, 561.0, bottom),
+                        3 => {
+                            hrule(&mut g.p, 44.0, 565.0, top);
+                            hrule(&mut g.p, 44.0, 565.0, bottom);
+                            for &x in xs.iter().chain([571.0].iter()) {
+                                vrule(&mut g.p, x - 6.0, bottom, top);
+                            }
+                        }
+                        _ => {}
                     }
                     let mut row = Vec::new();
                     for &x in &xs {
@@ -274,6 +319,7 @@ fn gen_form(rng: &mut Rng) -> Page {
             apart: g.apart.clone(),
         }
     });
+    rules_desc(&mut g.desc, ["none", "value-lines", "row-lines", "boxes"][style]);
     let mut page: Page = g.into();
     page.truths.extend(alt);
     page

@@ -8,6 +8,16 @@ pub fn generate(rng: &mut Rng) -> Page {
 }
 
 fn gen_legal(rng: &mut Rng) -> Gen5 {
+    // the definitions table: none, a rule under each row, or a grid, in the
+    // shares of a table of items (header, three rules and rows are row
+    // rules here: the table has no header row)
+    let mut st = style_rng(rng);
+    let def_style = match table_style(&mut st) {
+        0 => 0,
+        1..=3 => 1,
+        _ => 2,
+    };
+    let mut def_rules = "none";
     let mut g = Gen5::new();
     let size = pick(rng, &[10.0f32, 11.0, 12.0]);
     let pitch = (size * pick(rng, &[1.2f32, 1.35, 1.5]) * 2.0).round() / 2.0;
@@ -95,7 +105,10 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
                     let dx = tx + size * pick(rng, &[11.0f32, 13.0, 15.0]);
                     let dchars = ((561.0 - dx) / cw) as usize;
                     let row_gap = pick(rng, &[0.0f32, 0.5]);
+                    // (first, last) baseline of each row
+                    let mut def_rows: Vec<(f32, f32)> = Vec::new();
                     for k in 0..3 + rng.below(4) {
+                        def_rows.push((y, y));
                         g.g.l(0, &format!("D{c}x{k}"), 8 + rng.below(10), tx, y, size, NL);
                         let wraps = rng.below(3);
                         for w in 0..=wraps {
@@ -106,9 +119,27 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
                                 g.g.l(0, &key, 12 + rng.below(dchars - 14), dx, y, size, w == 0);
                             }
                             last_body = key;
+                            if let Some(r) = def_rows.last_mut() {
+                                r.1 = y;
+                            }
                             y -= pitch;
                         }
                         y -= pitch * row_gap;
+                    }
+                    if def_style > 0 {
+                        def_rules = ["none", "rows", "grid"][def_style];
+                        let (x0, x1) = (tx - 4.0, 565.0);
+                        let top = def_rows[0].0 + 0.7 * pitch;
+                        let bottom = def_rows[def_rows.len() - 1].1 - 0.3 * pitch;
+                        hrule(&mut g.g.p, x0, x1, top);
+                        for &(_, last) in &def_rows {
+                            hrule(&mut g.g.p, x0, x1, last - 0.3 * pitch);
+                        }
+                        if def_style == 2 {
+                            for x in [x0, dx - 6.0, x1] {
+                                vrule(&mut g.g.p, x, bottom, top);
+                            }
+                        }
                     }
                     y -= pitch * para_gap;
                     continue;
@@ -326,5 +357,6 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
         }
         _ => {}
     }
+    rules_desc(&mut g.g.desc, &format!("defs-{def_rules}"));
     g
 }

@@ -125,6 +125,118 @@ pub fn turned(p: &mut PageRuns, t: &str, x: f32, y: f32, size: f32, deg: f32) {
     push(p, t, x, y, x + w * c, y + w * s, size);
 }
 
+/// Where a page's description says how its rules are drawn: the rest of
+/// the description comes before it, as it was before rules were drawn.
+pub const RULES_DESC: &str = " | rules ";
+
+/// Append the rule style to a page's description, last.
+pub fn rules_desc(desc: &mut String, style: &str) {
+    desc.push_str(RULES_DESC);
+    desc.push_str(style);
+}
+
+/// The rule style of a page, drawn from a second stream so the page's text
+/// is what it was before rules were drawn: the family's generator state,
+/// mixed, and the main stream left where it was.
+pub fn style_rng(rng: &Rng) -> Rng {
+    let mut r = Rng(rng.0 ^ 0xA5A5_5A5A_1234_4321);
+    r.next();
+    r
+}
+
+pub fn hrule(p: &mut PageRuns, x0: f32, x1: f32, y: f32) {
+    p.rules.push(Rule {
+        x0: x0.min(x1),
+        y0: y,
+        x1: x0.max(x1),
+        y1: y,
+    });
+}
+
+pub fn vrule(p: &mut PageRuns, x: f32, y0: f32, y1: f32) {
+    p.rules.push(Rule {
+        x0: x,
+        y0: y0.min(y1),
+        x1: x,
+        y1: y0.max(y1),
+    });
+}
+
+pub fn boxrule(p: &mut PageRuns, x0: f32, y0: f32, x1: f32, y1: f32) {
+    hrule(p, x0, x1, y0);
+    hrule(p, x0, x1, y1);
+    vrule(p, x0, y0, y1);
+    vrule(p, x1, y0, y1);
+}
+
+/// The rules as the library gives them from a PDF of the page: clipped to
+/// the page, sorted, those that continue each other on one line joined.
+pub fn merge_rules(p: &mut PageRuns) {
+    let raw = std::mem::take(&mut p.rules);
+    p.rules = prasasti_pdf::text::merge_rules(raw, &[0.0, 0.0, 612.0, 792.0]);
+}
+
+/// Table styles: none, a rule under the header row, rules over and under
+/// the header row and under the last row, a rule under every row, a full
+/// grid, and vertical rules only (the column lines of a grid with no rule
+/// across a row).
+pub const TABLE_STYLES: [&str; 6] = ["none", "header", "three", "rows", "grid", "columns"];
+
+/// A table style: none 30%, header 25%, three rules 20%, a rule under every
+/// row 15%, a grid 10% (half of it vertical rules only).
+pub fn table_style(st: &mut Rng) -> usize {
+    match st.below(20) {
+        0..=5 => 0,
+        6..=10 => 1,
+        11..=14 => 2,
+        15..=17 => 3,
+        _ => {
+            if st.below(2) == 0 {
+                4
+            } else {
+                5
+            }
+        }
+    }
+}
+
+/// The rules of a table of items in `style` (TABLE_STYLES). `rows` are the
+/// lowest baselines of the printed rows top to bottom, the header row first
+/// (a row with a second line has its rule under that line); `cols` the inner
+/// column boundaries.
+pub fn table_rules(p: &mut PageRuns, style: usize, x0: f32, x1: f32, rows: &[f32], pitch: f32, cols: &[f32]) {
+    if style == 0 || rows.is_empty() {
+        return;
+    }
+    let under = |y: f32| y - 0.3 * pitch;
+    let top = rows[0] + 0.7 * pitch;
+    let bottom = under(rows[rows.len() - 1]);
+    match style {
+        1 => hrule(p, x0, x1, under(rows[0])),
+        2 => {
+            hrule(p, x0, x1, top);
+            hrule(p, x0, x1, under(rows[0]));
+            hrule(p, x0, x1, bottom);
+        }
+        5 => {
+            for &x in [x0].iter().chain(cols).chain([x1].iter()) {
+                vrule(p, x, bottom, top);
+            }
+        }
+        _ => {
+            hrule(p, x0, x1, top);
+            for &y in rows {
+                hrule(p, x0, x1, under(y));
+            }
+            if style == 4 {
+                for &x in [x0].iter().chain(cols).chain([x1].iter()) {
+                    vrule(p, x, bottom, top);
+                }
+            }
+        }
+    }
+}
+
 pub const W: &str =
     "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp";
 

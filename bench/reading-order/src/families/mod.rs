@@ -35,6 +35,7 @@ impl Family {
     /// The next page of the family, with the shared line rules.
     pub fn generate(&self, rng: &mut Rng) -> Page {
         let mut p = (self.draw)(rng);
+        crate::page::merge_rules(&mut p.runs);
         p.derive_line_rules();
         p
     }
@@ -901,5 +902,71 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod rule_tests {
+    use super::*;
+    use crate::page::Fnv;
+
+    /// Pages per family the tests below look at.
+    const PAGES: usize = 400;
+
+    fn family(id: &str) -> &'static Family {
+        FAMILIES.iter().find(|f| f.id == id).unwrap()
+    }
+
+    /// The fingerprint of a family's first pages with the drawn rules taken
+    /// off (their lines and the rule style in the description).
+    fn without_rules(f: &Family) -> u64 {
+        let mut rng = Rng(f.seed);
+        let mut h = Fnv::default();
+        let mut buf = String::new();
+        for _ in 0..PAGES {
+            let mut p = f.generate(&mut rng);
+            p.runs.rules.clear();
+            if let Some(i) = p.desc.find(crate::page::RULES_DESC) {
+                p.desc.truncate(i);
+            }
+            p.fingerprint(&mut buf);
+            h.write(buf.as_bytes());
+        }
+        h.0
+    }
+
+    /// Every generated page's rules are what the library's merge gives for
+    /// them, so a page holds the rules a PDF of it would give.
+    #[test]
+    fn generated_rules_are_merged_as_the_library_merges() {
+        for f in FAMILIES {
+            let mut rng = Rng(f.seed);
+            let mut ruled = 0;
+            for i in 0..PAGES {
+                let p = f.generate(&mut rng);
+                let again = prasasti_pdf::text::merge_rules(p.runs.rules.clone(), &[0.0, 0.0, 612.0, 792.0]);
+                assert_eq!(again, p.runs.rules, "{} page {i}", f.id);
+                ruled += !p.runs.rules.is_empty() as usize;
+            }
+            let drawn = ["letter", "form", "invoice", "bank-statement", "gov-form", "contract"].contains(&f.id);
+            assert_eq!(ruled > 0, drawn, "{}: {ruled} of {PAGES} pages have rules", f.id);
+        }
+    }
+
+    /// Drawing rules takes nothing from a family's main random stream: with
+    /// the rules taken off, every page is the page it was before rules were
+    /// drawn (fingerprints recorded before the generators drew any).
+    #[test]
+    fn rules_leave_the_pages_as_they_were() {
+        let before: &[(&str, u64)] = &[
+            ("letter", 0xf9813afdd6eb9f82),
+            ("form", 0x0cff55ea706f0eee),
+            ("invoice", 0x117f5b99bbfa0d25),
+            ("bank-statement", 0x7c110e25e6bb9bf1),
+            ("gov-form", 0x4c7d4b87751824ce),
+            ("contract", 0xe55be096e9d842c8),
+        ];
+        let got: Vec<(&str, u64)> = before.iter().map(|(id, _)| (*id, without_rules(family(id)))).collect();
+        assert_eq!(got, before);
     }
 }
