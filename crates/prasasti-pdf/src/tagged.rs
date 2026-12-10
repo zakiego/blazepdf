@@ -668,11 +668,12 @@ impl Whole {
         let sub = PageRuns {
             text: std::mem::take(&mut page.text),
             runs: pieces.iter().map(|p| p.run).collect(),
-            rules: Vec::new(),
+            rules: std::mem::take(&mut page.rules),
             marks: Vec::new(),
         };
         let (text, spans) = layout::layout_spans(&sub);
         page.text = sub.text;
+        page.rules = sub.rules;
         let mut at = vec![u32::MAX; pieces.len()];
         let mut end = vec![0; pieces.len()];
         for sp in spans {
