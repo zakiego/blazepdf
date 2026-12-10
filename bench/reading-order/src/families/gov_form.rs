@@ -281,6 +281,13 @@ fn gen_gov(rng: &mut Rng) -> Gen5 {
         if ruled && lowest >= 56.0 {
             hrule(&mut g.g.p, 40.0, 572.0, 46.0);
         }
+        if ruled {
+            // the boxes of a low row end over the footer, not through it
+            for q in g.g.p.rules.iter_mut() {
+                q.y0 = q.y0.max(44.0);
+                q.y1 = q.y1.max(44.0);
+            }
+        }
         let f = g.g.chain();
         g.g.l(f, "FA", 52, 40.0, 36.0, 7.0, false);
         g.g.c(f, "FB", 15, 330.0, 36.0, 7.0, true);

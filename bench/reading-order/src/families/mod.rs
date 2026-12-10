@@ -988,3 +988,43 @@ mod rule_tests {
         assert_eq!(got, before);
     }
 }
+
+#[cfg(test)]
+mod rule_place_tests {
+    use super::*;
+
+    /// A drawn rule never runs through the letters of a line: a horizontal
+    /// rule between a run's baseline and the top of its small letters, or a
+    /// vertical rule across a run, is a rule no document would print.
+    #[test]
+    fn rules_cut_through_no_text() {
+        let mut failures = Vec::new();
+        for f in FAMILIES {
+            let mut rng = Rng(f.seed);
+            let mut hit = 0;
+            let mut first = None;
+            for i in 0..2000 {
+                let p = f.generate(&mut rng);
+                let cuts = p.runs.rules.iter().any(|q| {
+                    p.runs.runs.iter().filter(|r| r.y0 == r.y1).any(|r| {
+                        let (x0, x1) = (r.x0.min(r.x1), r.x0.max(r.x1));
+                        if q.y0 == q.y1 {
+                            q.x0 < x1 - 0.5 && q.x1 > x0 + 0.5 && q.y0 > r.y0 + 0.05 * r.size && q.y0 < r.y0 + 0.7 * r.size
+                        } else {
+                            let mid = r.y0 + 0.35 * r.size;
+                            q.x0 > x0 + 0.5 && q.x0 < x1 - 0.5 && q.y0 < mid && q.y1 > mid
+                        }
+                    })
+                });
+                if cuts {
+                    hit += 1;
+                    first.get_or_insert(i);
+                }
+            }
+            if hit > 0 {
+                failures.push(format!("{}: {hit} pages, first page {}", f.id, first.unwrap()));
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+}

@@ -34,7 +34,6 @@ fn gen_bank(rng: &mut Rng) -> Gen5 {
             "wide"
         }
     );
-    let rules = format!("{}{}{}", TABLE_STYLES[style], if sum_box { "+box" } else { "" }, if head_rule { "+head" } else { "" });
     g.g.desc = format!("size {size} addr {n_addr} cust {n_cust} sum {n_sum} offset {sum_offset} head {sum_head} msg {msg} rows {rows} row_pitch {row_pitch} gap {gap:.1}");
     // bank name and address at the left, statement title at the right
     g.g.l(0, "BK", 12 + rng.below(10), 50.0, 780.0, 16.0, false);
@@ -53,6 +52,7 @@ fn gen_bank(rng: &mut Rng) -> Gen5 {
     g.g.r(st, "ST", 16 + rng.below(8), 561.0, 780.0, 14.0, false);
     g.g.r(st, "SP", 11, 561.0, 766.0, 9.0, false);
     // customer address at the left, account summary at the right
+    let n_head = g.g.p.runs.len();
     let mut y = 720.0f32;
     let cu = g.g.chain();
     for i in 0..n_cust {
@@ -68,13 +68,19 @@ fn gen_bank(rng: &mut Rng) -> Gen5 {
     }
     let sm = g.g.chain();
     let mut sy = y - pitch * sum_offset as f32;
-    if head_rule {
-        hrule(&mut g.g.p, 50.0, 561.0, 742.0 - 10.0 * n_addr.saturating_sub(1) as f32 - 5.0);
-    }
+    let mut body_top = (y + 0.8 * size).max(sy + if sum_head { pitch * 1.3 + 0.8 * (size + 1.0) } else { 0.8 * size });
     if sum_box {
         let top = sy + if sum_head { pitch * 1.3 + size + 1.0 } else { size * 0.8 } + 3.0;
         let bottom = sy - pitch * (n_sum as f32 - 1.0) - 0.4 * size;
         boxrule(&mut g.g.p, 334.0, bottom, 567.0, top);
+        body_top = body_top.max(top);
+    }
+    // the rule under the bank's header sits in the gap between the header and
+    // what is under it; a gap too small for a rule apart from the box has none
+    let head_bottom = g.g.p.runs[..n_head].iter().map(|r| r.y0 - 0.25 * r.size).fold(f32::MAX, f32::min);
+    let head_rule = head_rule && head_bottom - body_top >= 3.0;
+    if head_rule {
+        hrule(&mut g.g.p, 50.0, 561.0, (head_bottom + body_top) / 2.0);
     }
     if sum_head {
         g.g.l(sm, "SM", 14, 340.0, sy + pitch * 1.3, size + 1.0, false);
@@ -211,6 +217,7 @@ fn gen_bank(rng: &mut Rng) -> Gen5 {
     g.order("BK", "SL0");
     // the statement title and period sit above the summary: before it
     g.order("SP", if sum_head { "SM" } else { "SL0" });
+    let rules = format!("{}{}{}", TABLE_STYLES[style], if sum_box { "+box" } else { "" }, if head_rule { "+head" } else { "" });
     rules_desc(&mut g.g.desc, &rules);
     g
 }

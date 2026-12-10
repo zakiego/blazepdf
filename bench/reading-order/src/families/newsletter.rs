@@ -181,8 +181,11 @@ fn gen_news(rng: &mut Rng) -> GenPage {
             }
         }
         low = low.min(sy);
-        if side_box {
-            boxrule(&mut g.p, x0s[ncols - 1] + 2.0, sy + 0.4 * sp, x0s[ncols - 1] + colw + 2.0, sb_top);
+        // no box where a headline across the columns runs into the sidebar's column
+        let (bx0, by0, bx1) = (x0s[ncols - 1] + 2.0, sy + 0.4 * sp, x0s[ncols - 1] + colw + 2.0);
+        let crossed = g.p.runs.iter().any(|r| r.x0 < bx0 && r.x1 > bx0 && r.y0 + 0.8 * r.size > by0 && r.y0 - 0.25 * r.size < sb_top);
+        if side_box && !crossed {
+            boxrule(&mut g.p, bx0, by0, bx1, sb_top);
             parts.push("sidebar-box");
         }
     }
