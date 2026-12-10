@@ -12,6 +12,11 @@ fn gen_bank(rng: &mut Rng) -> Gen5 {
     let style = table_style(&mut st);
     let sum_box = st.below(10) < 4;
     let head_rule = st.below(10) < 3;
+    // a decoy (review-3-1 finding 6), drawn after the others: on a table
+    // with no other rules, a box round one column (the money paid out) 10%.
+    // Every line on both sides of the box shares its baseline: a table, not
+    // a column beside a block.
+    let boxed_col = st.below(10) == 0;
     let mut g = Gen5::new();
     let size = pick(rng, &[9.0f32, 10.0]);
     let pitch = (size * 1.3 * 2.0).round() / 2.0;
@@ -190,6 +195,9 @@ fn gen_bank(rng: &mut Rng) -> Gen5 {
         }
         let ys = low;
         table_rules(&mut g.g.p, style, 46.0, 565.0, &ys, row_pitch, &[112.0, 358.0, 427.0, 497.0]);
+        if style == 0 && boxed_col {
+            boxrule(&mut g.g.p, 358.0, ys[ys.len() - 1] - 0.3 * row_pitch, 427.0, ys[0] + 0.7 * row_pitch);
+        }
     }
     g.g.l(rest, "CB", 15, 120.0, y, size, NL);
     g.g.r(rest, "CZ", 9, 561.0, y, size, true);
@@ -217,7 +225,8 @@ fn gen_bank(rng: &mut Rng) -> Gen5 {
     g.order("BK", "SL0");
     // the statement title and period sit above the summary: before it
     g.order("SP", if sum_head { "SM" } else { "SL0" });
-    let rules = format!("{}{}{}", TABLE_STYLES[style], if sum_box { "+box" } else { "" }, if head_rule { "+head" } else { "" });
+    let table = if style == 0 && boxed_col { "boxed-column" } else { TABLE_STYLES[style] };
+    let rules = format!("{}{}{}", table, if sum_box { "+box" } else { "" }, if head_rule { "+head" } else { "" });
     rules_desc(&mut g.g.desc, &rules);
     g
 }

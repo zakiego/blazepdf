@@ -8,14 +8,17 @@ pub fn generate(rng: &mut Rng) -> Page {
 }
 
 fn gen_legal(rng: &mut Rng) -> Gen5 {
-    // the definitions table: none, a rule under each row, or a grid, in the
-    // shares of a table of items (header, three rules and rows are row
-    // rules here: the table has no header row)
+    // the definitions table: none, a rule under each row, a grid, or one
+    // vertical rule between the terms and their definitions and no rule
+    // across (review-3-1 finding 6), in the shares of a table of items
+    // (header, three rules and rows are row rules here: the table has no
+    // header row)
     let mut st = style_rng(rng);
     let def_style = match table_style(&mut st) {
         0 => 0,
         1..=3 => 1,
-        _ => 2,
+        4 => 2,
+        _ => 3,
     };
     let mut def_rules = "none";
     // a line to sign on in each signature block 50%, an underline under the
@@ -136,7 +139,12 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
                         }
                         y -= pitch * row_gap;
                     }
-                    if def_style > 0 {
+                    if def_style == 3 {
+                        def_rules = "columns";
+                        let top = def_rows[0].0 + 0.7 * pitch;
+                        let bottom = def_rows[def_rows.len() - 1].1 - 0.3 * pitch;
+                        vrule(&mut g.g.p, dx - 6.0, bottom, top);
+                    } else if def_style > 0 {
                         def_rules = ["none", "rows", "grid"][def_style];
                         let (x0, x1) = (tx - 4.0, 565.0);
                         let top = def_rows[0].0 + 0.7 * pitch;
@@ -375,7 +383,12 @@ fn gen_legal(rng: &mut Rng) -> Gen5 {
         }
         _ => {}
     }
-    parts.insert(0, if def_rules == "none" { "defs-none" } else if def_rules == "rows" { "defs-rows" } else { "defs-grid" });
+    parts.insert(0, match def_rules {
+        "none" => "defs-none",
+        "rows" => "defs-rows",
+        "columns" => "defs-columns",
+        _ => "defs-grid",
+    });
     rules_desc(&mut g.g.desc, &parts.join("+"));
     g
 }

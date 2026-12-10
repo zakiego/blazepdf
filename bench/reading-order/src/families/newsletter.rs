@@ -10,10 +10,17 @@ pub fn generate(rng: &mut Rng) -> Page {
 fn gen_news(rng: &mut Rng) -> GenPage {
     // rules: vertical rules between the columns 30% (broken at a headline
     // across them), a rule under the masthead 40%, a box around the sidebar
-    // 50%, an underline under the headline 20% (none beside a sidebar)
+    // 50%, an underline under the headline 20% (none beside a sidebar).
+    // Decoys (review-3-1 finding 6), drawn after the others so those stay:
+    // column rules that hang from the masthead rule 20% ("hang"), and with a
+    // headline a rule across the columns under it that the column rules of
+    // the story under it hang from 20% ("story-rule"). A rule that meets a
+    // column rule at its end says nothing about rows.
     let mut st = style_rng(rng);
     let (columns, mast_rule, side_box, underline) =
         (st.below(10) < 3, st.below(10) < 4, st.below(2) == 0, st.below(5) == 0);
+    let (hang, story_rule) = (st.below(5) == 0, st.below(5) == 0);
+    let mut story_y: Option<f32> = None;
     let mut parts: Vec<&str> = Vec::new();
     let mut g = GenPage::new();
     let ncols = if rng.below(2) == 0 { 3 } else { 2 };
@@ -142,6 +149,9 @@ fn gen_news(rng: &mut Rng) -> GenPage {
             parts.push("underline");
         }
         stretches.push((0.0, hy - pitch * 2.0));
+        if story_rule {
+            story_y = Some(hy - pitch);
+        }
         low = story(
             &mut g,
             rng,
@@ -192,15 +202,26 @@ fn gen_news(rng: &mut Rng) -> GenPage {
     if let Some(last) = stretches.last_mut() {
         last.0 = low;
     }
-    if columns {
-        for &(bottom, top) in &stretches {
+    if columns || hang || story_y.is_some() {
+        for (s, &(bottom, top)) in stretches.iter().enumerate() {
+            let upper = match (s, story_y) {
+                (0, _) if hang => 749.5,
+                (1, Some(y)) => y,
+                _ => top + size,
+            };
             for c in 0..ncols - 1 {
-                vrule(&mut g.p, (x0s[c] + colw + x0s[c + 1]) / 2.0, bottom + 0.3 * pitch, top + size);
+                vrule(&mut g.p, (x0s[c] + colw + x0s[c + 1]) / 2.0, bottom + 0.3 * pitch, upper);
             }
         }
-        parts.push("columns");
+        if let Some(y) = story_y {
+            // across the story's columns, to the gutter rule beside a sidebar
+            let right = if sidebar { (x0s[main_cols - 1] + colw + x0s[main_cols]) / 2.0 } else { x0s[ncols - 1] + colw };
+            hrule(&mut g.p, x0s[0], right, y);
+            parts.push("story-rule");
+        }
+        parts.push(if hang { "hang" } else { "columns" });
     }
-    if mast_rule {
+    if mast_rule || hang {
         hrule(&mut g.p, x0s[0], x0s[ncols - 1] + colw, 749.5);
         parts.push("masthead");
     }

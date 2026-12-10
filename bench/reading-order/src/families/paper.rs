@@ -32,10 +32,14 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
     // rules: a rule over the body and over the page number across the page
     // 20%, a vertical rule in the gutter 20%, a short rule over the footnote
     // 50%, a frame around the page 10%, an underline under the first
-    // section heading 20%
+    // section heading 20%. A decoy (review-3-1 finding 6), drawn after the
+    // others: on a two-column page the rule over the body with the gutter
+    // rule hanging from it 20% ("hang"). The rule meets the gutter rule at
+    // its end: no rows.
     let mut st = style_rng(rng);
     let (across, gutter, foot_rule, frame, underline) =
         (st.below(5) == 0, st.below(5) == 0, st.below(2) == 0, st.below(10) == 0, st.below(5) == 0);
+    let hang = st.below(5) == 0;
     let mut parts: Vec<&str> = Vec::new();
     let mut underlined = false;
     let mut g = GenPage::new();
@@ -284,6 +288,11 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
     }
     if underlined {
         parts.push("underline");
+    }
+    if hang && two_col {
+        hrule(&mut g.p, 50.0, 560.0, top + 0.9 * pitch);
+        vrule(&mut g.p, 305.0, bottom - 2.0, top + 0.9 * pitch);
+        parts.push("hang");
     }
     if across {
         let (left, right) = if two_col { (50.0, 560.0) } else { (110.0, 500.0) };

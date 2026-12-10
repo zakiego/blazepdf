@@ -969,6 +969,12 @@ mod rule_tests {
     /// Drawing rules takes nothing from a family's main random stream: with
     /// the rules taken off, every page is the page it was before rules were
     /// drawn (fingerprints recorded before the generators drew any).
+    /// prose-columns is the one exception: its "hang" decoy (review-3-1
+    /// finding 6) sets the running header over one column, because a header
+    /// across the columns lets the layout cut the header off before it looks
+    /// at the rule and the decoy tests nothing. The header's place and width
+    /// come from the rule stream, so the main stream still gives every other
+    /// page as it was.
     #[test]
     fn rules_leave_the_pages_as_they_were() {
         let before: &[(&str, u64)] = &[
@@ -977,7 +983,7 @@ mod rule_tests {
             ("invoice", 0x117f5b99bbfa0d25),
             ("bank-statement", 0x7c110e25e6bb9bf1),
             ("gov-form", 0x4c7d4b87751824ce),
-            ("prose-columns", 0x93791357fd543946),
+            ("prose-columns", 0x6d3edee4d6f8a4a6),
             ("paper", 0xe83f0eea1082c0ac),
             ("newsletter", 0x9bc4e88cf9fd8cc1),
             ("cv-sidebar", 0xd5b1c75ba8eb5461),
