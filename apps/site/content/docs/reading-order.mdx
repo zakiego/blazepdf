@@ -56,7 +56,7 @@ Forms, invoices and statements often draw lines: a rule under a letterhead, a li
 
 - A line across a gap, with text above and below it on both sides, means the two sides aren't columns there. A letterhead over a ruled table reads block by block, then the table row by row. A form with a line under each row keeps each label with its value.
 - A line in a gap that no other line crosses is the edge of a column, such as a boxed summary beside an address. When the text on both sides shares its baselines all along the line, it's the column line of a table, and the rows stay together. The same goes for a term beside a description of several lines, and for a box drawn round one column of a table.
-- A line in a gap that the lines of the rows cross is taken for the border between the cells of a row, so each row stays on one line, also when the two sides are running text (see Limits). A line that only touches it at one end, such as the line under a running header over one column or under a masthead, or the top of a frame, doesn't make the columns rows.
+- A line in a gap that the lines of the rows cross is the border between the cells of a row, so each row stays on one line. When both sides are running text, such as two stories split by a column line and a line across, or a column under each of two headings with a line under the headings, they stay columns: each story reads whole, the upper pair first. A line that only touches it at one end, such as the line under a running header over one column or under a masthead, or the top of a frame, doesn't make the columns rows.
 - Inside a grid of lines, each row of the grid is read on its own.
 
 An underline under a heading or a word isn't taken for a line across the page. A bar under a running header or over a footer, with a single line of text beyond it, doesn't stop the columns under it, and neither does a column line that hangs from such a bar. Lines are only read on text that isn't turned.
@@ -134,9 +134,8 @@ Lines drawn on the page don't help with everything:
 - A table with a line under its header row only reads as it would with no lines.
 - A line under each value of a form doesn't say which label goes with which value.
 - A row of a grid with a cell of several lines is read line by line across its cells, not cell by cell.
-- A grid narrower than the text above and below it doesn't get its rows read one by one, so its cells of several lines can mix.
+- A table with a line under its header row and cells of several lines, but no line between its rows, can be read row by row or column by column depending on how its cells wrap, and a part of it cut off by the layout can go the other way.
 - A letterhead with a line under it, beside an address and a summary that aren't boxed, can still be read across.
-- Two stories over two others, with a column line between them and a line across between the upper and the lower pair, are read line by line across both columns. So are two columns of running text with a heading over each, a line under the headings and a column line under that line, and a table whose header row has a line under it over two boxes of running text, such as Table 3-1 of IRS Publication 17 (page 29), where the three columns under the table are read across too.
 - Two headings side by side, such as "Bill to" and "Ship to", with a line under them and an address under each, come out on one line before both addresses.
 - A ruled grid whose cells hold several lines takes much longer to lay out than the same text with no lines: tens of times longer on a grid of 30 rows by 10 columns. The time still grows in step with the size of the page.
 - Lines on a skewed or turned page, and borders drawn by form fields instead of the page itself, aren't read.
