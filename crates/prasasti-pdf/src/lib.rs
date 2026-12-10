@@ -288,7 +288,8 @@ mod tests {
     }
 
     fn form_xobject(content: &str, entries: &str) -> String {
-        format!("<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] {} /Resources << /Font << /F1 3 0 R >> >> /Length {} >>\nstream\n{}\nendstream", entries, content.len(), content)
+        let bbox = if entries.contains("/BBox") { "" } else { "/BBox [0 0 612 792]" };
+        format!("<< /Type /XObject /Subtype /Form {bbox} {} /Resources << /Font << /F1 3 0 R >> >> /Length {} >>\nstream\n{}\nendstream", entries, content.len(), content)
     }
 
     fn page_text(content: &str) -> String {
@@ -1521,6 +1522,48 @@ mod tests {
         let form = form_xobject("0 0 m 100 0 l S", "/Matrix [1 0 0 1 50 400]");
         let p = runs_of("q /Fm0 Do Q", "/XObject << /Fm0 6 0 R >>", &[form]);
         assert_eq!(p.rules, vec![h(50.0, 150.0, 400.0)]);
+    }
+
+    /// Review-3-1 finding 7: a form's /BBox clips what it draws.
+    #[test]
+    fn rules_clipped_to_a_form_bbox() {
+        let form = form_xobject("0 0 m 100 0 l S 0 50 m 100 50 l S", "/Matrix [1 0 0 1 50 400] /BBox [0 0 10 10]");
+        let p = runs_of("q /Fm0 Do Q", "/XObject << /Fm0 6 0 R >>", &[form]);
+        // the line at y 0 is cut to the box's 10 points, the one at 50 is outside it
+        assert_eq!(p.rules, vec![h(50.0, 60.0, 400.0)]);
+        let form = form_xobject("0 0 m 100 0 l S", "/Matrix [1 0 0 1 50 400] /BBox [0 -5 60 5]");
+        let p = runs_of("q /Fm0 Do Q", "/XObject << /Fm0 6 0 R >>", &[form]);
+        assert_eq!(p.rules, vec![h(50.0, 110.0, 400.0)]);
+    }
+
+    /// Review-3-1 finding 7: Lab white and the /None separation paint
+    /// nothing anyone sees.
+    #[test]
+    fn rules_in_lab_white_or_a_none_separation_give_none() {
+        let res = "/ColorSpace << /L [/Lab << /WhitePoint [0.95 1 1.09] >>] /No [/Separation /None /DeviceGray 6 0 R] /Dn [/DeviceN [/None /None] /DeviceCMYK 6 0 R] >>";
+        let extra = ["<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>".to_string()];
+        let n = |c: &str| runs_of(&format!("{c} 72 600 m 272 600 l S"), res, &extra).rules.len();
+        assert_eq!(n("/L CS 100 0 0 SC"), 0);
+        assert_eq!(n("/L CS 30 0 0 SC"), 1);
+        assert_eq!(n("/No CS 1 SCN"), 0);
+        assert_eq!(n("/Dn CS 1 1 SCN"), 0);
+    }
+
+    /// Review-3-1 finding 7: line width and opacity set through an ExtGState.
+    #[test]
+    fn rules_follow_line_width_and_opacity_from_gs() {
+        let res = "/ExtGState << /Wide << /LW 40 >> /Clear << /CA 0 /ca 0 >> /Half << /CA 0.5 >> /Thin << /LW 0.5 >> >>";
+        let n = |c: &str| runs_of(c, res, &[]).rules.len();
+        // a stroke 40 wide is a band, as `40 w` is
+        assert_eq!(n("/Wide gs 72 600 m 272 600 l S"), 0);
+        assert_eq!(n("40 w 72 600 m 272 600 l S"), 0);
+        assert_eq!(n("/Thin gs 72 600 m 272 600 l S"), 1);
+        // fully transparent strokes and fills paint nothing; half is seen
+        assert_eq!(n("/Clear gs 72 600 m 272 600 l S"), 0);
+        assert_eq!(n("/Clear gs 72 600 200 1 re f"), 0);
+        assert_eq!(n("/Half gs 72 600 m 272 600 l S"), 1);
+        // q and Q restore them
+        assert_eq!(n("q /Clear gs Q 72 600 m 272 600 l S"), 1);
     }
 
     #[test]

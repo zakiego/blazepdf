@@ -98,6 +98,9 @@ struct GState {
     line_width: f64,
     stroke: Paint,
     fill: Paint,
+    /// Opacity of strokes and fills (`/CA`, `/ca` of an ExtGState).
+    stroke_alpha: f64,
+    fill_alpha: f64,
     /// The clip, when it is known to be a rectangle: x0, y0, x1, y1.
     clip: Option<[f64; 4]>,
 }
@@ -113,8 +116,9 @@ impl Paint {
     const BLACK_GRAY: Paint = Paint { space: Space::Gray, white: false };
 
     fn new(space: Space) -> Paint {
-        // every space starts at a colour that isn't white (black, tint 1, no pattern)
-        Paint { space, white: false }
+        // every space starts at a colour that isn't white (black, tint 1, no
+        // pattern), but the /None separation paints nothing at all
+        Paint { space, white: space == Space::Invisible }
     }
 }
 
@@ -128,7 +132,11 @@ enum Space {
     Tint,
     /// A pattern is never white.
     Pattern,
-    /// Indexed, Lab or unknown: judged by the number of components.
+    /// Lab: white when L is 100.
+    Lab,
+    /// A separation or DeviceN of colourant /None: nothing is painted.
+    Invisible,
+    /// Indexed or unknown: judged by the number of components.
     Other,
 }
 
@@ -141,6 +149,8 @@ impl Space {
             Space::Cmyk => v.len() == 4 && v.iter().all(|&c| c <= 0.001),
             Space::Tint => !v.is_empty() && v.iter().all(|&c| c <= 0.001),
             Space::Pattern => false,
+            Space::Lab => v.len() == 3 && v[0] >= 99.9,
+            Space::Invisible => true,
             Space::Other => match v.len() {
                 3 => v.iter().all(|&c| c >= 0.999),
                 4 => v.iter().all(|&c| c <= 0.001),
@@ -156,7 +166,8 @@ impl Space {
             b"DeviceCMYK" | b"CMYK" => Space::Cmyk,
             b"Separation" | b"DeviceN" => Space::Tint,
             b"Pattern" => Space::Pattern,
-            b"Indexed" | b"I" | b"Lab" => Space::Other,
+            b"Lab" => Space::Lab,
+            b"Indexed" | b"I" => Space::Other,
             _ => return None,
         })
     }
@@ -176,6 +187,8 @@ impl Default for GState {
             line_width: 1.0,
             stroke: Paint::BLACK_GRAY,
             fill: Paint::BLACK_GRAY,
+            stroke_alpha: 1.0,
+            fill_alpha: 1.0,
             clip: None,
         }
     }
@@ -576,6 +589,12 @@ impl<'d> Interp<'d> {
                 b"b" | b"b*" => self.paint(true, true, true),
                 b"n" => self.paint(false, false, false),
                 b"W" | b"W*" => self.clip_next = true,
+                b"gs" => {
+                    if let Some(Operand::Name(a, b)) = ops.last() {
+                        let key = lx.bytes(*a, *b).to_vec();
+                        self.ext_gstate(resources, &key);
+                    }
+                }
                 b"w" => self.gs.line_width = tail(1)[0],
                 b"G" | b"g" | b"RG" | b"rg" | b"K" | b"k" => {
                     let (space, k) = match op {
@@ -736,7 +755,7 @@ impl<'d> Interp<'d> {
         let m = &self.gs.ctm;
         let width = self.gs.line_width.abs() * (m[0] * m[3] - m[1] * m[2]).abs().sqrt();
         // a stroke too wide or white leaves the fill (of `B`, `b`) to look at
-        if stroke && width <= 2.0 * MAX_THICK && !self.gs.stroke.white {
+        if stroke && width <= 2.0 * MAX_THICK && !self.gs.stroke.white && self.gs.stroke_alpha > 0.0 {
             for k in 0..self.subs.len() {
                 let (from, closed) = self.subs[k];
                 let to = self.subs.get(k + 1).map_or(self.pts.len(), |s| s.0);
@@ -749,7 +768,7 @@ impl<'d> Interp<'d> {
                     self.rule(a, b);
                 }
             }
-        } else if fill && !self.gs.fill.white {
+        } else if fill && !self.gs.fill.white && self.gs.fill_alpha > 0.0 {
             for k in 0..self.subs.len() {
                 let Some(r) = self.rect_of(k) else { continue };
                 let (w, h) = (r[2] - r[0], r[3] - r[1]);
@@ -794,8 +813,36 @@ impl<'d> Interp<'d> {
                     _ => Space::Other,
                 }
             }
+            // the colourant /None paints nothing (every one of a DeviceN's)
+            Some(b"Separation") if a.get(1).map(|n| self.doc.resolve(n)).is_some_and(|n| n.as_name() == Some(&b"None"[..])) => Space::Invisible,
+            Some(b"DeviceN")
+                if a.get(1).map(|n| self.doc.resolve(n)).is_some_and(|n| {
+                    n.as_array().is_some_and(|v| !v.is_empty() && v.iter().all(|c| self.doc.resolve(c).as_name() == Some(&b"None"[..])))
+                }) =>
+            {
+                Space::Invisible
+            }
             Some(n) => Space::of_family(n).unwrap_or(Space::Other),
             None => Space::Other,
+        }
+    }
+
+    /// `gs`: the line width and the opacities of the ExtGState `name`.
+    fn ext_gstate(&mut self, resources: &Dict, name: &[u8]) {
+        let Some(states) = self.doc.dict_get(resources, b"ExtGState") else { return };
+        let Some(sd) = states.as_dict() else { return };
+        let Some(entry) = sd.get(name) else { return };
+        let o = self.doc.resolve(entry);
+        let Some(d) = o.as_dict() else { return };
+        let num = |k: &[u8]| self.doc.dict_get(d, k).and_then(|v| v.as_f64()).filter(|v| v.is_finite());
+        if let Some(w) = num(b"LW") {
+            self.gs.line_width = w;
+        }
+        if let Some(a) = num(b"CA") {
+            self.gs.stroke_alpha = a;
+        }
+        if let Some(a) = num(b"ca") {
+            self.gs.fill_alpha = a;
         }
     }
 
@@ -959,6 +1006,18 @@ impl<'d> Interp<'d> {
             self.owned = true;
         }
         self.gs.ctm = mul(&matrix, &self.gs.ctm);
+        // the form draws inside its /BBox: the box on the page, as a
+        // rectangle round its corners, narrows the clip
+        if let Some(Object::Array(b)) = stream.dict.get(b"BBox").map(|o| self.doc.resolve(o)) {
+            let v: Vec<f64> = b.iter().filter_map(|o| self.doc.resolve(o).as_f64()).collect();
+            if v.len() == 4 && v.iter().all(|x| x.is_finite()) {
+                let corners = [self.pt(v[0], v[1]), self.pt(v[2], v[1]), self.pt(v[2], v[3]), self.pt(v[0], v[3])];
+                let (x0, x1) = corners.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.0), b.max(p.0)));
+                let (y0, y1) = corners.iter().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p.1), b.max(p.1)));
+                let c = self.gs.clip.unwrap_or([f64::MIN, f64::MIN, f64::MAX, f64::MAX]);
+                self.gs.clip = Some([c[0].max(x0), c[1].max(y0), c[2].min(x1), c[3].min(y1)]);
+            }
+        }
         if let Some(r) = r {
             self.forms.push(r);
         }

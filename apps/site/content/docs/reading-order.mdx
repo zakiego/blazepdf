@@ -137,6 +137,7 @@ Lines drawn on the page don't help with everything:
 - A grid narrower than the text above and below it doesn't get its rows read one by one, so its cells of several lines can mix.
 - A letterhead with a line under it, beside an address and a summary that aren't boxed, can still be read across.
 - Lines on a skewed or turned page, and borders drawn by form fields instead of the page itself, aren't read.
+- A line hidden in other ways can still be read: clipped away by a shape that isn't one rectangle, in a layer that's switched off, painted over by a white shape drawn later, or drawn in an indexed colour that happens to be white. Lines in white, in a colour that paints nothing, fully transparent, wider than a rule, or outside the box of the drawing they belong to are left out.
 
 ## How well it works
 
