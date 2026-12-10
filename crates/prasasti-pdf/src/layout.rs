@@ -266,23 +266,7 @@ impl Cx<'_> {
             }
             return Some((Verdict::Columns, x));
         }
-        if !crossing().any(|y| y > lo && y < hi) {
-            // one row of a grid: geometry decides (cutting its cells apart
-            // was tried, and read figures and form boxes as columns of
-            // fragments)
-            if covers(l) && covers(r) && crossing().any(|y| y >= hi) && crossing().any(|y| y <= lo) {
-                return None;
-            }
-            if crossing().any(|y| y > q.y0 + med && y < q.y1 - med) {
-                return Some((Verdict::Rows, x));
-            }
-            return None;
-        }
-        // a rule across says rows only with text over and under it on both
-        // sides: the rule a column rule hangs from (under a running header
-        // on one side, a masthead) or a frame's edge does not, unless the
-        // cells along the rule read whole line by line. Each side's lines:
-        // (baseline, widest segment), low to high
+        // each side's lines: (line, baseline, widest segment), low to high
         let side = |left: bool| {
             let mut v: Vec<(usize, f32, f32)> = idx.iter().filter(|&&i| (segs[i].x1 <= x + 0.5) == left).map(|&i| (segs[i].line, segs[i].y, segs[i].x1 - segs[i].x0)).collect();
             v.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.2.total_cmp(&a.2)));
@@ -291,34 +275,62 @@ impl Cx<'_> {
             v
         };
         let (ls, rs) = (side(true), side(false));
+        // cells that read whole line by line: in each band between the
+        // rules across, one side has one line, the lines are rows of short
+        // cells on shared baselines (a row of boxes with a label over each
+        // value), or every line of the side with fewer lines starts beside a
+        // line of the other, spread down it (a term beside a wrapped
+        // description). Two sides of wrapped text are not: columns in a
+        // frame, or under a heading over each
+        let cells = |wrap: bool| {
+            let mut ys: Vec<f32> = crossing().collect();
+            ys.push(f32::MIN);
+            ys.push(f32::MAX);
+            ys.sort_by(f32::total_cmp);
+            let (y0, y1) = (q.y0 - med, q.y1 + med);
+            ys.windows(2).all(|w| {
+                let (bl, br) = (band(&ls, w[0], w[1], y0, y1), band(&rs, w[0], w[1], y0, y1));
+                if bl.len() < 2 || br.len() < 2 {
+                    return true;
+                }
+                let shared = bl.iter().filter(|a| br.iter().any(|b| b.0 == a.0)).count();
+                let wide = |v: &[(usize, f32, f32)]| median(v.iter().map(|l| l.2).collect()) >= 6.0 * med;
+                if 2 * shared >= bl.len().max(br.len()) && (bl.len().max(br.len()) <= 2 || !(wide(bl) && wide(br))) {
+                    return true;
+                }
+                if !wrap {
+                    return false;
+                }
+                let (short, long) = if bl.len() <= br.len() { (bl, br) } else { (br, bl) };
+                let at: Vec<usize> = long.iter().enumerate().filter(|(_, k)| short.iter().any(|s| s.0 == k.0)).map(|(n, _)| n).collect();
+                at.len() == short.len() && at[at.len() - 1] - at[0] + 1 > at.len()
+            })
+        };
+        if !crossing().any(|y| y > lo && y < hi) {
+            // one row of a grid: geometry decides (cutting its cells apart
+            // was tried, and read figures and form boxes as columns of
+            // fragments)
+            if covers(l) && covers(r) && crossing().any(|y| y >= hi) && crossing().any(|y| y <= lo) {
+                return None;
+            }
+            if crossing().any(|y| y > q.y0 + med && y < q.y1 - med) && cells(false) {
+                return Some((Verdict::Rows, x));
+            }
+            return None;
+        }
+        // a rule across says rows only with text over and under it on both
+        // sides: the rule a column rule hangs from (under a running header
+        // on one side, a masthead) or a frame's edge does not, unless the
+        // cells along the rule read whole line by line
         let between = |y: f32| {
             let n = |v: &[(usize, f32, f32)]| (v.partition_point(|l| l.1 < y - 0.8 * med), v.len() - v.partition_point(|l| l.1 <= y + 0.25 * med));
             let ((lu, lo_), (ru, ro)) = (n(&ls), n(&rs));
             lu.min(lo_).min(ru).min(ro) >= 1
         };
-        if crossing().any(|y| y > lo && y < hi && between(y)) {
+        if crossing().any(|y| y > lo && y < hi && between(y)) && cells(true) {
             return Some((Verdict::Rows, x));
         }
-        // cells that read whole line by line: in each band between the
-        // rules across, one side has one line, or the lines are rows of
-        // short cells on shared baselines (a row of boxes with a label over
-        // each value). Two sides of wrapped text are not (columns in a frame
-        // under a heading over one of them)
-        let mut ys: Vec<f32> = crossing().collect();
-        ys.push(f32::MIN);
-        ys.push(f32::MAX);
-        ys.sort_by(f32::total_cmp);
-        let (y0, y1) = (q.y0 - med, q.y1 + med);
-        let rows = ys.windows(2).all(|w| {
-            let (bl, br) = (band(&ls, w[0], w[1], y0, y1), band(&rs, w[0], w[1], y0, y1));
-            if bl.len() < 2 || br.len() < 2 {
-                return true;
-            }
-            let shared = bl.iter().filter(|a| br.iter().any(|b| b.0 == a.0)).count();
-            let wide = |v: &[(usize, f32, f32)]| median(v.iter().map(|l| l.2).collect()) >= 6.0 * med;
-            2 * shared >= bl.len().max(br.len()) && (bl.len().max(br.len()) <= 2 || !(wide(bl) && wide(br)))
-        });
-        rows.then_some((Verdict::Rows, x))
+        cells(false).then_some((Verdict::Rows, x))
     }
 
     /// Whether rules across the whole region run over it and under it
@@ -3259,6 +3271,88 @@ mod rule_tests {
         let want = want.join("\n");
         assert_eq!(layout(&with(&items, &[])), want);
         assert_eq!(layout(&with(&items, &boxed(358.0, 625.0, 427.0, 712.0))), want);
+    }
+
+    /// `n` lines `{tag}{i} {words}` at `x`, from `top` down by `lead`.
+    fn tagged_lines(tag: &str, x: f32, top: f32, lead: f32, n: usize, words: &str) -> Vec<(String, f32, f32)> {
+        (0..n).map(|i| (format!("{tag}{i} {words}"), x, top - lead * i as f32)).collect()
+    }
+
+    fn texts(items: &[(String, f32, f32)]) -> Vec<String> {
+        items.iter().map(|i| i.0.clone()).collect()
+    }
+
+    const P45: &str = "aaaa bbbb cccc dddd eeee ffff gggg hhhh ii";
+    const P40: &str = "aaaa bbbb cccc dddd eeee ffff gggg hh";
+    const P30: &str = "aaaa bbbb cccc dddd eeee ff";
+
+    /// Review-3-2 finding 1, the shape of p17 page 29 (Table 3-1): a
+    /// header row over a rule, two boxes of running text split by a rule,
+    /// full-width notes, then three columns. The header row reads on one
+    /// line, then each box, the notes and each column in turn.
+    #[test]
+    fn a_two_box_table_over_three_columns_reads_box_by_box() {
+        let head = vec![t("HeadL Tests one", 50.0, 585.0), t("HeadR Tests two", 330.0, 585.0)];
+        let (bl, br) = (tagged_lines("boxL", 50.0, 565.0, 12.0, 14, P45), tagged_lines("boxR", 330.0, 565.0, 12.0, 8, P40));
+        let notes: Vec<(String, f32, f32)> = (0..3).map(|i| (format!("note{i} aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp qqqq rrrr"), 50.0, 270.0 - 12.0 * i as f32)).collect();
+        let cols: Vec<Vec<(String, f32, f32)>> = [("c1.", 42.0), ("c2.", 230.0), ("c3.", 418.0)].iter().map(|&(tag, x)| tagged_lines(tag, x, 170.0, 12.0, 7, P30)).collect();
+        let items: Vec<(String, f32, f32)> = [head, bl.clone(), br.clone(), notes.clone()].into_iter().chain(cols.iter().cloned()).flatten().collect();
+        let mut want = vec!["HeadL Tests one HeadR Tests two".to_string()];
+        for part in [&bl, &br, &notes].into_iter().chain(cols.iter()) {
+            want.extend(texts(part));
+        }
+        assert_eq!(layout(&with(&items, &[h(42.0, 570.0, 578.0), v(317.0, 281.0, 594.0)])), want.join("\n"));
+    }
+
+    /// Review-3-2 finding 3: a heading over each of two columns of running
+    /// text, a rule under the headings and a column rule under that rule.
+    /// The columns read one after the other under their headings, as with
+    /// no rules.
+    #[test]
+    fn headings_over_a_rule_and_a_column_rule_keep_the_columns() {
+        let mut items = vec![t("HeadL Tests one", 50.0, 585.0), t("HeadR Tests two", 330.0, 585.0)];
+        items.extend(tagged_lines("boxL", 50.0, 565.0, 12.0, 30, P45));
+        items.extend(tagged_lines("boxR", 330.0, 565.0, 12.0, 30, P40));
+        let plain = layout(&with(&items, &[]));
+        assert!(plain.starts_with("HeadL Tests one\nboxL0"), "{plain}");
+        assert_eq!(layout(&with(&items, &[h(42.0, 570.0, 578.0), v(317.0, 200.0, 594.0)])), plain);
+    }
+
+    /// Review-3-1 finding 1, still open after review 3-2: two stories over
+    /// two others, a column rule between them and a rule across between
+    /// the pairs. Each story reads whole, the upper pair first.
+    #[test]
+    fn two_stories_over_two_others_read_story_by_story() {
+        let w = "aaaa bbbb cccc dddd eeee ffff";
+        let parts = [tagged_lines("TL", 50.0, 700.0, 12.0, 6, w), tagged_lines("TR", 320.0, 700.0, 12.0, 6, w), tagged_lines("BL", 50.0, 600.0, 12.0, 6, w), tagged_lines("BR", 320.0, 600.0, 12.0, 6, w)];
+        let items: Vec<(String, f32, f32)> = parts.iter().flatten().cloned().collect();
+        let want: Vec<String> = parts.iter().flat_map(|p| texts(p)).collect();
+        assert_eq!(layout(&with(&items, &[v(306.0, 520.0, 720.0), h(40.0, 572.0, 622.0)])), want.join("\n"));
+    }
+
+    /// Review-3-2 finding 1, crafted: a ruled grid of prose cells narrower
+    /// than the paragraphs round it. Each cell reads whole, row by row.
+    #[test]
+    fn a_ruled_grid_of_prose_cells_reads_cell_by_cell() {
+        let para = |tag: &str, top: f32| -> Vec<(String, f32, f32)> { (0..3).map(|i| (format!("{tag}{i} aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp qqqq rrrr"), 50.0, top - 12.0 * i as f32)).collect() };
+        let mut items = para("para", 760.0);
+        let mut want = texts(&items);
+        let mut rules = Vec::new();
+        for row in 0..3 {
+            let top = 700.0 - 64.0 * row as f32;
+            for (c, x, n, w) in [('A', 90.0, 2, "aaaa bbbb"), ('B', 200.0, 4, "aaaa bbbb cccc dddd"), ('C', 360.0, 3, "aaaa bbbb cccc dddd")] {
+                let cell = tagged_lines(&format!("r{row}{c}"), x, top, 12.0, n, w);
+                want.extend(texts(&cell));
+                items.extend(cell);
+            }
+            rules.push(h(84.0, 520.0, top + 12.0));
+        }
+        rules.push(h(84.0, 520.0, 700.0 - 64.0 * 3.0 + 12.0));
+        rules.extend([84.0, 194.0, 354.0, 520.0].map(|x| v(x, 520.0, 712.0)));
+        let after = para("after", 490.0);
+        want.extend(texts(&after));
+        items.extend(after);
+        assert_eq!(layout(&with(&items, &rules)), want.join("\n"));
     }
 
     /// Review-3-2 finding 2: p17 page 113, the sample tax table, from the
