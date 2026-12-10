@@ -105,11 +105,26 @@ A table row (TR) is one block in both truths: nothing under it starts
 another, and the truth keeps the text of each of its cells ("rows"). A row is
 whole when its letters are one run of the output (read cell by cell), or
 when some stretch of the output as long as the row holds exactly its letters
-(read line by line across its cells); its place for order breaks is where
-that stretch starts. A table cut into columns breaks every row, and a table
-read across two tables side by side breaks their order. Scored per cell, a
-table read row by row with cells of several lines was broken in every cell
-and one cut into columns scored fine.
+and every cell of 4 letters or more is one run in it, once the cells that
+are one run are taken out (read line by line, a cell of one line set in the
+middle of the row's height read on its printed line); its place for order
+breaks is where that stretch starts. A table cut into columns breaks every
+row, a row whose cells of several lines are read line by line across each
+other is broken, and a table read across two tables side by side breaks
+their order. Scored per cell, a table read row by row with cells of several
+lines was broken in every cell and one cut into columns scored fine.
+
+A broken row is either cut apart (its cells whole) or torn (its cells read
+into each other's lines). torn_cells counts the second: cells of 12 letters
+or more, in rows that are not whole, whose letters are not one run. It
+ratchets like broken, so turning a table cut into columns into one whose
+cells interleave is a WORSE line even though both rows were broken.
+
+The baseline also keeps each tagged row's block errors per page (broken,
+order breaks, repeated and torn cells; "page-errors"). A page whose errors
+rose, on the same truth and scorer, is a WORSE-PAGES line in --check,
+--update and --diff-baseline: a file's total can hide one page newly broken
+behind another fixed. It is reported, not enforced, like WORSE-CLUSTER.
 
 On the files whose truth is their tags, a tagged-auto row measures agreement
 with the truth reader, not correctness: it guards the gate, where untagged and
@@ -177,7 +192,7 @@ from pathlib import Path
 from rapidfuzz.distance import Levenshtein
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from block_score import bare, file_score, line_shape, page_measures, row_pairs, torn_rows, worse_page, worse_pages  # noqa: E402,F401
+from block_score import bare, file_score, line_shape, page_measures, row_pairs, torn_cells, torn_rows, worse_page, worse_pages  # noqa: E402,F401
 from compare import ACCURACY, DOCS, content_f1, order_score, tokens  # noqa: E402
 from tagged_truth import INSIDE, NotTagged, digest, page_blocks, read, truth  # noqa: E402,F401
 
@@ -199,7 +214,7 @@ PLATFORM_ROW = "scan-skew"
 # no truth, and see what the block scores can't (a word cut into one piece
 # per line, an accent away from its letter).
 LINE_SHAPE = ("short_lines", "detached_marks")
-LOWER_IS_BETTER = {"bad_pages", "breaks", "missing", "broken", "order_breaks", "repeated", *LINE_SHAPE, "torn_rows"}
+LOWER_IS_BETTER = {"bad_pages", "breaks", "missing", "broken", "order_breaks", "repeated", "torn_cells", *LINE_SHAPE, "torn_rows"}
 HIGHER_IS_BETTER = {"order", "content"}
 # What a tagged row is measured on. It depends on the truth alone, so it moves
 # only when the truth or the scorer changes, and a move counts as worse.
@@ -219,7 +234,7 @@ TRUTH_DIGITS = 16
 SCORERS = {"families": ("families",), "tagged": ("tagged-geometry", "tagged-auto")}
 # The sections of tagged rows, and the order each one reads the files in.
 TAGGED_SECTIONS = {"tagged-geometry": "geometry", "tagged-auto": "auto"}
-TAGGED_METRICS = ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated", *LINE_SHAPE, "torn_rows", "reversed_bad_pages", "reversed_order_breaks", "truth")
+TAGGED_METRICS = ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated", "torn_cells", *LINE_SHAPE, "torn_rows", "reversed_bad_pages", "reversed_order_breaks", "truth")
 BLOCK_SCORE = BENCH / "block_score.py"
 # The printed rows torn_rows is counted on, and the source of the binary that
 # writes them (part of the tagged scorer).
@@ -411,6 +426,10 @@ def shaped(pdf: Path, t: dict | None) -> tuple[dict, list[int]]:
             artifact = t["artifacts"][i] if t and i < len(t["artifacts"]) else ""
             reference = tags[i] if tags is not None and i < len(tags) else None
             per[section].append(page_measures(text, printed[i] if i < len(printed) else "", blocks, artifact, reference, table_rows))
+            if blocks is not None:
+                errors = per[section][-1][0] + torn_cells(blocks, text, artifact, table_rows)
+                if errors:
+                    row.setdefault("page_errors", {})[str(i + 1)] = errors
         row["torn_rows"] = sum(m[3] for m in per[section])
         rows[section] = row
     return rows, worse_pages(per["tagged-geometry"], per["tagged-auto"])
@@ -602,6 +621,9 @@ def baseline_of(result: dict) -> dict:
     clusters = {k: {c: [v["pages"], v["bad_pages"]] for c, v in f["clusters"].items()} for k, f in result.get("families", {}).items() if f.get("clusters")}
     if clusters:
         b["clusters"] = clusters
+    pages = {f"{section}:{k}": f["page_errors"] for section in TAGGED_SECTIONS for k, f in result.get(section, {}).items() if "page_errors" in f}
+    if pages:
+        b["page-errors"] = pages
     return b
 
 
@@ -752,6 +774,28 @@ def cluster_report(base: dict, cur: dict) -> list[str]:
     return sorted(lines)
 
 
+def page_report(base: dict, cur: dict) -> list[str]:
+    """WORSE-PAGES lines: the pages of a tagged row whose block errors (broken,
+    order breaks, repeated and torn cells) rose, on the same truth and the same
+    scorer. A file's total can hide one page newly broken behind another
+    fixed (fw9 page 1 behind page 5, review-3-1 finding 4). Reported by
+    --check, --update and --diff-baseline, never enforced, like clusters."""
+    if base.get("scorers", {}).get("tagged") != cur.get("scorers", {}).get("tagged"):
+        return []
+    lines = []
+    b_pe, c_pe = base.get("page-errors", {}), cur.get("page-errors", {})
+    b_rows, c_rows = rows(base), rows(cur)
+    for name in sorted(b_rows.keys() & c_rows.keys()):
+        if ":" not in name or name.startswith("files:") or b_rows[name].get("truth") is None or b_rows[name].get("truth") != c_rows[name].get("truth"):
+            continue
+        old, new = b_pe.get(name, {}), c_pe.get(name, {})
+        up = [(int(p), old.get(p, 0), n) for p, n in new.items() if n > old.get(p, 0)]
+        if up:
+            pages = ", ".join(f"{p} ({a} -> {b})" for p, a, b in sorted(up))
+            lines.append(f"WORSE-PAGES {name} {len(up)} pages: {pages} (block errors; a report, not enforced)")
+    return lines
+
+
 def in_ci() -> bool:
     return bool(os.environ.get("GITHUB_ACTIONS"))
 
@@ -774,13 +818,13 @@ def check(base: dict, result: dict) -> int:
     cur = baseline_of(result)
     d = compare(base, cur)
     panics = {k: f["panics"] for k, f in result.get("families", {}).items() if f.get("panics", 0) > 0}
-    clusters = cluster_report(base, cur)
+    clusters = cluster_report(base, cur) + page_report(base, cur)
     for line in d.warn + clusters + d.failing():
         print(line)
     step_summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if clusters and step_summary:
         with open(step_summary, "a") as f:
-            f.write("### Reading order: clusters that got worse (not enforced)\n\n" + "\n".join(f"- `{line}`" for line in clusters) + "\n\n")
+            f.write("### Reading order: clusters and pages that got worse (not enforced)\n\n" + "\n".join(f"- `{line}`" for line in clusters) + "\n\n")
     for k, n in panics.items():
         print(f"PANIC {k}: layout panicked on {n} pages")
     if d.failing() or panics:
@@ -797,7 +841,7 @@ def dump_baseline(b: dict) -> str:
         if key in b:
             head += f", {json.dumps(key)}: {json.dumps(b[key])}"
     parts = [head]
-    for section in ("families", "files", *TAGGED_SECTIONS, "clusters"):
+    for section in ("families", "files", *TAGGED_SECTIONS, "clusters", "page-errors"):
         if section not in b:
             continue
         body = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in b[section].items())
@@ -832,7 +876,7 @@ def update(base: dict | None, result: dict, accept: set[str], relabel: set[str] 
             return 2
         # strict here: compared as if on one platform, so a worse row still needs --accept-worse
         d = compare({**base, "platform": cur["platform"]}, cur)
-        for line in cluster_report(base, cur) + d.failing():
+        for line in cluster_report(base, cur) + page_report(base, cur) + d.failing():
             print(line)
         if d.lost:
             print("refusing to update: the run lost what the rows above are measured on; no flag takes that", file=sys.stderr)
@@ -924,7 +968,8 @@ def baseline_diff(old: dict, new: dict) -> list[str]:
     # the advice after ": " is for a run, not for a committed baseline
     for line in d.worse + d.labels + d.lost + d.shape + d.better:
         lines.append(line.split(": ")[0])
-    return lines + [line.split(" (")[0] for line in cluster_report({**old, "platform": new["platform"]}, new)]
+    lines += [line.split(" (")[0] for line in cluster_report({**old, "platform": new["platform"]}, new)]
+    return lines + [line.split(" (block errors")[0] for line in page_report(old, new)]
 
 
 def diff_against(ref: str) -> int:

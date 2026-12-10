@@ -611,22 +611,73 @@ class TableRows(unittest.TestCase):
         text = "Heading of the table\nName of the\ntaxpayer\nStreet address\nand city\nSecond row first cell and its neighbour"
         self.assertEqual(self.score(text), (3, 0, 0, 0))
 
-    def test_row_read_line_by_line_across_its_cells_is_whole(self):
+    def test_row_read_line_by_line_with_one_line_cells_is_whole(self):
+        # a label of one line beside a value of two, read on the line it sits on
+        blocks = ["Heading of the table", self.ROW, "Label" + "First line of the value second line"]
+        rows = [None, self.CELLS, ["Label", "First line of the value second line"]]
+        text = "Heading of the table\nName of the taxpayer Street address and city\nFirst line of the value\nLabel\nsecond line"
+        self.assertEqual(ro_score.page_score(blocks, text, "", rows), (3, 0, 0, 0))
+
+    def test_cells_of_several_lines_read_across_each_other_are_broken(self):
+        # review-3-1 finding 4: the letters of the row are all in one stretch, but no cell is one run
         text = "Heading of the table\nName of the Street address\ntaxpayer and city\nSecond row first cell and its neighbour"
-        self.assertEqual(self.score(text), (3, 0, 0, 0))
+        self.assertEqual(self.score(text), (3, 1, 0, 0))
+        self.assertEqual(ro_score.torn_cells(self.BLOCKS, text, "", self.ROWS), 2)
         # without the row the same block is broken, as before
         self.assertEqual(ro_score.page_score(self.BLOCKS, text, "")[1], 1)
+
+    def test_interleaved_table_cells_of_63b_page_22_are_broken(self):
+        cells = ["Permitted Authenticator Types", "SF OTP Device plus Software;", "MF OTP Device; SF Crypto Device or Software;"]
+        blocks = ["".join(cells)]
+        text = "Permitted MF OTP Device; SF OTP Device plus\nAuthenticator SF Crypto Device or\nTypes Software; Software;"
+        self.assertEqual(ro_score.page_score(blocks, text, "", [cells])[1], 1)
+        self.assertEqual(ro_score.torn_cells(blocks, text, "", [cells]), 3)
+        whole = "Permitted Authenticator Types\nSF OTP Device plus\nSoftware;\nMF OTP Device; SF Crypto Device or\nSoftware;"
+        self.assertEqual(ro_score.page_score(blocks, whole, "", [cells])[1], 0)
+        self.assertEqual(ro_score.torn_cells(blocks, whole, "", [cells]), 0)
+
+    def test_a_centred_cell_read_on_its_printed_line_is_whole(self):
+        # p17 page 19: "3 years." sits beside the second of three lines and is read there
+        cells = ["1", "File a return and (2), (3), and (4) don't apply to you,", "3 years."]
+        blocks = ["".join(cells)]
+        text = "1 File a return and (2),\n(3), and 3 years.\n(4) don't apply to you,"
+        self.assertEqual(ro_score.page_score(blocks, text, "", [cells]), (1, 0, 0, 0))
+        self.assertEqual(ro_score.torn_cells(blocks, text, "", [cells]), 0)
+
+    def test_a_row_cut_into_columns_tears_no_cell(self):
+        text = "Heading of the table\nName of the\ntaxpayer\nSecond row first cell\nStreet address\nand city\nand its neighbour"
+        self.assertEqual(ro_score.torn_cells(self.BLOCKS, text, "", self.ROWS), 0)
+
+    def test_file_score_counts_torn_cells(self):
+        text = "Heading of the table\nName of the Street address\ntaxpayer and city\nSecond row first cell and its neighbour"
+        self.assertEqual(ro.file_score([{"blocks": self.BLOCKS, "rows": self.ROWS}], [text])["torn_cells"], 2)
+
+    def test_a_page_newly_broken_behind_a_better_total_is_reported(self):
+        def b(pages, truth="aa"):
+            return {"scorers": {"tagged": "s"}, "tagged-geometry": {"fw9.pdf": {"broken": 1, "truth": truth}}, "page-errors": {"tagged-geometry:fw9.pdf": pages}}
+
+        old, new = b({"1": 4, "5": 10}), b({"1": 11, "5": 1})
+        self.assertEqual(ro.page_report(old, new), ["WORSE-PAGES tagged-geometry:fw9.pdf 1 pages: 1 (4 -> 11) (block errors; a report, not enforced)"])
+        self.assertEqual(ro.page_report(old, b({"1": 4, "5": 10, "6": 2})), ["WORSE-PAGES tagged-geometry:fw9.pdf 1 pages: 6 (0 -> 2) (block errors; a report, not enforced)"])
+        # another truth or another scorer: the pages aren't comparable
+        self.assertEqual(ro.page_report(old, b({"1": 11}, truth="bb")), [])
+        self.assertEqual(ro.page_report(old, {**new, "scorers": {"tagged": "t"}}), [])
+        self.assertEqual(ro.baseline_diff(old | {"platform": "p", "pages": 1}, new | {"platform": "p", "pages": 1})[-1], "WORSE-PAGES tagged-geometry:fw9.pdf 1 pages: 1 (4 -> 11)")
+
+    def test_torn_cells_ratchet(self):
+        self.assertIn("torn_cells", ro.TAGGED_METRICS)
+        self.assertIn("torn_cells", ro.LOWER_IS_BETTER)
 
     def test_table_cut_into_columns_breaks_every_row(self):
         text = "Heading of the table\nName of the\ntaxpayer\nSecond row first cell\nStreet address\nand city\nand its neighbour"
         self.assertEqual(self.score(text)[1], 2)
 
     def test_two_rows_swapped_is_one_order_break(self):
-        text = "Second row first cell and its neighbour\nName of the Street address\ntaxpayer and city"
+        text = "Second row first cell and its neighbour\nStreet address\nName of the taxpayer\nand city"
         self.assertEqual(ro_score.page_score(self.BLOCKS[1:], text, "", self.ROWS[1:]), (2, 0, 1, 0))
 
     def test_row_with_a_foreign_word_inside_is_broken(self):
-        text = "Heading of the table\nName of the Street address\nfootnote\ntaxpayer and city\nSecond row first cell and its neighbour"
+        text = "Heading of the table\nStreet address\nfootnote\nName of the taxpayer\nand city\nSecond row first cell and its neighbour"
         self.assertEqual(self.score(text)[1], 1)
 
     def test_order_of_the_cells_inside_a_row_is_not_checked(self):
@@ -635,7 +686,7 @@ class TableRows(unittest.TestCase):
         self.assertEqual(self.score(text), (3, 0, 0, 0))
 
     def test_file_score_reads_the_rows_of_a_page(self):
-        text = "Heading of the table\nName of the Street address\ntaxpayer and city\nSecond row first cell and its neighbour"
+        text = "Heading of the table\nStreet address\nName of the taxpayer\nand city\nSecond row first cell and its neighbour"
         page = {"blocks": self.BLOCKS, "rows": self.ROWS}
         self.assertEqual(ro.file_score([page], [text])["broken"], 0)
         self.assertEqual(ro.file_score([{"blocks": self.BLOCKS}], [text])["broken"], 1)
