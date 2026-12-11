@@ -1444,6 +1444,11 @@ fn xy_cut(cx: &Cx, page: &[usize], idx: Vec<usize>, leaves: &mut Vec<Vec<usize>>
     }
     let mut wall = None;
     if let Some(cut) = vertical_cut_walled(cx, &idx, bans, 2, &mut wall, 2) {
+        if let Some((top, bottom)) = spanning_piece(cx, page, &idx, bans) {
+            xy_cut(cx, page, top, leaves, bans, depth + 1);
+            xy_cut(cx, page, bottom, leaves, bans, depth + 1);
+            return;
+        }
         let (left, right): (Vec<usize>, Vec<usize>) = idx.iter().partition(|&&i| segs[i].x1 <= cut);
         xy_cut(cx, page, left, leaves, bans, depth + 1);
         xy_cut(cx, page, right, leaves, bans, depth + 1);
@@ -1461,6 +1466,100 @@ fn xy_cut(cx: &Cx, page: &[usize], idx: Vec<usize>, leaves: &mut Vec<Vec<usize>>
         return;
     }
     leaves.push(idx);
+}
+
+/// The region split under its first band or over its last when that band
+/// is a line over or under all the columns (a byline, an affiliation, a
+/// footer) and not the first or last line of one of them. A cut takes the
+/// widest gutter, so a line that crosses a different gutter would land on
+/// one side of it and be read between two columns.
+///
+/// The band, as [`horizontal_cut`] forms bands, is one or two lines, each
+/// a single segment, 2 em or more from the rest, and centred on the region
+/// (a band at the bottom may instead start at its left edge: a name line
+/// flush left over dated entries crosses the gap beside the dates and is
+/// not one). The rest holds 4 segments or more. It spans when one of its
+/// segments crosses a gutter of the rest: the rest's widest valid gutter or
+/// the widest of either side of that one, valid as a band's gutter is in
+/// [`horizontal_cut`]. Over the rest, up to four leading bands of single
+/// centred segments are left out first (a title over the authors hides the
+/// gutter the authors cross). Gutters are probed on a copy of `bans`, since
+/// a probe that bans a gap would change later cuts where no line is found.
+fn spanning_piece(cx: &Cx, page: &[usize], idx: &[usize], bans: &[Ban]) -> Option<(Vec<usize>, Vec<usize>)> {
+    let segs = cx.segs;
+    let mut sorted: Vec<usize> = idx.to_vec();
+    sorted.sort_by(|&a, &b| segs[b].y.total_cmp(&segs[a].y));
+    let top_of = |i: usize| segs[i].y + 0.8 * segs[i].size;
+    let bottom_of = |i: usize| segs[i].y - 0.25 * segs[i].size;
+    let mut edges: Vec<usize> = Vec::new();
+    let mut band_bottom = bottom_of(sorted[0]);
+    for (k, &i) in sorted.iter().enumerate().skip(1) {
+        if top_of(i) < band_bottom {
+            edges.push(k);
+        }
+        band_bottom = band_bottom.min(bottom_of(i));
+    }
+    let (&first, &last) = (edges.first()?, edges.last()?);
+    let med = median(idx.iter().map(|&i| segs[i].size).collect()).max(1.0);
+    let (rx0, rx1, _, _) = extent(segs, idx);
+    let lines_of = |v: &[usize]| {
+        let mut l: Vec<usize> = v.iter().map(|&i| segs[i].line).collect();
+        l.sort_unstable();
+        l.dedup();
+        l.len()
+    };
+    let centred = |i: usize| ((segs[i].x0 + segs[i].x1) / 2.0 - (rx0 + rx1) / 2.0).abs() <= 2.0 * segs[i].size.max(med);
+    let mut probe: Option<Vec<Ban>> = None;
+    for at_top in [true, false] {
+        let (piece, rest) = if at_top { (&sorted[..first], &sorted[first..]) } else { (&sorted[last..], &sorted[..last]) };
+        // the cheap tests first: lines, segments, distance, placement
+        let n = lines_of(piece);
+        if n > 2 || piece.len() != n || rest.len() < 4 {
+            continue;
+        }
+        let apart = if at_top {
+            piece.iter().fold(f32::MAX, |m, &i| m.min(segs[i].y)) - rest.iter().fold(f32::MIN, |m, &i| m.max(segs[i].y))
+        } else {
+            rest.iter().fold(f32::MAX, |m, &i| m.min(segs[i].y)) - piece.iter().fold(f32::MIN, |m, &i| m.max(segs[i].y))
+        };
+        if apart < 2.0 * med || !piece.iter().all(|&i| centred(i) || (!at_top && (segs[i].x0 - rx0).abs() <= med)) {
+            continue;
+        }
+        let mut body = rest;
+        if at_top {
+            for &e in edges.iter().skip(1).take(4) {
+                let lead = &sorted[first..e];
+                if !lead.iter().all(|&i| centred(i)) || lines_of(lead) != lead.len() || sorted.len() - e < 4 {
+                    break;
+                }
+                body = &sorted[e..];
+            }
+        }
+        // then the gutters, the widest first, each side only when needed
+        let bans = probe.get_or_insert_with(|| bans.to_vec());
+        let mut gutter = |band: &[usize]| {
+            if band.len() < 4 {
+                return None;
+            }
+            match vertical_cut(cx, band, bans, 3) {
+                Some(c) => (!part_of_entries(segs, &sorted, page, band, c, 3)).then_some(c),
+                None => vertical_cut(cx, band, bans, 2).filter(|&c| !part_of_entries(segs, &sorted, page, band, c, 2)),
+            }
+        };
+        let crosses = |c: f32| piece.iter().any(|&i| segs[i].x0 < c && segs[i].x1 > c);
+        let Some(c1) = gutter(body) else {
+            continue;
+        };
+        let across = crosses(c1) || {
+            let (l, r): (Vec<usize>, Vec<usize>) = body.iter().partition(|&&i| segs[i].x1 <= c1);
+            gutter(&l).is_some_and(crosses) || gutter(&r).is_some_and(crosses)
+        };
+        if across {
+            let k = if at_top { first } else { last };
+            return Some((sorted[..k].to_vec(), sorted[k..].to_vec()));
+        }
+    }
+    None
 }
 
 /// Split into bands at a vertical gap, but only when that unlocks a column cut.
@@ -2609,6 +2708,84 @@ mod tests {
         }
         let out = layout(&page_of(&parts));
         assert_eq!(out, format!("{title}\n{byline}\n{}", cols.join("\n")));
+    }
+
+    /// Lines of `n` characters at size `size` (width half the size a
+    /// character), `rows` of them from `top` down at `pitch`.
+    fn block(tag: &str, x: f32, top: f32, rows: usize, chars: usize, size: f32, pitch: f32) -> Vec<(String, f32, f32, f32)> {
+        (1..=rows).map(|i| (words(tag, i, chars), x, top - pitch * (i - 1) as f32, size)).collect()
+    }
+
+    fn texts(lines: &[(String, f32, f32, f32)]) -> String {
+        lines.iter().map(|l| l.0.as_str()).collect::<Vec<_>>().join("\n")
+    }
+
+    /// A footer at the left edge under the first two of four columns,
+    /// crossing the gutter between them: it comes after all four columns,
+    /// not after the second.
+    #[test]
+    fn footer_under_two_of_four_columns_comes_last() {
+        let cols: Vec<_> = [("A", 40.0), ("B", 175.0), ("C", 320.0), ("D", 455.0)].into_iter().map(|(tag, x)| block(tag, x, 700.0, 20, 26, 8.0, 10.0)).collect();
+        let footer = words("F", 1, 55);
+        let mut parts = cols.clone();
+        parts.push(one(&footer, 40.0, 480.0, 8.0));
+        let want: Vec<String> = cols.iter().map(|c| texts(c)).chain([footer]).collect();
+        assert_eq!(layout(&page_of(&parts)), want.join("\n"));
+    }
+
+    /// A line centred on three columns of different widths that crosses the
+    /// gutter between the second and third, under a title across the page:
+    /// it comes before the first column, not after it.
+    #[test]
+    fn centred_line_over_three_columns_comes_first() {
+        let title = words("T", 1, 60);
+        let line = words("S", 1, 26);
+        let cols = [block("L", 50.0, 700.0, 10, 30, 10.0, 12.0), block("M", 230.0, 700.0, 10, 20, 10.0, 12.0), block("N", 360.0, 700.0, 10, 40, 10.0, 12.0)];
+        let mut parts = vec![one(&title, 305.0 - 30.0 * 7.0, 760.0, 14.0), one(&line, 305.0 - 13.0 * 5.0, 730.0, 10.0)];
+        parts.extend(cols.iter().cloned());
+        let want: Vec<String> = [title, line].into_iter().chain(cols.iter().map(|c| texts(c))).collect();
+        assert_eq!(layout(&page_of(&parts)), want.join("\n"));
+    }
+
+    /// A resume: a large name flush left over a tagline, entries with a date
+    /// and a place set flush right on their rows, and a sidebar at the right.
+    /// The name crosses the gap beside the dates, but it is not taken out
+    /// before the columns: cut again without it, the main column would read
+    /// its dates as a column of their own.
+    #[test]
+    fn name_flush_left_over_dated_entries_stays() {
+        let (size, pitch, right) = (9.5, 13.5, 360.0);
+        let name = words("NM", 1, 21);
+        let tagline = words("TG", 1, 28);
+        let mut main: Vec<(String, f32, f32, f32)> = vec![(name.clone(), 50.0, 775.0, 24.0), (tagline.clone(), 50.0, 755.0, 11.0)];
+        let mut want = vec![name, tagline];
+        let flush = |t: String, y: f32| { let x = right - t.chars().count() as f32 * size * 0.5; (t, x, y, size) };
+        let mut y = 725.0;
+        for (s, entries) in [(0, [(1, 4), (2, 1), (3, 3)].as_slice()), (1, [(4, 2), (5, 1)].as_slice())] {
+            let heading = words("M", s, 9);
+            main.push((heading.clone(), 50.0, y, 12.0));
+            want.push(heading);
+            y -= pitch * 1.3;
+            for &(e, bullets) in entries {
+                let rows = [(words("N", e, 19), words("D", e, 15)), (words("T", e, 14), words("P", e, 14))];
+                for (label, value) in rows {
+                    want.push(format!("{label} {value}"));
+                    main.push((label, 50.0, y, size));
+                    main.push(flush(value, y));
+                    y -= pitch;
+                }
+                for b in 1..=bullets {
+                    let t = words(&format!("b{e}x"), b, 20 + 4 * b);
+                    main.push((t.clone(), 50.0, y, size));
+                    want.push(t);
+                    y -= pitch;
+                }
+                y -= pitch * 0.5;
+            }
+        }
+        let side = block("S", 390.0, 722.0, 19, 16, 8.5, 11.5);
+        want.push(texts(&side));
+        assert_eq!(layout(&page_of(&[main, side])), want.join("\n"));
     }
 
     /// A two-line block at the left that starts one line below the top of a
