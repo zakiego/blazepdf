@@ -819,8 +819,11 @@ pub enum Doc {
     Other,
     /// The furniture copied 6 to 20 points higher or lower: no repeat.
     Shifted,
-    /// The furniture copied, and the first line of the right-hand column (or
-    /// the last line of the left-hand one) too.
+    /// The furniture copied, and one line of the body too: the row on the
+    /// last body baseline, or else the first, when it lies in one column
+    /// (columns of unequal length), so a reader that takes a whole row that
+    /// repeats for furniture takes it; otherwise the first line of the
+    /// right-hand column (or the last line of the left-hand one).
     BodyRepeat,
     /// The furniture copied, and the first 6 body rows too.
     Deep,
@@ -934,9 +937,19 @@ pub fn neighbours(
     let copied: Vec<Run> = match style {
         Doc::BodyRepeat => {
             let mid = (bx0 + bx1) / 2.0;
-            let right = body.iter().filter(|r| r.x0 >= mid).max_by(|a, b| a.y0.total_cmp(&b.y0).then(b.x0.total_cmp(&a.x0)));
-            let left = || body.iter().filter(|r| r.x0 < mid).min_by(|a, b| a.y0.total_cmp(&b.y0).then(a.x0.total_cmp(&b.x0)));
-            right.or_else(left).into_iter().copied().collect()
+            // the runs on baseline `y` when they all lie on one side of the
+            // body's middle
+            let one_column = |y: f32| {
+                let on: Vec<Run> = body.iter().filter(|r| same_row(r.y0, y)).copied().collect();
+                (on.iter().all(|r| r.x1 <= mid) || on.iter().all(|r| r.x0 >= mid)).then_some(on)
+            };
+            if let Some(on) = rows.last().and_then(|&y| one_column(y)).or_else(|| rows.first().and_then(|&y| one_column(y))) {
+                on
+            } else {
+                let right = body.iter().filter(|r| r.x0 >= mid).max_by(|a, b| a.y0.total_cmp(&b.y0).then(b.x0.total_cmp(&a.x0)));
+                let left = || body.iter().filter(|r| r.x0 < mid).min_by(|a, b| a.y0.total_cmp(&b.y0).then(a.x0.total_cmp(&b.x0)));
+                right.or_else(left).into_iter().copied().collect()
+            }
         }
         Doc::Deep => {
             let deep = &rows[..rows.len().min(6)];
