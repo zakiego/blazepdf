@@ -397,6 +397,68 @@ fn by_text(window: &[&Edge], p: usize, row: &EdgeRow, side: Side, need: usize) -
         .collect()
 }
 
+/// A line of a column sits at most this many of the column's line pitches
+/// from the column's next line.
+const PITCH: f32 = 1.6;
+
+/// The column that a line from `x0` to `x1` on row `k` of `rows` (one side
+/// of `e`, from the edge inwards) goes on: the first row further in with a
+/// piece across the line holds the column's next line, nothing of that
+/// column lies between them, and the line is within [`PITCH`] of the
+/// column's own line pitch from it. The line starts where the column's next
+/// line or the one after it starts, or lies inside the two. Gives the index
+/// of the column's next row and the column's left and right edges.
+fn column_at(e: &Edge, rows: &[EdgeRow], k: usize, x0: f32, x1: f32) -> Option<(usize, f32, f32)> {
+    let (j1, q1) = rows.iter().enumerate().skip(k + 1).find_map(|(j, r)| e.pieces(r).iter().find(|q| q.x0 < x1 && x0 < q.x1).map(|q| (j, q)))?;
+    let across = |r: &EdgeRow| e.pieces(r).iter().find(|q| q.x0 < q1.x1 && q1.x0 < q.x1);
+    if rows[k + 1..j1].iter().any(|r| across(r).is_some()) {
+        return None;
+    }
+    let (r2, q2) = rows[j1 + 1..].iter().find_map(|r| across(r).map(|q| (r, q)))?;
+    let y1 = rows[j1].y;
+    let pitch = (y1 - r2.y).abs();
+    if pitch <= 0.0 || (rows[k].y - y1).abs() > PITCH * pitch {
+        return None;
+    }
+    let (cx0, cx1) = (q1.x0.min(q2.x0), q1.x1.max(q2.x1));
+    let inside = (x0 - q1.x0).abs() <= NEAR || (x0 - cx0).abs() <= NEAR || (x0 >= cx0 - NEAR && x1 <= cx1);
+    inside.then_some((j1, cx0, cx1))
+}
+
+/// Whether row `k` of `rows` (one side of `e`, from the edge inwards) is a
+/// line of one column of the body, with another column beside it: the last
+/// line of a column that ends lower than the one beside it, or the first of
+/// one that starts higher. Gives the index of the column's next row.
+fn continues_column(e: &Edge, rows: &[EdgeRow], k: usize) -> Option<usize> {
+    let row = &rows[k];
+    let ps = e.pieces(row);
+    let (first, last) = (ps.first()?, ps.last()?);
+    if let Some((j, cx0, cx1)) = column_at(e, rows, k, first.x0, last.x1) {
+        // another column: a piece clear of this one on another edge row
+        let (lo, hi) = (cx0.min(first.x0), cx1.max(last.x1));
+        let beside = e.top.iter().chain(&e.bottom).filter(|r| r.y != row.y).any(|r| e.pieces(r).iter().any(|q| q.x1 < lo || q.x0 > hi));
+        if beside {
+            return Some(j);
+        }
+    }
+    if ps.len() < 2 {
+        return None;
+    }
+    // each piece heads (or ends) a column of its own: a head over each
+    // column on one baseline
+    let mut next = usize::MAX;
+    let mut cols: Vec<(f32, f32)> = Vec::new();
+    for p in ps {
+        let (j, cx0, cx1) = column_at(e, rows, k, p.x0, p.x1)?;
+        if cols.iter().any(|&(a, b)| a < cx1 && cx0 < b) {
+            return None;
+        }
+        cols.push((cx0, cx1));
+        next = next.min(j);
+    }
+    Some(next)
+}
+
 /// How many rows of `side` peel as furniture, from the edge inwards.
 fn peel(window: &[&Edge], at: usize, side: Side, need: usize) -> usize {
     let e = window[at];
@@ -406,7 +468,8 @@ fn peel(window: &[&Edge], at: usize, side: Side, need: usize) -> usize {
         Side::Bottom => DEEP_BOTTOM,
     };
     let mut peeled = 0;
-    for row in rows {
+    let mut conts: Vec<(usize, usize)> = Vec::new();
+    for (k, row) in rows.iter().enumerate() {
         let mut rep = by_text(window, at, row, side, need);
         if !rep.iter().any(|&r| r) {
             break;
@@ -468,6 +531,11 @@ fn peel(window: &[&Edge], at: usize, side: Side, need: usize) -> usize {
         if !rep.iter().all(|&r| r) {
             break;
         }
+        // a row that goes on a column of the body; the rows after it still
+        // count towards the depth, so a deep block stays no furniture
+        if let Some(j) = continues_column(e, rows, k) {
+            conts.push((k, j));
+        }
         peeled += 1;
         // a block deeper than a header is no furniture, unless it is the
         // whole page
@@ -478,7 +546,9 @@ fn peel(window: &[&Edge], at: usize, side: Side, need: usize) -> usize {
     if peeled > deep && peeled < e.rows as usize {
         return 0;
     }
-    peeled
+    // furniture stops at the first row that goes on a column whose next line
+    // is not furniture too (a letterhead's first line goes on its second)
+    conts.iter().find(|&&(_, j)| j >= peeled).map_or(peeled, |&(k, _)| peeled.min(k))
 }
 
 /// The header and footer of page `at` of `window`, which holds the edge lines
@@ -487,7 +557,10 @@ fn peel(window: &[&Edge], at: usize, side: Side, need: usize) -> usize {
 /// the rows before it repeats at the same place on the other pages: on two of
 /// them, or one when the window has three pages or fewer. Page numbers repeat
 /// when they count with the pages. A block deeper than four rows at the top or
-/// three at the bottom is not furniture, unless it is the whole page.
+/// three at the bottom is not furniture, unless it is the whole page. A row
+/// that is a line of one column, with another column beside it, is body even
+/// when it repeats: the last line of a column that ends lower than the one
+/// beside it, or the first of one that starts higher.
 pub fn furniture(window: &[&Edge], at: usize) -> Furniture {
     let Some(e) = window.get(at) else {
         return Furniture::default();
@@ -1228,5 +1301,85 @@ mod tests {
             v
         });
         assert_eq!(furniture_of(&ps, 2), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_line_that_repeats_at_the_end_of_one_column_is_body() {
+        // the left column ends lower than the right one with the same note
+        // on every page, 16 points under its last line (12 apart); the page
+        // number under both columns is furniture
+        let ps = pages(6, |i| {
+            let mut v = columns(i, 30);
+            v.push(("* Prices exclude tax and delivery.".into(), 72.0, 700.0 - 12.0 * 29.0 - 16.0, 9.0));
+            v.push(((i + 1).to_string(), 300.0, 40.0, 9.0));
+            v
+        });
+        for at in 0..6 {
+            assert_eq!(furniture_of(&ps, at), (vec![], s(&[&(at + 1).to_string()])), "page {at}");
+        }
+        // a two-page file: the same line 18 points under the left column
+        let ps = pages(2, |i| {
+            let mut v = columns(i, 30);
+            v.push(("Please initial here:".into(), 72.0, 700.0 - 12.0 * 29.0 - 18.0, 10.0));
+            v
+        });
+        assert_eq!(furniture_of(&ps, 0), (vec![], vec![]));
+        assert_eq!(furniture_of(&ps, 1), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_line_that_repeats_at_the_top_of_one_column_is_body() {
+        // the right column starts one line higher than the left one, with a
+        // line that repeats on every page; the running header above both is
+        // furniture
+        let ps = pages(5, |i| {
+            let mut v = columns(i, 40);
+            v.push(("Running header".into(), 72.0, 760.0, 9.0));
+            v.push(("Term Meaning".into(), 320.0, 712.0, 10.0));
+            v
+        });
+        assert_eq!(furniture_of(&ps, 2).0, s(&["Running header"]));
+        // a head over each column on one baseline, 18 points over the columns
+        let ps = pages(5, |i| {
+            let mut v = columns(i, 40);
+            v.push(("Glossary (continued)".into(), 72.0, 718.0, 11.0));
+            v.push(("Term Meaning".into(), 320.0, 718.0, 11.0));
+            v
+        });
+        assert_eq!(furniture_of(&ps, 2), (vec![], vec![]));
+    }
+
+    #[test]
+    fn furniture_near_one_column_stays_furniture() {
+        // a header at the right, 40 points above the columns, over only the
+        // longer lines of the right column: those lines are 36 points apart,
+        // but the column's own pitch is 12
+        let ps = pages(5, |i| {
+            let mut v = columns(i, 40);
+            for k in [1usize, 4] {
+                let y = 700.0 - 12.0 * k as f32;
+                let at = v.iter().position(|r| r.1 == 320.0 && r.2 == y).unwrap();
+                v[at].0 = format!("{} {} {}", word(i * 1000 + k + 300), word(i * 1000 + k + 600), word(i * 1000 + k + 800));
+            }
+            v.push(("Chapter Two".into(), 420.0, 740.0, 9.0));
+            v
+        });
+        assert_eq!(furniture_of(&ps, 2).0, s(&["Chapter Two"]));
+        // a letterhead of two lines 10 points apart over a table of two
+        // columns: the first line goes on the second, which repeats too
+        let ps = pages(5, |i| {
+            let mut v = columns(i, 40);
+            v.push(("Acme Bank".into(), 72.0, 744.0, 8.0));
+            v.push(("1 Main Street".into(), 72.0, 734.0, 8.0));
+            v
+        });
+        assert_eq!(furniture_of(&ps, 2).0, s(&["1 Main Street", "Acme Bank"]));
+        // a page number under one column of a one-column page is furniture
+        let ps = pages(5, |i| {
+            let mut v: Spec = (0..40).map(|k| (format!("{} {} {}", word(i * 1000 + k), word(i * 1000 + k + 500), word(i * 1000 + k + 900)), 72.0, 700.0 - 12.0 * k as f32, 10.0)).collect();
+            v.push(((i + 1).to_string(), 90.0, 700.0 - 12.0 * 39.0 - 16.0, 9.0));
+            v
+        });
+        assert_eq!(furniture_of(&ps, 2).1, s(&["3"]));
     }
 }
