@@ -218,13 +218,14 @@ impl Cx<'_> {
         // (it starts at `a` or later)
         let edges = lines.edges.get_or_insert_with(|| line_edges(self.segs, idx));
         let (mut nl, mut nr) = (0, 0);
-        let mut shared: Vec<f32> = Vec::new();
+        // each shared baseline: its height, its line and where its text starts
+        let mut shared: Vec<(f32, usize, f32)> = Vec::new();
         for l in edges.iter() {
             let (left, right) = (l.1 < a, l.3 > cur);
             nl += left as usize;
             nr += right as usize;
             if left && right && (l.4 - l.2).abs() <= 0.15 * med {
-                shared.push(l.2);
+                shared.push((l.2, l.0, l.1));
             }
         }
         // a shared baseline with a rule for half the lines of the longer side
@@ -237,28 +238,68 @@ impl Cx<'_> {
         // starting in it or at most an em after it
         let at_left = |h: &Rule| h.x1 < a && h.x1 >= cur - 3.0 * med;
         let at_right = |h: &Rule| h.x0 > cur && h.x0 <= a + med;
-        let (mut with, mut on_left, mut on_right) = (0, false, false);
-        for (k, &y) in shared.iter().enumerate() {
-            // down to the next shared baseline, at most 3.9 em
-            let floor = shared.get(k + 1).map_or(y - 3.9 * med, |&next| (next + 0.8 * med).max(y - 3.9 * med));
-            let band = self.rules.h_at(floor.min(y - 0.05 * med), y);
-            // a rule of its own under the text at each edge of the gap
-            let left = band.iter().any(|h| long(h) && h.x0 < cur - med && at_left(h));
-            let right = band.iter().any(|h| long(h) && h.x1 > a + med && at_right(h));
-            if left && right {
-                continue;
+        // The baselines with a line to write on, and the sides those lines
+        // are on. `strict` adds two tests that can only drop a baseline: a
+        // leader is not a line to write on, and a long rule that starts where
+        // the line's text starts is the left side's own rule.
+        let count = |strict: bool| {
+            let (mut with, mut on_left, mut on_right) = (0, false, false);
+            for (k, &(y, line, start)) in shared.iter().enumerate() {
+                // down to the next shared baseline, at most 3.9 em
+                let floor = shared.get(k + 1).map_or(y - 3.9 * med, |&(next, ..)| (next + 0.8 * med).max(y - 3.9 * med));
+                let band = self.rules.h_at(floor.min(y - 0.05 * med), y);
+                // a rule of its own under the text at each edge of the gap
+                // (on the left, also a short rule under a heading where the
+                // line starts)
+                let left = band.iter().any(|h| long(h) && h.x1 < a && ((h.x0 < cur - med && at_left(h)) || (strict && (h.x0 - start).abs() <= med)));
+                let right = band.iter().any(|h| long(h) && h.x1 > a + med && at_right(h));
+                if left && right {
+                    continue;
+                }
+                // a rule away from the gap at the height of a rule across it
+                let level = |h: &Rule| band.iter().any(|c| c.x0 < cur - med && c.x1 > a + med && (c.y0 - h.y0).abs() <= 0.5 * med);
+                // a leader: no text over it, running from the end of one piece
+                // of text to the start of the next on its line (within 1.5
+                // em), both on its side of the gap. The text is looked up on
+                // the page, not in the region: once a column is cut off, the
+                // rest of the region still sees that column's leaders.
+                // Segments are in line order, so only the lines from this one
+                // down are read.
+                let leader = |h: &Rule| {
+                    let lhs = h.x1 <= mid;
+                    let (mut before, mut after) = (false, false);
+                    let from = self.segs.partition_point(|s| s.line < line);
+                    for s in self.segs[from..].iter().take_while(|s| s.line <= line + 4) {
+                        let off_side = if lhs { s.x1 > cur + 0.5 * med } else { s.x0 < a - 0.5 * med };
+                        if s.y < h.y0 - 0.3 * med || s.y > h.y0 + 0.6 * med || off_side {
+                            continue;
+                        }
+                        if s.x0 < h.x1 - 0.5 * med && s.x1 > h.x0 + 0.5 * med {
+                            return false;
+                        }
+                        before |= s.x1 <= h.x0 + 0.5 * med && s.x1 >= h.x0 - 1.5 * med;
+                        after |= s.x0 >= h.x1 - 0.5 * med && s.x0 <= h.x1 + 1.5 * med;
+                    }
+                    before && after
+                };
+                let mut hit = false;
+                for h in band.iter().filter(|h| entry_rule(h, cur, a, med) && h.y0 >= span.1 - med && h.y0 <= span.0 && (at_left(h) || at_right(h) || !level(h)) && !(strict && leader(h))) {
+                    on_left |= h.x1 <= mid;
+                    on_right |= h.x0 >= mid;
+                    hit = true;
+                }
+                with += usize::from(hit);
             }
-            // a rule away from the gap at the height of a rule across it
-            let level = |h: &Rule| band.iter().any(|c| c.x0 < cur - med && c.x1 > a + med && (c.y0 - h.y0).abs() <= 0.5 * med);
-            let mut hit = false;
-            for h in band.iter().filter(|h| entry_rule(h, cur, a, med) && h.y0 >= span.1 - med && h.y0 <= span.0 && (at_left(h) || at_right(h) || !level(h))) {
-                on_left |= h.x1 <= mid;
-                on_right |= h.x0 >= mid;
-                hit = true;
-            }
-            with += usize::from(hit);
+            (with, on_left, on_right)
+        };
+        let enough = |with: usize| with >= 2 && 2 * with >= nl.max(nr);
+        // the strict count only when the plain one says rows: most regions
+        // stop at the plain one
+        if !enough(count(false).0) {
+            return false;
         }
-        if with < 2 || 2 * with < nl.max(nr) {
+        let (with, on_left, on_right) = count(true);
+        if !enough(with) {
             return false;
         }
         // rules on one side only: a column of prose on the other (median
@@ -4296,6 +4337,85 @@ mod rule_tests {
         let want = format!("{}\n{}", prose.join("\n"), table.join("\n"));
         assert_eq!(layout(&with(&items, &[])), want);
         assert_eq!(layout(&with(&items, &rules)), want);
+    }
+
+    /// Runs of Courier, (text, x, y, size): 0.6 of the size per character
+    /// wide, as the crafted pages of the reviews set them.
+    fn courier(items: &[(String, f32, f32, f32)], rules: Vec<Rule>) -> PageRuns {
+        let mut p = PageRuns::default();
+        for (s, x, y, size) in items {
+            let start = p.text.len() as u32;
+            p.text.push_str(s);
+            let w = s.chars().count() as f32 * 0.6 * size;
+            p.runs.push(Run { start, end: p.text.len() as u32, x0: *x, y0: *y, x1: *x + w, y1: *y, size: *size, space: size / 4.0 });
+        }
+        p.rules = merge_rules(rules, &[0.0, 0.0, 612.0, 792.0]);
+        p
+    }
+
+    /// `n` characters of filler after `tag`, no trailing space.
+    fn filler(tag: &str, n: usize) -> String {
+        let s = format!("{tag} aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj");
+        s[..n].trim_end().to_string()
+    }
+
+    /// Columns of a name at the left and a number at the right of each line,
+    /// a drawn leader from the name to the number `dy` from the baseline.
+    /// Returns the page and its text read column by column.
+    fn leader_columns(cols: usize, rows: usize, (x0, w, gap): (f32, f32, f32), pitch: f32, size: f32, dy: f32, tag: &str) -> (PageRuns, String) {
+        let cw = 0.6 * size;
+        let (mut items, mut rules, mut want) = (Vec::new(), Vec::new(), Vec::new());
+        for c in 0..cols {
+            let x = x0 + c as f32 * (w + gap);
+            for k in 0..rows {
+                let (y, n) = (700.0 - pitch * k as f32, c * rows + k + 1);
+                let name = filler(&format!("{tag}{n:02}"), 10 + (n * 5) % 8);
+                let num = format!("{}", n * 3 + 1);
+                let (nw, vw) = (name.len() as f32 * cw, num.len() as f32 * cw);
+                rules.push(h(x + nw + 3.0, x + w - vw - 3.0, y + dy));
+                want.push(format!("{name} {num}"));
+                items.extend([(name, x, y, size), (num, x + w - vw, y, size)]);
+            }
+        }
+        (courier(&items, rules), want.join("\n"))
+    }
+
+    /// Review-5-2 finding 1: a menu in two columns, a drawn leader from each
+    /// dish to its price a point under the baseline. A leader runs from text
+    /// to text on its own side of the gap and is not a line to write on.
+    /// Column by column.
+    #[test]
+    fn a_menu_in_two_columns_with_leaders_reads_column_by_column() {
+        let (p, want) = leader_columns(2, 18, (50.0, 240.0, 30.0), 16.0, 10.0, -1.0, "Dish");
+        assert_eq!(layout(&p), want);
+    }
+
+    /// Review-5-2 finding 1: a contents list in three columns, a leader from
+    /// each entry to its page number. Once the first column is cut off, the
+    /// other two still see its leaders. Column by column.
+    #[test]
+    fn a_contents_list_in_three_columns_with_leaders_reads_column_by_column() {
+        let (p, want) = leader_columns(3, 30, (40.0, 160.0, 24.0), 12.0, 9.0, -0.5, "Sec");
+        assert_eq!(layout(&p), want);
+    }
+
+    /// Review-5-2 finding 1: two columns of four headings, a short accent
+    /// rule under each heading where its column starts and a line of text
+    /// under it. Column by column.
+    #[test]
+    fn headings_with_a_short_rule_under_each_in_two_columns_read_column_by_column() {
+        let (mut items, mut rules, mut want) = (Vec::new(), Vec::new(), Vec::new());
+        for (k, x) in [50.0f32, 320.0].into_iter().enumerate() {
+            let mut y = 700.0;
+            for p in 0..4 {
+                let (head, line) = (filler(&format!("Head{k}{p}"), 12), filler(&format!("h{k}{p}l0"), 30));
+                rules.push(h(x, x + 40.0, y - 4.0));
+                want.extend([head.clone(), line.clone()]);
+                items.extend([(head, x, y, 11.0), (line, x, y - 14.0, 9.0)]);
+                y -= 36.0;
+            }
+        }
+        assert_eq!(layout(&courier(&items, rules)), want.join("\n"));
     }
 
     /// A bank statement: the customer's address beside a boxed account summary
