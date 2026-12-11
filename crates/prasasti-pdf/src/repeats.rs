@@ -184,6 +184,11 @@ fn pieces(page: &PageRuns, line: &[usize], buf: &mut Scratch, e: &mut Edge) {
     sorted.clear();
     sorted.extend_from_slice(line);
     sorted.sort_unstable_by(|&a, &b| runs[a].x0.total_cmp(&runs[b].x0).then(a.cmp(&b)));
+    // a group of white space is no piece, but its runs go with the piece
+    // before it (or, before the first, the one after it), so they move with
+    // the row
+    let first_piece = e.all_pieces.len();
+    let mut blank_from: Option<u32> = None;
     let mut start = 0;
     while start < sorted.len() {
         let mut end = start + 1;
@@ -196,6 +201,22 @@ fn pieces(page: &PageRuns, line: &[usize], buf: &mut Scratch, e: &mut Edge) {
         }
         let g = &sorted[start..end];
         start = end;
+        let blank = g.iter().all(|&i| page.text.get(runs[i].start as usize..runs[i].end as usize).is_none_or(|t| t.trim().is_empty()));
+        if blank {
+            let has_prev = e.all_pieces.len() > first_piece;
+            match e.all_pieces.last_mut().filter(|_| has_prev) {
+                // the previous piece's runs end the list: extend them
+                Some(prev) => {
+                    e.all_runs.extend(g.iter().map(|&i| i as u32));
+                    prev.runs.1 = e.all_runs.len() as u32;
+                }
+                None => {
+                    blank_from.get_or_insert(e.all_runs.len() as u32);
+                    e.all_runs.extend(g.iter().map(|&i| i as u32));
+                }
+            }
+            continue;
+        }
         // the text lowercased without white space: bytes for ASCII runs, a
         // string as soon as one run is not
         let bytes = &mut buf.bytes;
@@ -243,7 +264,7 @@ fn pieces(page: &PageRuns, line: &[usize], buf: &mut Scratch, e: &mut Edge) {
             Kind::Number(_) if s.bytes().any(|b| b.is_ascii_alphabetic()) => Some(hash(s.as_bytes())),
             _ => None,
         };
-        let from = e.all_runs.len() as u32;
+        let from = blank_from.take().unwrap_or(e.all_runs.len() as u32);
         e.all_runs.extend(g.iter().map(|&i| i as u32));
         e.all_pieces.push(EdgePiece {
             x0: g.iter().map(|&i| runs[i].x0.min(runs[i].x1)).fold(f32::INFINITY, f32::min),

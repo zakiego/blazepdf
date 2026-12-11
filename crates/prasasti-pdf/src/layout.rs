@@ -521,7 +521,9 @@ fn layout_full(page: &PageRuns, mut spans: Option<&mut Vec<Span>>, furniture: Op
         let rules: &[Rule] = if upright { &page.rules } else { &[] };
         match furniture.filter(|_| upright) {
             Some(f) => {
-                let bottom: Vec<Item> = items.iter().copied().filter(|it| f.bottom.contains(&(it.run as u32))).collect();
+                // white space on a furniture row moves with it and is left
+                // out: it would only pad the row's line
+                let bottom: Vec<Item> = items.iter().copied().filter(|it| f.bottom.contains(&(it.run as u32)) && !run_text(page, &runs[it.run]).trim().is_empty()).collect();
                 layout_part(page, rules, items, &mut out, spans.as_deref_mut(), Some(f));
                 if !bottom.is_empty() {
                     if !out.is_empty() && !out.ends_with('\n') {
@@ -681,7 +683,7 @@ fn layout_part(page: &PageRuns, rules: &[Rule], mut items: Vec<Item>, out: &mut 
         emit_leaves(page, &items, &order, &segs, leaves, out, spans, None);
         return;
     };
-    // 0 header, 1 the rest, 2 footer
+    // 0 header, 1 the rest, 2 footer, 3 white space of either, left out
     let mut part = vec![1u8; page.runs.len()];
     for &r in &f.top {
         if let Some(p) = part.get_mut(r as usize) {
@@ -691,6 +693,11 @@ fn layout_part(page: &PageRuns, rules: &[Rule], mut items: Vec<Item>, out: &mut 
     for &r in &f.bottom {
         if let Some(p) = part.get_mut(r as usize).filter(|p| **p == 1) {
             *p = 2;
+        }
+    }
+    for &r in f.top.iter().chain(&f.bottom) {
+        if runs.get(r as usize).is_some_and(|run| run_text(page, run).trim().is_empty()) {
+            part[r as usize] = 3;
         }
     }
     let of = |k: usize| part[items[k].run];
@@ -1817,6 +1824,30 @@ mod tests {
             let body: Vec<&str> = lines[..lines.len() - 1].to_vec();
             let want: Vec<String> = (0..3).flat_map(|c| (0..30).map(move |k| format!("{tag}{c}x{k} aaaa bbbb cccc"))).collect();
             assert_eq!(body, want);
+        }
+    }
+
+    #[test]
+    fn a_blank_run_on_a_footer_row_moves_with_it() {
+        // a footer "1", a run of spaces more than an em away, "Quarterly
+        // review", under two columns: the blank run leaves with the row and
+        // no line of white space is left between the columns
+        let pages: Vec<PageRuns> = (0..5)
+            .map(|i| {
+                let tag = (b'a' + i as u8) as char;
+                page_of(&[
+                    column(&format!("{tag}l"), 72.0, 700.0, 20),
+                    column(&format!("{tag}r"), 320.0, 700.0, 20),
+                    one(&(1 + i).to_string(), 72.0, 40.0, 10.0),
+                    one("     ", 200.0, 40.0, 10.0),
+                    one("Quarterly review", 450.0, 40.0, 10.0),
+                ])
+            })
+            .collect();
+        for (i, text) in among(&pages).iter().enumerate() {
+            let lines: Vec<&str> = text.lines().collect();
+            assert!(lines.iter().all(|l| !l.trim().is_empty()), "page {i}: {text}");
+            assert!(lines.last().is_some_and(|l| l.starts_with(&(1 + i).to_string()) && l.ends_with("Quarterly review")), "page {i}: {text}");
         }
     }
 
