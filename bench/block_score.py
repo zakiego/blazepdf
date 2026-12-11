@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 
 MIN_LETTERS = 12
 
@@ -43,12 +44,100 @@ def scored_blocks(blocks: list[str], artifact: str = "") -> list[tuple[int, str]
     return out
 
 
-def page_score(blocks: list[str], out_text: str, artifact: str = "") -> tuple[int, int, int, int]:
+def row_window(out: str, s: str, cells: list[str] | None = None) -> int:
+    """Where a table row is in `out` read line by line across its cells, or -1.
+
+    `s` is the row's squashed text and `cells` its cells' texts. The row is
+    whole at the first window of `out` as long as `s` that holds exactly the
+    letters of `s`, and in which every cell is read whole (cell_runs). A foreign word inside the row, or a table cut into
+    columns (other rows' cells inside every row's window), leaves no such
+    window. So does a row whose cells of several lines are read line by line
+    across each other (one line of each cell, then the next line of each):
+    the letters are all there, but no cell of two lines is one run.
+
+    The order of the cells inside the window is not checked. Requiring the
+    start of each cell in cell order was tried: it flags a cell set in the
+    middle of its row's height (a row label beside three lines) and read on
+    the line it sits on, which is a fair reading of the printed row. Such a
+    cell is on one line, so it is one run wherever it lands, and cell_runs
+    takes it out before it asks the cell it splits to be one run.
+    """
+    n = len(s)
+    if n == 0 or n > len(out):
+        return -1
+    need = Counter(s)
+    have = Counter(out[:n])
+    diff = sum(1 for c in need.keys() | have.keys() if need[c] != have[c])
+    if diff == 0 and cell_runs(out[:n], cells):
+        return 0
+    for k in range(n, len(out)):
+        for c, d in ((out[k], 1), (out[k - n], -1)):
+            before = have[c] == need[c]
+            have[c] += d
+            diff += before - (have[c] == need[c])
+        if diff == 0 and cell_runs(out[k - n + 1 : k + 1], cells):
+            return k - n + 1
+    return -1
+
+
+# The letters a cell needs before row_window asks it to be one run: a
+# shorter cell (a number, a code, "Yes") is on one line anyway.
+MIN_CELL = 4
+
+
+def cell_runs(window: str, cells: list[str] | None) -> bool:
+    """Whether the cells of a row are read whole in `window` (squashed): every
+    cell of MIN_CELL letters or more is one run, once the cells that are one
+    run are taken out. A cell set in the middle of its row's height (a label,
+    "3 years.") and read on the printed line it sits on splits its
+    neighbour's lines and is taken out first; two cells of several lines
+    read line by line across each other stay torn."""
+    sq = [c for c in (squash(cell) for cell in cells or ()) if c]
+    torn = [c for c in sq if len(c) >= MIN_CELL and c not in window]
+    if not torn:
+        return True
+    # take the whole cells out, longest first. A text found more than once
+    # ("na" of "N/A" is also in "uNAuthorized") is tried at each place, and
+    # the row is whole when some choice leaves every torn cell one run. The
+    # tries are bounded, so a long row of repeated short cells costs little.
+    whole = sorted((c for c in sq if c in window), key=len, reverse=True)
+    budget = [CELL_TRIES]
+
+    def take(rest: str, k: int) -> bool:
+        if all(c in rest for c in torn):
+            return True
+        if k == len(whole) or budget[0] <= 0:
+            return False
+        c = whole[k]
+        pos = rest.find(c)
+        if pos < 0:
+            return take(rest, k + 1)
+        many = rest.find(c, pos + 1) >= 0
+        while pos >= 0 and budget[0] > 0:
+            budget[0] -= 1
+            if take(rest[:pos] + rest[pos + len(c) :], k + 1):
+                return True
+            pos = rest.find(c, pos + 1)
+        # or left in, as before the search, when it is found more than once
+        return many and take(rest, k + 1)
+
+    return take(window, 0)
+
+
+# Ways cell_runs tries to take the whole cells out of one window.
+CELL_TRIES = 2000
+
+
+def page_score(blocks: list[str], out_text: str, artifact: str = "", rows: list | None = None) -> tuple[int, int, int, int]:
     """(scored blocks, broken, order breaks, repeated) for one page.
 
-    Broken: a block's letters are not one run in the output. Order break:
+    Broken: a block's letters are not one run in the output, and for a table
+    row (`rows`, from the truth: per block None, or the row's cells) not
+    either read line by line across its cells with each cell one run
+    (row_window). Order break:
     among the blocks found, the next one in the output is not the next one in
-    the truth. Repeated: a block that is in the output more than once.
+    the truth; a row read line by line is where its window starts. Repeated:
+    a block that is in the output more than once.
     """
     out = squash(out_text)
     scored: list[tuple[int, int | None]] = []
@@ -57,6 +146,8 @@ def page_score(blocks: list[str], out_text: str, artifact: str = "") -> tuple[in
         pos = out.find(s)
         if pos >= 0 and out.find(s, pos + 1) >= 0:
             repeated += 1
+        if pos < 0 and rows and i < len(rows) and rows[i]:
+            pos = row_window(out, s, rows[i])
         scored.append((i, pos if pos >= 0 else None))
     broken = sum(1 for _, p in scored if p is None)
     found = sorted((p, i) for i, p in scored if p is not None)
@@ -66,13 +157,35 @@ def page_score(blocks: list[str], out_text: str, artifact: str = "") -> tuple[in
     return len(scored), broken, breaks, repeated
 
 
+def torn_cells(blocks: list[str], out_text: str, artifact: str = "", rows: list | None = None) -> int:
+    """Cells of MIN_LETTERS letters or more, in the scored table rows of a
+    page that are not whole (page_score), whose letters are not one run of
+    the output: a cell read line by line across its neighbours.
+
+    The row score can't tell a row cut into columns (each cell whole, the
+    row's cells apart) from a row whose cells are torn into each other's
+    lines: both are a broken row. This count tells them apart, so a layout
+    change that turns the first into the second is a worse number."""
+    if not rows:
+        return 0
+    out = squash(out_text)
+    n = 0
+    for i, s in scored_blocks(blocks, artifact):
+        if i >= len(rows) or not rows[i] or s in out or row_window(out, s, rows[i]) >= 0:
+            continue
+        n += sum(1 for c in (squash(cell) for cell in rows[i]) if len(c) >= MIN_LETTERS and c not in out)
+    return n
+
+
 def file_score(pages: list[dict], texts: list[str], artifacts: list[str] | None = None) -> dict:
-    tot = {"pages": 0, "bad_pages": 0, "blocks": 0, "broken": 0, "order_breaks": 0, "repeated": 0}
+    tot = {"pages": 0, "bad_pages": 0, "blocks": 0, "broken": 0, "order_breaks": 0, "repeated": 0, "torn_cells": 0}
     for i, t in enumerate(pages):
         artifact = artifacts[i] if artifacts and i < len(artifacts) else ""
-        n, broken, breaks, repeated = page_score(t["blocks"], texts[i] if i < len(texts) else "", artifact)
+        text = texts[i] if i < len(texts) else ""
+        n, broken, breaks, repeated = page_score(t["blocks"], text, artifact, t.get("rows"))
         if n == 0:
             continue
+        tot["torn_cells"] += torn_cells(t["blocks"], text, artifact, t.get("rows"))
         tot["pages"] += 1
         tot["bad_pages"] += broken + breaks + repeated > 0
         tot["blocks"] += n
@@ -141,13 +254,14 @@ def torn_rows(printed: str, text: str, reference: str) -> int:
     return sum(1 for p in row_pairs(printed) if p in ref and p not in out)
 
 
-def page_measures(text: str, printed: str, blocks: list[str] | None = None, artifact: str = "", reference: str | None = None) -> tuple[int, int, int, int]:
+def page_measures(text: str, printed: str, blocks: list[str] | None = None, artifact: str = "", reference: str | None = None, rows: list | None = None) -> tuple[int, int, int, int]:
     """(block errors, short lines, detached marks, torn rows) of one page.
     The block errors (broken, order breaks and repeated) are 0 without a
-    truth. Torn rows are judged against `reference`, the tag reading of the
-    page; by default the truth's blocks joined in their order, and nothing
-    (no torn rows) without a truth."""
-    errors = sum(page_score(blocks, text, artifact)[1:]) if blocks is not None else 0
+    truth; `rows` are the truth's table rows (page_score). Torn rows are
+    judged against `reference`, the tag reading of the page; by default the
+    truth's blocks joined in their order, and nothing (no torn rows) without
+    a truth."""
+    errors = sum(page_score(blocks, text, artifact, rows)[1:]) if blocks is not None else 0
     if reference is None:
         reference = "".join(blocks) if blocks is not None else ""
     return errors, short_lines(text), detached_marks(text), torn_rows(printed, text, reference)

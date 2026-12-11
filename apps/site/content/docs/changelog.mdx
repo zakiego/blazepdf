@@ -19,6 +19,7 @@ prasasti uses [semantic versioning](https://semver.org). Each release is a git t
 ### PDF
 
 - Added: `order` on every text call (`auto`, `geometry` or `tags`), `--order` on the command line, `is_tagged`, and `tagged:` in `prasasti info`. ([#10](https://github.com/zakiego/prasasti/pull/10))
+- Fixed: Lines drawn on the page set the reading order where the position of the text can't. A label on a ruled form row stays with its value, a letterhead over a ruled table reads before the table, and each row of a ruled table or grid stays on one line. ([#12](https://github.com/zakiego/prasasti/pull/12))
 
 ## 0.1.1 (2026-12-10)
 

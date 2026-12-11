@@ -16,8 +16,385 @@
 //!    cuts are taken only when they unlock a column cut, and every run of
 //!    bands is tried, so columns between a full-width header and footer are
 //!    found too.
+//! 4. Drawn rules, on text that isn't turned, say what the text can't. A
+//!    rule across a gutter with text over and under it on both sides means
+//!    the two sides are not columns there (a letterhead over the rule, a
+//!    table under it; labels and values with a line under each row): the
+//!    region is read in parts between such rules instead. A rule in a gutter
+//!    that no rule crosses is a column boundary (a boxed block beside an
+//!    address), and one crossed between the lines is a cell boundary, so the
+//!    sides stay rows. A rule that meets a column rule at its end with text
+//!    over it on one side only (a rule under a one-sided running header, a
+//!    masthead rule, a frame) says nothing about rows. The rules of a grid
+//!    split a region inside it into its rows. Underlines are not rules.
 
-use crate::text::{PageRuns, Run};
+use crate::text::{PageRuns, Rule, Run};
+
+/// The segments of a group and the rules drawn over them.
+struct Cx<'a> {
+    segs: &'a [Seg],
+    rules: Rules,
+}
+
+/// Drawn rules of an upright group, underlines dropped: horizontal rules by
+/// y, vertical rules by x, so a test looks at the few near its gutter.
+#[derive(Default)]
+struct Rules {
+    h: Vec<Rule>,
+    v: Vec<Rule>,
+}
+
+impl Rules {
+    fn new(rules: &[Rule], segs: &[Seg]) -> Rules {
+        if rules.is_empty() {
+            return Rules::default();
+        }
+        let mut h: Vec<Rule> = rules.iter().copied().filter(|q| q.y0 == q.y1 && q.x1 > q.x0).collect();
+        let mut v: Vec<Rule> = rules.iter().copied().filter(|q| q.x0 == q.x1 && q.y1 > q.y0).collect();
+        h.sort_by(|a, b| a.y0.total_cmp(&b.y0).then(a.x0.total_cmp(&b.x0)));
+        v.sort_by(|a, b| a.x0.total_cmp(&b.x0).then(a.y0.total_cmp(&b.y0)));
+        // an underline: within the width of one segment (half an em of
+        // slack), from 0.35 em under its baseline to half an em over it
+        if !h.is_empty() {
+            let mut under = vec![false; h.len()];
+            for s in segs {
+                let (lo, hi) = (s.y - 0.35 * s.size, s.y + 0.5 * s.size);
+                let a = h.partition_point(|q| q.y0 < lo);
+                let b = h.partition_point(|q| q.y0 <= hi);
+                for k in a..b {
+                    if h[k].x0 >= s.x0 - 0.5 * s.size && h[k].x1 <= s.x1 + 0.5 * s.size {
+                        under[k] = true;
+                    }
+                }
+            }
+            let mut k = 0;
+            h.retain(|_| {
+                k += 1;
+                !under[k - 1]
+            });
+        }
+        Rules { h, v }
+    }
+
+    /// Horizontal rules with `lo <= y <= hi`.
+    fn h_at(&self, lo: f32, hi: f32) -> &[Rule] {
+        let a = self.h.partition_point(|q| q.y0 < lo);
+        let b = self.h.partition_point(|q| q.y0 <= hi);
+        &self.h[a..b.max(a)]
+    }
+
+    /// Vertical rules with `lo <= x <= hi`.
+    fn v_at(&self, lo: f32, hi: f32) -> &[Rule] {
+        let a = self.v.partition_point(|q| q.x0 < lo);
+        let b = self.v.partition_point(|q| q.x0 <= hi);
+        &self.v[a..b.max(a)]
+    }
+}
+
+/// The lines of `v` (sorted by baseline) strictly between `lo` and `hi`
+/// and within `y0..=y1`.
+fn band(v: &[(usize, f32, f32)], lo: f32, hi: f32, y0: f32, y1: f32) -> &[(usize, f32, f32)] {
+    let from = v.partition_point(|l| l.1 <= lo || l.1 < y0);
+    let to = v.partition_point(|l| l.1 < hi && l.1 <= y1);
+    &v[from..to.max(from)]
+}
+
+/// x and y extent of a region: (x0, x1, lowest baseline, highest baseline).
+fn extent(segs: &[Seg], idx: &[usize]) -> (f32, f32, f32, f32) {
+    idx.iter().fold((f32::MAX, f32::MIN, f32::MAX, f32::MIN), |(x0, x1, lo, hi), &i| {
+        let s = &segs[i];
+        (x0.min(s.x0), x1.max(s.x1), lo.min(s.y), hi.max(s.y))
+    })
+}
+
+impl Cx<'_> {
+    /// The rules that wall the gutter from `cur` to `a`: horizontal rules
+    /// that cross it (more than an em past both edges) with text over and
+    /// under them on both sides, so the text on the two sides is not two
+    /// columns. Only when one of them has two lines or more over and under it
+    /// on both sides: a bar under a running header or over a footer line
+    /// alone has one line on its far side, and walls nothing. Heights high to
+    /// low. `span` is the region's (top, bottom) baseline.
+    fn walls(&self, idx: &[usize], cur: f32, a: f32, med: f32, need: usize, span: (f32, f32)) -> Vec<f32> {
+        // most gutters have no rule across them: say so before sorting lines
+        let across = |h: &&Rule| h.x0 < cur - med && h.x1 > a + med;
+        if !self.rules.h_at(span.1 + 0.8 * med, span.0 - 0.25 * med).iter().any(|h| across(&h)) {
+            return Vec::new();
+        }
+        let segs = self.segs;
+        // the baselines of each side's lines, low to high
+        let side = |left: bool| {
+            let mut v: Vec<(usize, f32)> = idx.iter().filter(|&&i| if left { segs[i].x1 <= cur } else { segs[i].x0 >= a }).map(|&i| (segs[i].line, segs[i].y)).collect();
+            v.sort_unstable_by_key(|l| l.0);
+            v.dedup_by_key(|l| l.0);
+            let mut ys: Vec<f32> = v.into_iter().map(|l| l.1).collect();
+            ys.sort_by(f32::total_cmp);
+            ys
+        };
+        let (l, r) = (side(true), side(false));
+        if l.len() < 2 || r.len() < 2 {
+            return Vec::new();
+        }
+        // a margin column of short labels (a form's section names) stays a
+        // column whatever rules cross the page beside it
+        let lw = median(idx.iter().filter(|&&i| segs[i].x1 <= cur).map(|&i| segs[i].x1 - segs[i].x0).collect());
+        if lw < 7.0 * med {
+            return Vec::new();
+        }
+        // lines of a side under and over a rule at y
+        let parts = |ys: &[f32], y: f32| (ys.partition_point(|&v| v < y - 0.8 * med), ys.len() - ys.partition_point(|&v| v <= y + 0.25 * med));
+        let (lo, hi) = (l[0].max(r[0]), l[l.len() - 1].min(r[r.len() - 1]));
+        let mut strong = false;
+        let mut out = Vec::new();
+        for h in self.rules.h_at(lo + 0.8 * med, hi - 0.25 * med).iter().filter(across) {
+            let (lu, lo_) = parts(&l, h.y0);
+            let (ru, ro) = parts(&r, h.y0);
+            if lu.min(lo_).min(ru).min(ro) >= 1 {
+                strong |= lu.min(lo_).min(ru).min(ro) >= need;
+                out.push(h.y0);
+            }
+        }
+        if !strong {
+            out.clear();
+        }
+        out.reverse();
+        out
+    }
+
+    /// What the rules say about the gutter from `cur` to `a`, and the cut they
+    /// give. Its longest vertical rule that runs the height of one side's
+    /// text: crossed by a horizontal rule with text over and under it on both
+    /// sides, or between its own ends, the sides are cells of rows; crossed
+    /// between the region's lines by a rule with text on one side only (the
+    /// rule it hangs from under a one-sided header, a frame's edge), rows
+    /// only when the cells along it read whole line by line; crossed by
+    /// none, it is a column boundary, unless the sides along it share their
+    /// baselines like the columns of a table (a term beside its wrapped
+    /// description, a box round one column); crossed at its ends only (a
+    /// frame, one row of a grid), geometry decides.
+    /// `sides` are the heights (bottom, top) of the text left and right of
+    /// the gap.
+    fn gutter(&self, idx: &[usize], cur: f32, a: f32, med: f32, sides: ((f32, f32), (f32, f32))) -> Option<(Verdict, f32)> {
+        let segs = self.segs;
+        let q = self.rules.v_at(cur - 0.5, a + 0.5).iter().max_by(|p, q| (p.y1 - p.y0).total_cmp(&(q.y1 - q.y0)))?;
+        let x = q.x0;
+        let (l, r) = sides;
+        if l.0 > l.1 || r.0 > r.1 {
+            return None;
+        }
+        let covers = |e: (f32, f32)| q.y0 <= e.0 + med && q.y1 >= e.1 - med;
+        if !covers(l) && !covers(r) {
+            return None;
+        }
+        let crossing = || self.rules.h_at(q.y0 - 1.0, q.y1 + 1.0).iter().filter(|h| h.x0 < x - med && h.x1 > x + med).map(|h| h.y0);
+        let (lo, hi) = (l.0.min(r.0), l.1.max(r.1));
+        let lines = |left: bool| {
+            let mut v: Vec<usize> = idx.iter().filter(|&&i| (segs[i].x1 <= x + 0.5) == left).map(|&i| segs[i].line).collect();
+            v.sort_unstable();
+            v.dedup();
+            v
+        };
+        if crossing().next().is_none() {
+            // the column line of a table with no rule across a row: along the
+            // rule, the two sides mostly share their baselines
+            let along = |left: bool| {
+                let mut v: Vec<usize> = idx.iter().filter(|&&i| (segs[i].x1 <= x + 0.5) == left && segs[i].y >= q.y0 && segs[i].y <= q.y1).map(|&i| segs[i].line).collect();
+                v.sort_unstable();
+                v.dedup();
+                v
+            };
+            let boxed = self.rules.h_at(q.y0 - 1.5, q.y1 + 1.5).iter().any(|h| (h.x0 - x).abs() <= 1.5 || (h.x1 - x).abs() <= 1.5);
+            let (ll, rl) = (along(true), along(false));
+            let shared = ll.iter().filter(|k| rl.binary_search(k).is_ok()).count();
+            // (a box's side is the edge of its block, unless every line
+            // along it has a partner on the other side in a small box of a
+            // few lines: the labels of a figure)
+            let small = ll.len().min(rl.len()) < 4 && q.y1 - q.y0 < 10.0 * med;
+            // a box round one column of a table (the money paid out, the
+            // reader's filing status): every line along it has a partner on
+            // the other side, and the table goes on past the box's far edge
+            if boxed && shared > 0 && 2 * shared >= ll.len().max(rl.len()) {
+                let far = self.rules.h_at(q.y0 - 1.5, q.y1 + 1.5).iter().find_map(|h| {
+                    if (h.x0 - x).abs() <= 1.5 && h.x1 > x + med {
+                        Some((true, h.x1))
+                    } else if (h.x1 - x).abs() <= 1.5 && h.x0 < x - med {
+                        Some((false, h.x0))
+                    } else {
+                        None
+                    }
+                });
+                // every line in the box is one cell with its partner outside
+                // the box (a wrapped description beside it may add lines)
+                let whole = far.is_some_and(|(right, e)| {
+                    let (b0, b1) = if right { (x, e) } else { (e, x) };
+                    let other = if right { &ll } else { &rl };
+                    let mut inside: Vec<usize> = idx.iter().filter(|&&i| segs[i].x0 >= b0 - 0.5 && segs[i].x1 <= b1 + 0.5 && segs[i].y >= q.y0 && segs[i].y <= q.y1).map(|&i| segs[i].line).collect();
+                    let n = inside.len();
+                    inside.dedup();
+                    // one cell per line: a column, not a whole table in its frame
+                    n > 0 && inside.len() == n && inside.iter().all(|k| other.binary_search(k).is_ok())
+                });
+                let beyond = whole && far.is_some_and(|(right, e)| idx.iter().any(|&i| segs[i].y >= q.y0 && segs[i].y <= q.y1 && if right { segs[i].x0 >= e - 0.5 } else { segs[i].x1 <= e + 0.5 }));
+                if beyond {
+                    return None;
+                }
+            }
+            let block = boxed && (shared < ll.len().max(rl.len()) || !small);
+            // most lines shared, or every line of the shorter side with the
+            // other side's lines wrapped between them: a term beside a
+            // description of three lines shares one in three. Dates beside
+            // a few lines of a sidebar that runs on past them are not rows
+            let wrapped = || {
+                let (short, long) = if ll.len() <= rl.len() { (&ll, &rl) } else { (&rl, &ll) };
+                if shared < 2 || shared != short.len() {
+                    return false;
+                }
+                let at: Vec<usize> = long.iter().enumerate().filter(|(_, k)| short.binary_search(k).is_ok()).map(|(n, _)| n).collect();
+                let between = at.windows(2).map(|w| w[1] - w[0] - 1).max().unwrap_or(0).max(1);
+                at[0] <= between && long.len() - 1 - at[at.len() - 1] <= between
+            };
+            if !block && shared > 0 && (2 * shared >= ll.len().max(rl.len()) || wrapped()) {
+                return None;
+            }
+            // a lone label or a column of letters beside a rule (a figure),
+            // or the small print of a chart beside its frame, is no column
+            let widest = |left: bool| idx.iter().filter(|&&i| (segs[i].x1 <= x + 0.5) == left).fold(0.0f32, |m, &i| m.max(segs[i].x1 - segs[i].x0));
+            let (nl, nr) = (lines(true).len(), lines(false).len());
+            let (wl, wr) = (widest(true), widest(false));
+            if nl < 2 || nr < 2 || wl < 3.0 * med || wr < 3.0 * med || med < 6.0 {
+                return None;
+            }
+            return Some((Verdict::Columns, x));
+        }
+        // each side's lines: (line, baseline, widest segment), low to high
+        let side = |left: bool| {
+            let mut v: Vec<(usize, f32, f32)> = idx.iter().filter(|&&i| (segs[i].x1 <= x + 0.5) == left).map(|&i| (segs[i].line, segs[i].y, segs[i].x1 - segs[i].x0)).collect();
+            v.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.2.total_cmp(&a.2)));
+            v.dedup_by_key(|l| l.0);
+            v.sort_by(|a, b| a.1.total_cmp(&b.1));
+            v
+        };
+        let (ls, rs) = (side(true), side(false));
+        // cells that read whole line by line: in each band between the
+        // rules across, one side has one line, the lines are rows of short
+        // cells on shared baselines (a row of boxes with a label over each
+        // value), or every line of the side with fewer lines starts beside a
+        // line of the other, spread down it (a term beside a wrapped
+        // description). Two sides of wrapped text are not: columns in a
+        // frame, or under a heading over each
+        let cells = |wrap: bool| {
+            let mut ys: Vec<f32> = crossing().collect();
+            ys.push(f32::MIN);
+            ys.push(f32::MAX);
+            ys.sort_by(f32::total_cmp);
+            let (y0, y1) = (q.y0 - med, q.y1 + med);
+            ys.windows(2).all(|w| {
+                let (bl, br) = (band(&ls, w[0], w[1], y0, y1), band(&rs, w[0], w[1], y0, y1));
+                if bl.len() < 2 || br.len() < 2 {
+                    return true;
+                }
+                let shared = bl.iter().filter(|a| br.iter().any(|b| b.0 == a.0)).count();
+                let wide = |v: &[(usize, f32, f32)]| median(v.iter().map(|l| l.2).collect()) >= 6.0 * med;
+                if 2 * shared >= bl.len().max(br.len()) && (bl.len().max(br.len()) <= 2 || !(wide(bl) && wide(br))) {
+                    return true;
+                }
+                if !wrap {
+                    return false;
+                }
+                let (short, long) = if bl.len() <= br.len() { (bl, br) } else { (br, bl) };
+                let at: Vec<usize> = long.iter().enumerate().filter(|(_, k)| short.iter().any(|s| s.0 == k.0)).map(|(n, _)| n).collect();
+                at.len() == short.len() && at[at.len() - 1] - at[0] + 1 > at.len()
+            })
+        };
+        if !crossing().any(|y| y > lo && y < hi) {
+            // one row of a grid: geometry decides (cutting its cells apart
+            // was tried, and read figures and form boxes as columns of
+            // fragments)
+            if covers(l) && covers(r) && crossing().any(|y| y >= hi) && crossing().any(|y| y <= lo) {
+                return None;
+            }
+            if crossing().any(|y| y > q.y0 + med && y < q.y1 - med) && cells(false) {
+                return Some((Verdict::Rows, x));
+            }
+            return None;
+        }
+        // a rule across says rows only with text over and under it on both
+        // sides: the rule a column rule hangs from (under a running header
+        // on one side, a masthead) or a frame's edge does not, unless the
+        // cells along the rule read whole line by line
+        let between = |y: f32| {
+            let n = |v: &[(usize, f32, f32)]| (v.partition_point(|l| l.1 < y - 0.8 * med), v.len() - v.partition_point(|l| l.1 <= y + 0.25 * med));
+            let ((lu, lo_), (ru, ro)) = (n(&ls), n(&rs));
+            lu.min(lo_).min(ru).min(ro) >= 1
+        };
+        if crossing().any(|y| y > lo && y < hi && between(y)) && cells(true) {
+            return Some((Verdict::Rows, x));
+        }
+        cells(false).then_some((Verdict::Rows, x))
+    }
+
+    /// Whether rules across the whole region run over it and under it
+    /// it (within 2 ems under its last line, 8 over its first, room for a
+    /// header): the region is inside a frame, a table.
+    fn framed(&self, idx: &[usize], med: f32) -> bool {
+        let (x0, x1, lo, hi) = extent(self.segs, idx);
+        let spans = |h: &&Rule| h.x0 <= x0 + 0.5 * med && h.x1 >= x1 - 0.5 * med;
+        self.rules.h_at(lo - 2.0 * med, lo).iter().any(|h| spans(&h)) && self.rules.h_at(hi + med, hi + 8.0 * med).iter().any(|h| spans(&h))
+    }
+
+    /// Whether a vertical rule runs inside the region, so a region too small
+    /// or too narrow for columns may still hold cells.
+    fn cell_rule(&self, idx: &[usize]) -> bool {
+        if self.rules.v.is_empty() || idx.len() < 2 {
+            return false;
+        }
+        let (x0, x1, lo, hi) = extent(self.segs, idx);
+        self.rules.v_at(x0, x1).iter().any(|q| q.x0 > x0 && q.x0 < x1 && q.y0 < hi && q.y1 > lo)
+    }
+
+    /// The region split into the rows of a grid: at every horizontal rule
+    /// that spans it and meets a vertical rule inside it, top to bottom.
+    /// `None` without two such rules, or when text sits over the first or
+    /// under the last.
+    fn grid_rows(&self, idx: &[usize]) -> Option<Vec<Vec<usize>>> {
+        let segs = self.segs;
+        let r = &self.rules;
+        if r.h.len() < 2 || r.v.is_empty() || idx.len() < 2 {
+            return None;
+        }
+        let (x0, x1, lo, hi) = extent(segs, idx);
+        // two rules across the region at most two of its largest ems short of
+        // its edges, before the median em is worked out
+        let big = idx.iter().fold(1.0f32, |m, &i| m.max(segs[i].size));
+        let near = r.h_at(lo - 2.0 * big, hi + 2.0 * big).iter().filter(|q| q.x0 <= x0 + 2.0 * big && q.x1 >= x1 - 2.0 * big).take(2).count();
+        if near < 2 {
+            return None;
+        }
+        let med = median(idx.iter().map(|&i| segs[i].size).collect()).max(1.0);
+        let t = 2.0 * med;
+        let meets = |h: &Rule| r.v_at(x0.max(h.x0) + med, x1.min(h.x1) - med).iter().any(|v| v.x0 > x0 + med && v.x0 < x1 - med && v.x0 > h.x0 + med && v.x0 < h.x1 - med && v.y0 - 1.5 <= h.y0 && h.y0 <= v.y1 + 1.5);
+        let mut ys: Vec<f32> = r.h_at(lo - 2.0 * med, hi + 2.0 * med).iter().filter(|q| q.x0 <= x0 + t && q.x1 >= x1 - t && meets(q)).map(|q| q.y0).collect();
+        if ys.len() < 2 {
+            return None;
+        }
+        ys.sort_by(|a, b| b.total_cmp(a));
+        let mut bands: Vec<Vec<usize>> = vec![Vec::new(); ys.len() + 1];
+        for &i in idx {
+            let c = segs[i].y + 0.3 * segs[i].size;
+            bands[ys.partition_point(|&y| y > c)].push(i);
+        }
+        // only a region inside the grid: text over or under it is left to
+        // the cuts, which read a letterhead over a table as before
+        if !bands[0].is_empty() || !bands[ys.len()].is_empty() {
+            return None;
+        }
+        bands.retain(|b| !b.is_empty());
+        if bands.len() < 2 {
+            return None;
+        }
+        Some(bands)
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Item {
@@ -88,7 +465,7 @@ fn layout_with(page: &PageRuns, mut spans: Option<&mut Vec<Span>>) -> String {
         parts.push((key, key as f32 + skew, members.into_iter().map(|m| m.0).collect(), straight));
     }
     parts.sort_by_key(|p| p.0);
-    let groups: Vec<Vec<Item>> = parts
+    let groups: Vec<(bool, Vec<Item>)> = parts
         .into_iter()
         .map(|(_, turn, members, straight)| {
             let turn = turn as f64;
@@ -110,15 +487,17 @@ fn layout_with(page: &PageRuns, mut spans: Option<&mut Vec<Span>>) -> String {
                 })
                 .collect();
             level_straight_lines(runs, &members, &straight, &mut items);
-            items
+            (turn == 0.0, items)
         })
         .collect();
     let mut out = String::with_capacity(page.text.len() + page.text.len() / 8);
-    for items in groups {
+    for (upright, items) in groups {
         if !out.is_empty() && !out.ends_with('\n') {
             out.push('\n');
         }
-        layout_group(page, items, &mut out, spans.as_deref_mut());
+        // rules are drawn upright: they say nothing about a turned group
+        let rules: &[Rule] = if upright { &page.rules } else { &[] };
+        layout_group(page, rules, items, &mut out, spans.as_deref_mut());
     }
     while out.ends_with('\n') {
         out.pop();
@@ -184,7 +563,7 @@ fn median(mut v: Vec<f32>) -> f32 {
     v[mid]
 }
 
-fn layout_group(page: &PageRuns, mut items: Vec<Item>, out: &mut String, mut spans: Option<&mut Vec<Span>>) {
+fn layout_group(page: &PageRuns, rules: &[Rule], mut items: Vec<Item>, out: &mut String, mut spans: Option<&mut Vec<Span>>) {
     let runs = &page.runs;
     // 1. lines
     for it in &mut items {
@@ -250,7 +629,8 @@ fn layout_group(page: &PageRuns, mut items: Vec<Item>, out: &mut String, mut spa
     page_order.sort_by(|&a, &b| segs[b].y.total_cmp(&segs[a].y));
     let mut leaves: Vec<Vec<usize>> = Vec::new();
     let mut bans: Vec<Ban> = Vec::new();
-    xy_cut(&segs, &page_order, all, &mut leaves, &mut bans, 0);
+    let cx = Cx { segs: &segs, rules: Rules::new(rules, &segs) };
+    xy_cut(&cx, &page_order, all, &mut leaves, &mut bans, 0);
 
     // 4. emit
     let mut first_leaf = true;
@@ -469,17 +849,44 @@ enum Verdict {
 
 /// Find a column gutter: returns the cut x if one is valid. Each side needs
 /// text on at least `min_lines` lines.
-fn vertical_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>, min_lines: usize) -> Option<f32> {
-    if idx.len() < 4 || !may_have_columns(segs, idx) {
+fn vertical_cut(cx: &Cx, idx: &[usize], bans: &mut Vec<Ban>, min_lines: usize) -> Option<f32> {
+    vertical_cut_walled(cx, idx, bans, min_lines, &mut None, 1)
+}
+
+/// [`vertical_cut`], and in `wall` the rules that stopped a cut the text
+/// alone would take: the region is parts between them, top to bottom.
+fn vertical_cut_walled(cx: &Cx, idx: &[usize], bans: &mut Vec<Ban>, min_lines: usize, wall: &mut Option<Vec<f32>>, need: usize) -> Option<f32> {
+    let segs = cx.segs;
+    // too small or narrow for columns: only the rules of cells may cut it
+    let rules_only = idx.len() < 4 || !may_have_columns(segs, idx);
+    if rules_only && !cx.cell_rule(idx) {
         return None;
     }
     let med = median(idx.iter().map(|&i| segs[i].size).collect()).max(1.0);
-    let mut iv: Vec<(f32, f32)> = idx.iter().map(|&i| (segs[i].x0, segs[i].x1)).collect();
+    let mut iv: Vec<(f32, f32, usize)> = idx.iter().map(|&i| (segs[i].x0, segs[i].x1, i)).collect();
     iv.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // the height of the text left of each gap and right of it, for the
+    // rules' test of a gutter (the text before a gap in this order is the
+    // text left of it), worked out at the first gap with a rule in it
+    let mut heights: Option<(Vec<Height>, Vec<Height>)> = None;
+    let heights_of = || {
+        let ext = |e: (f32, f32), i: usize| (e.0.min(segs[i].y - 0.25 * segs[i].size), e.1.max(segs[i].y + 0.8 * segs[i].size));
+        let none = (f32::MAX, f32::MIN);
+        let pre: Vec<(f32, f32)> = iv.iter().scan(none, |e, v| {
+            *e = ext(*e, v.2);
+            Some(*e)
+        }).collect();
+        let mut suf: Vec<(f32, f32)> = iv.iter().rev().scan(none, |e, v| {
+            *e = ext(*e, v.2);
+            Some(*e)
+        }).collect();
+        suf.reverse();
+        (pre, suf)
+    };
     let mut cur = iv[0].1;
     let mut best: Option<(f32, f32)> = None; // (width, cut)
     let mut extent: Option<(f32, f32)> = None; // (top, bottom) of this region
-    for &(a, b) in &iv[1..] {
+    for (k, &(a, b, _)) in iv.iter().enumerate().skip(1) {
         if a - cur >= 1.0 * med {
             let cut = (a + cur) / 2.0;
             let width = a - cur;
@@ -487,10 +894,47 @@ fn vertical_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>, min_lines: usi
                 let (top, bottom) = *extent.get_or_insert_with(|| idx.iter().fold((f32::MIN, f32::MAX), |(t, b), &i| (t.max(segs[i].y), b.min(segs[i].y))));
                 let banned = bans.iter().any(|n| n.x0 < a && cur < n.x1 && top <= n.top && bottom >= n.bottom);
                 if !banned {
-                    match valid_columns(segs, idx, cut, med, min_lines) {
-                        Verdict::Columns => best = Some((width, cut)),
-                        Verdict::Rows => bans.push(Ban { x0: cur, x1: a, top, bottom }),
-                        Verdict::Neither => {}
+                    let ruled = !cx.rules.v_at(cur - 0.5, a + 0.5).is_empty();
+                    let gutter = if ruled {
+                        let (pre, suf) = heights.get_or_insert_with(heights_of);
+                        cx.gutter(idx, cur, a, med, (pre[k - 1], suf[k]))
+                    } else {
+                        None
+                    };
+                    let verdict = match gutter {
+                        Some((v, x)) => Some((v, x)),
+                        None if rules_only => None,
+                        // the rules in the gap all end over the region's text
+                        // (short rules in a table's header, over its rows), in
+                        // a frame: when every line of each side has its
+                        // partner on the other, the sides are cells of rows,
+                        // not columns
+                        None if ruled && cx.rules.v_at(cur - 0.5, a + 0.5).iter().all(|q| q.y0 > top + med) && cx.framed(idx, med) && paired(segs, idx, cut) => None,
+                        None => Some((valid_columns(segs, idx, cut, med, min_lines), cut)),
+                    };
+                    // walls change only a verdict of columns or rows
+                    let walled = match verdict {
+                        Some((Verdict::Columns | Verdict::Rows, _)) => {
+                            let walls = cx.walls(idx, cur, a, med, need, (top, bottom));
+                            (!walls.is_empty()).then_some(walls)
+                        }
+                        _ => None,
+                    };
+                    match (verdict, walled) {
+                        (Some((Verdict::Columns, _)), Some(ys)) => {
+                            wall.get_or_insert(ys);
+                        }
+                        // rules that wall rows of two lines or more on each
+                        // side (the cut of xy_cut): the parts between them
+                        // are cut again. In a band of horizontal_cut (one
+                        // line will do) splitting read a letterhead over a
+                        // table apart, so a band leaves it to other bands
+                        (Some((Verdict::Rows, _)), Some(ys)) if need >= 2 => {
+                            wall.get_or_insert(ys);
+                        }
+                        (_, Some(_)) | (None, _) | (Some((Verdict::Neither, _)), _) => {}
+                        (Some((Verdict::Columns, cut)), None) => best = Some((width, cut)),
+                        (Some((Verdict::Rows, _)), None) => bans.push(Ban { x0: cur, x1: a, top, bottom }),
                     }
                 }
             }
@@ -498,6 +942,32 @@ fn vertical_cut(segs: &[Seg], idx: &[usize], bans: &mut Vec<Ban>, min_lines: usi
         cur = cur.max(b);
     }
     best.map(|(_, c)| c)
+}
+
+/// A height (bottom, top) of some text.
+type Height = (f32, f32);
+
+/// The region split at walls `ys` (high to low), top to bottom, or `None`
+/// when it stays one part.
+fn walled_parts(segs: &[Seg], idx: &[usize], ys: &[f32]) -> Option<Vec<Vec<usize>>> {
+    let mut parts: Vec<Vec<usize>> = vec![Vec::new(); ys.len() + 1];
+    for &i in idx {
+        parts[ys.partition_point(|&y| y > segs[i].y)].push(i);
+    }
+    parts.retain(|p| !p.is_empty());
+    (parts.len() >= 2).then_some(parts)
+}
+
+/// Whether the two sides of `cut` have text on the same lines, two or more.
+fn paired(segs: &[Seg], idx: &[usize], cut: f32) -> bool {
+    let lines = |left: bool| {
+        let mut v: Vec<usize> = idx.iter().filter(|&&i| if left { segs[i].x1 <= cut } else { segs[i].x0 >= cut }).map(|&i| segs[i].line).collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    };
+    let l = lines(true);
+    l.len() >= 2 && l == lines(false)
 }
 
 /// Cheap test that rules most regions out: columns need two wide segments
@@ -781,22 +1251,38 @@ fn filled(lines: &[SideLine]) -> bool {
     2 * full >= lines.len()
 }
 
-fn xy_cut(segs: &[Seg], page: &[usize], idx: Vec<usize>, leaves: &mut Vec<Vec<usize>>, bans: &mut Vec<Ban>, depth: u32) {
-    if depth > 24 || idx.len() < 4 {
+fn xy_cut(cx: &Cx, page: &[usize], idx: Vec<usize>, leaves: &mut Vec<Vec<usize>>, bans: &mut Vec<Ban>, depth: u32) {
+    let segs = cx.segs;
+    if depth <= 24 {
+        if let Some(rows) = cx.grid_rows(&idx) {
+            for r in rows {
+                xy_cut(cx, page, r, leaves, bans, depth + 1);
+            }
+            return;
+        }
+    }
+    if depth > 24 || (idx.len() < 4 && !cx.cell_rule(&idx)) {
         if !idx.is_empty() {
             leaves.push(idx);
         }
         return;
     }
-    if let Some(cut) = vertical_cut(segs, &idx, bans, 2) {
+    let mut wall = None;
+    if let Some(cut) = vertical_cut_walled(cx, &idx, bans, 2, &mut wall, 2) {
         let (left, right): (Vec<usize>, Vec<usize>) = idx.iter().partition(|&&i| segs[i].x1 <= cut);
-        xy_cut(segs, page, left, leaves, bans, depth + 1);
-        xy_cut(segs, page, right, leaves, bans, depth + 1);
+        xy_cut(cx, page, left, leaves, bans, depth + 1);
+        xy_cut(cx, page, right, leaves, bans, depth + 1);
         return;
     }
-    if let Some((top, bottom)) = horizontal_cut(segs, page, &idx, bans) {
-        xy_cut(segs, page, top, leaves, bans, depth + 1);
-        xy_cut(segs, page, bottom, leaves, bans, depth + 1);
+    if let Some(parts) = wall.and_then(|ys| walled_parts(segs, &idx, &ys)) {
+        for p in parts {
+            xy_cut(cx, page, p, leaves, bans, depth + 1);
+        }
+        return;
+    }
+    if let Some((top, bottom)) = horizontal_cut(cx, page, &idx, bans) {
+        xy_cut(cx, page, top, leaves, bans, depth + 1);
+        xy_cut(cx, page, bottom, leaves, bans, depth + 1);
         return;
     }
     leaves.push(idx);
@@ -805,7 +1291,8 @@ fn xy_cut(segs: &[Seg], page: &[usize], idx: Vec<usize>, leaves: &mut Vec<Vec<us
 /// Split into bands at a vertical gap, but only when that unlocks a column cut.
 /// The band with the columns may sit between two full-width lines (a title
 /// above, a footer below), so every run of bands is tried, largest first.
-fn horizontal_cut(segs: &[Seg], page: &[usize], idx: &[usize], bans: &mut Vec<Ban>) -> Option<(Vec<usize>, Vec<usize>)> {
+fn horizontal_cut(cx: &Cx, page: &[usize], idx: &[usize], bans: &mut Vec<Ban>) -> Option<(Vec<usize>, Vec<usize>)> {
+    let segs = cx.segs;
     if !may_have_columns(segs, idx) {
         return None;
     }
@@ -848,16 +1335,27 @@ fn horizontal_cut(segs: &[Seg], page: &[usize], idx: &[usize], bans: &mut Vec<Ba
     // over a place under each heading), or the text beside it starts higher.
     for (from, to) in bands {
         let band = &sorted[from..to];
-        let found = match vertical_cut(segs, band, bans, 3) {
+        let mut wall = None;
+        let found = match vertical_cut_walled(cx, band, bans, 3, &mut wall, 1) {
             Some(cut) => !part_of_entries(segs, &sorted, page, band, cut, 3),
-            None => vertical_cut(segs, band, bans, 2).is_some_and(|cut| !part_of_entries(segs, &sorted, page, band, cut, 2)),
+            None => vertical_cut_walled(cx, band, bans, 2, &mut wall, 1).is_some_and(|cut| !part_of_entries(segs, &sorted, page, band, cut, 2)),
         };
+        // a rule stopped the band's columns: the region is two parts at it
+        if let (false, Some(ys)) = (found, wall) {
+            // the first wall from the top; the parts under it are cut again
+            if let Some(&y) = ys.first() {
+                let k = sorted.partition_point(|&i| segs[i].y > y);
+                if k > 0 && k < sorted.len() {
+                    return Some((sorted[..k].to_vec(), sorted[k..].to_vec()));
+                }
+            }
+        }
         if found {
-            let to = heading_under_band(segs, &sorted, &edges, from, to, bans);
-            if let Some(e) = blocks_over_band(segs, &sorted, &edges, from, to, bans) {
+            let to = heading_under_band(cx, &sorted, &edges, from, to, bans);
+            if let Some(e) = blocks_over_band(cx, &sorted, &edges, from, to, bans) {
                 return Some((sorted[..e].to_vec(), sorted[e..].to_vec()));
             }
-            if let Some(e) = line_over_band(segs, &sorted, &edges, from, to, bans) {
+            if let Some(e) = line_over_band(cx, &sorted, &edges, from, to, bans) {
                 return Some((sorted[..e].to_vec(), sorted[e..].to_vec()));
             }
             let k = if from > 0 { from } else { to };
@@ -874,14 +1372,15 @@ fn horizontal_cut(segs: &[Seg], page: &[usize], idx: &[usize], bans: &mut Vec<Ba
 /// lines over it, the text under it is a section of two or more lines and
 /// not a lone footer, and the band still holds columns without it. A
 /// footnote is smaller than its column, so it stays the column's last line.
-fn heading_under_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usize, to: usize, bans: &mut Vec<Ban>) -> usize {
+fn heading_under_band(cx: &Cx, sorted: &[usize], edges: &[usize], from: usize, to: usize, bans: &mut Vec<Ban>) -> usize {
+    let segs = cx.segs;
     let Some(&e) = edges.iter().rev().find(|&&e| e > from && e < to) else {
         return to;
     };
     if to >= sorted.len() {
         return to;
     }
-    let Some(cut) = vertical_cut(segs, &sorted[from..to], bans, 2) else {
+    let Some(cut) = vertical_cut(cx, &sorted[from..to], bans, 2) else {
         return to;
     };
     let piece = &sorted[e..to];
@@ -904,7 +1403,7 @@ fn heading_under_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usi
     let below = segs[sorted[to - 1]].y - segs[sorted[to]].y;
     let first = &segs[sorted[to]];
     let section = sorted[to..].iter().find(|&&i| segs[i].line != first.line).is_some_and(|&i| first.y - segs[i].y <= 2.5 * segs[i].size.max(first.size));
-    if below < above && section && vertical_cut(segs, &sorted[from..e], bans, 2).is_some() {
+    if below < above && section && vertical_cut(cx, &sorted[from..e], bans, 2).is_some() {
         e
     } else {
         to
@@ -918,8 +1417,9 @@ fn heading_under_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usi
 /// sits over, 2 em or more above the columns, and below which the band
 /// still holds columns of three lines or more. With three columns or more
 /// such a line can be narrower than the middle column and cross no gutter.
-fn line_over_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usize, to: usize, bans: &mut Vec<Ban>) -> Option<usize> {
-    let cut = vertical_cut(segs, &sorted[from..to], bans, 2)?;
+fn line_over_band(cx: &Cx, sorted: &[usize], edges: &[usize], from: usize, to: usize, bans: &mut Vec<Ban>) -> Option<usize> {
+    let segs = cx.segs;
+    let cut = vertical_cut(cx, &sorted[from..to], bans, 2)?;
     let &e = edges.iter().find(|&&e| e > from && e < to)?;
     let (piece, rest) = (&sorted[from..e], &sorted[e..to]);
     let med = median(sorted[from..to].iter().map(|&i| segs[i].size).collect()).max(1.0);
@@ -941,7 +1441,7 @@ fn line_over_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usize, 
         let edge = rest.iter().filter(|&&j| if left { segs[j].x1 <= cut } else { segs[j].x0 >= cut }).fold(f32::MAX, |m, &j| m.min(segs[j].x0));
         ((s.x0 + s.x1) / 2.0 - (bx0 + bx1) / 2.0).abs() <= 2.0 * s.size.max(med) && s.x0 - edge > med
     });
-    if ok && low - high >= 2.0 * med && vertical_cut(segs, rest, bans, 3).is_some() {
+    if ok && low - high >= 2.0 * med && vertical_cut(cx, rest, bans, 3).is_some() {
         Some(e)
     } else {
         None
@@ -956,8 +1456,9 @@ fn line_over_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usize, 
 /// over each column is one line), each side sits a blank line or more
 /// above its column, and below which the band still holds columns of three
 /// lines or more.
-fn blocks_over_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usize, to: usize, bans: &mut Vec<Ban>) -> Option<usize> {
-    let cut = vertical_cut(segs, &sorted[from..to], bans, 2)?;
+fn blocks_over_band(cx: &Cx, sorted: &[usize], edges: &[usize], from: usize, to: usize, bans: &mut Vec<Ban>) -> Option<usize> {
+    let segs = cx.segs;
+    let cut = vertical_cut(cx, &sorted[from..to], bans, 2)?;
     let med = median(sorted[from..to].iter().map(|&i| segs[i].size).collect()).max(1.0);
     let mut found = None;
     for &e in edges.iter().filter(|&&e| e > from && e < to) {
@@ -994,7 +1495,7 @@ fn blocks_over_band(segs: &[Seg], sorted: &[usize], edges: &[usize], from: usize
             let high = rest.iter().filter(|&&i| side(left, i)).fold(f32::MIN, |m, &i| m.max(segs[i].y));
             low - high >= 2.0 * med
         });
-        if apart && vertical_cut(segs, rest, bans, 3).is_some() {
+        if apart && vertical_cut(cx, rest, bans, 3).is_some() {
             found = Some(e);
         }
     }
@@ -2454,5 +2955,508 @@ mod tests {
         for word in ["ok text", "nan", "inf", "zero"] {
             assert!(text.contains(word), "{word} missing from {text:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod rule_tests {
+    use super::*;
+    use crate::text::{merge_rules, Rule};
+
+    /// Runs of 10pt text, (text, x, y), half the size per character wide.
+    fn runs(items: &[(String, f32, f32)]) -> PageRuns {
+        let mut p = PageRuns::default();
+        for (t, x, y) in items {
+            let start = p.text.len() as u32;
+            p.text.push_str(t);
+            let w = t.chars().count() as f32 * 5.0;
+            p.runs.push(Run { start, end: p.text.len() as u32, x0: *x, y0: *y, x1: *x + w, y1: *y, size: 10.0, space: 2.5 });
+        }
+        p
+    }
+
+    fn t(s: &str, x: f32, y: f32) -> (String, f32, f32) {
+        (s.to_string(), x, y)
+    }
+
+    /// Right-aligned at `xr`.
+    fn tr(s: &str, xr: f32, y: f32) -> (String, f32, f32) {
+        (s.to_string(), xr - s.chars().count() as f32 * 5.0, y)
+    }
+
+    fn h(x0: f32, x1: f32, y: f32) -> Rule {
+        Rule { x0, y0: y, x1, y1: y }
+    }
+
+    fn v(x: f32, y0: f32, y1: f32) -> Rule {
+        Rule { x0: x, y0, x1: x, y1 }
+    }
+
+    fn boxed(x0: f32, y0: f32, x1: f32, y1: f32) -> [Rule; 4] {
+        [h(x0, x1, y0), h(x0, x1, y1), v(x0, y0, y1), v(x1, y0, y1)]
+    }
+
+    /// The page with these rules, merged as the library merges a PDF's.
+    fn with(items: &[(String, f32, f32)], rules: &[Rule]) -> PageRuns {
+        let mut p = runs(items);
+        p.rules = merge_rules(rules.to_vec(), &[0.0, 0.0, 612.0, 792.0]);
+        p
+    }
+
+    fn lines(s: &[&str]) -> String {
+        s.join("\n")
+    }
+
+    /// An invoice: a two-block letterhead right over its table of items, rules
+    /// over and under the table's header row and under its last row.
+    #[test]
+    fn rules_round_a_header_row_keep_a_letterhead_off_the_table() {
+        let mut items = vec![
+            t("NM aaaa bbbb cccc dddd", 50.0, 760.0),
+            t("L0 aaaa bbbb cccc", 50.0, 746.0),
+            t("L1 aaaa bbbb cccc", 50.0, 732.0),
+            t("L2 aaaa bbbb cccc dddd eee", 50.0, 718.0),
+            tr("R0 aaaa bbbb", 560.0, 746.0),
+            tr("R1 aaaa bbbb ccc", 560.0, 732.0),
+            tr("R2 aaaa bbbb", 560.0, 718.0),
+            t("Hd aaaa bbb", 50.0, 700.0),
+            t("Hq", 330.0, 700.0),
+            t("Hp a", 390.0, 700.0),
+            tr("Ha aa", 560.0, 700.0),
+        ];
+        let desc = ["cccc dddd", "cccc dddd eeee ffff gggg", "cccc", "cccc dddd eeee ffff gggg hhhh", "cccc dddd e", "cccc dddd eeee ffff"];
+        for (i, d) in desc.iter().enumerate() {
+            let y = 682.0 - 18.0 * i as f32;
+            items.push(t(&format!("I{i} aaaa bbbb {d}"), 50.0, y));
+            items.push(t(&format!("q{i}"), 330.0, y));
+            items.push(t(&format!("p{i} aaaa"), 390.0, y));
+            items.push(tr(&format!("a{i} aaaa"), 560.0, y));
+        }
+        let mut want = vec![
+            "NM aaaa bbbb cccc dddd".to_string(),
+            "L0 aaaa bbbb cccc".into(),
+            "L1 aaaa bbbb cccc".into(),
+            "L2 aaaa bbbb cccc dddd eee".into(),
+            "R0 aaaa bbbb".into(),
+            "R1 aaaa bbbb ccc".into(),
+            "R2 aaaa bbbb".into(),
+            "Hd aaaa bbb Hq Hp a Ha aa".into(),
+        ];
+        for (i, d) in desc.iter().enumerate() {
+            want.push(format!("I{i} aaaa bbbb {d} q{i} p{i} aaaa a{i} aaaa"));
+        }
+        let want = want.join("\n");
+        assert_ne!(layout(&with(&items, &[])), want);
+        // rules over the header row, under it and under the last row
+        assert_eq!(layout(&with(&items, &[h(46.0, 565.0, 712.0), h(46.0, 565.0, 695.0), h(46.0, 565.0, 587.0)])), want);
+    }
+
+    /// A form: a label and a value on each row, a line under each row.
+    #[test]
+    fn a_line_under_each_row_keeps_labels_with_their_values() {
+        let mut items = Vec::new();
+        let mut rules = Vec::new();
+        let mut want = Vec::new();
+        for i in 0..7 {
+            let y = 700.0 - 22.0 * i as f32;
+            let label = format!("Label{i} aaaa bbbb cccc");
+            let value = format!("Value{i} aaaa bbbb cccc dddd{}", " eeee".repeat(i % 3));
+            items.push(t(&label, 50.0, y));
+            items.push(t(&value, 300.0, y));
+            rules.push(h(46.0, 565.0, y - 6.0));
+            want.push(format!("{label} {value}"));
+        }
+        let want = want.join("\n");
+        assert_ne!(layout(&with(&items, &[])), want);
+        assert_eq!(layout(&with(&items, &rules)), want);
+    }
+
+    /// A bank statement: the customer's address beside a boxed account summary
+    /// of a label and a value per row, which starts beside the address's last
+    /// line; a message and the table under them.
+    #[test]
+    fn a_boxed_block_beside_an_address_is_a_column() {
+        let mut items = vec![
+            t("BK aaaa bbbb cc", 50.0, 780.0),
+            tr("ST aaaa bbbb cccc dddd", 561.0, 780.0),
+            t("BA0 aaaa bbbb cccc dddd eeee ffff", 50.0, 764.0),
+            tr("SP aaaa bb", 561.0, 766.0),
+            t("CU0 aaaa bbbb cccc dddd eee", 50.0, 720.0),
+            t("CU1 aaaa bbbb cccc ddd", 50.0, 707.0),
+            t("CU2 aaaa bbbb cc", 50.0, 694.0),
+        ];
+        let labels = ["SL0 aaaa b", "SL1 aaaa bbb", "SL2 aaaa bbbb ccc", "SL3 aaaa b", "SL4 aaaa bbbb cccc", "SL5 aaaa bbbb cccc"];
+        let values = ["SV0 aa", "SV1 aaa", "SV2 aaaa", "SV3 aaaa b", "SV4 aaaa b", "SV5 aa"];
+        let mut summary = Vec::new();
+        for i in 0..6 {
+            let y = 694.0 - 13.0 * i as f32;
+            items.push(t(labels[i], 340.0, y));
+            items.push(tr(values[i], 561.0, y));
+            summary.push(format!("{} {}", labels[i], values[i]));
+        }
+        let ms = "MS0 aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp";
+        items.push(t(ms, 50.0, 600.0));
+        items.extend([t("Hd", 50.0, 570.0), t("He aaaa bb", 120.0, 570.0), tr("Hf a", 420.0, 570.0), tr("Hg aa", 490.0, 570.0), tr("Hh aaa", 561.0, 570.0)]);
+        let mut table = vec!["Hd He aaaa bb Hf a Hg aa Hh aaa".to_string()];
+        for i in 0..5 {
+            let y = 554.0 - 16.0 * i as f32;
+            let x = format!("x{i} aaaa bbbb cccc{}", " dddd".repeat(i % 3));
+            items.extend([t(&format!("d{i} aaaa"), 50.0, y), t(&x, 120.0, y), tr(&format!("m{i} aaa"), 420.0, y), tr(&format!("z{i} aaaa"), 561.0, y)]);
+            table.push(format!("d{i} aaaa {x} m{i} aaa z{i} aaaa"));
+        }
+        let plain = layout(&with(&items, &[]));
+        assert!(plain.contains("CU2 aaaa bbbb cc SL0"), "{plain}");
+        let boxed_text = layout(&with(&items, &boxed(334.0, 625.0, 567.0, 705.0)));
+        let want = ["CU0 aaaa bbbb cccc dddd eee", "CU1 aaaa bbbb cccc ddd", "CU2 aaaa bbbb cc"].join("\n") + "\n" + &summary.join("\n") + "\n" + ms + "\n" + &table.join("\n");
+        assert!(boxed_text.ends_with(&want), "{boxed_text}");
+    }
+
+    /// A grid whose cells are one line each: read row by row with the rules as
+    /// without them.
+    #[test]
+    fn a_grid_of_single_line_cells_reads_row_by_row() {
+        let mut items = Vec::new();
+        let mut rules = vec![h(46.0, 300.0, 712.0)];
+        for r in 0..5 {
+            let y = 700.0 - 18.0 * r as f32;
+            items.push(t("North", 50.0, y));
+            items.push(t("Widget", 110.0, y));
+            items.push(t("1234", 180.0, y));
+            items.push(t("56.78", 230.0, y));
+            rules.push(h(46.0, 300.0, y - 6.0));
+        }
+        for x in [46.0, 105.0, 175.0, 225.0, 300.0] {
+            rules.push(v(x, 694.0 - 72.0, 712.0));
+        }
+        let want = ["North Widget 1234 56.78"; 5].join("\n");
+        assert_eq!(layout(&with(&items, &[])), want);
+        assert_eq!(layout(&with(&items, &rules)), want);
+    }
+
+    /// A grid row whose first cell has two lines stays a row, read line by
+    /// line across its cells as without rules (reading such cells one after
+    /// the other cut figures and form boxes into fragments).
+    #[test]
+    fn a_grid_row_with_a_two_line_cell_stays_a_row() {
+        let items = vec![
+            t("Name aaaa", 50.0, 700.0),
+            t("Value bbbb", 250.0, 700.0),
+            t("Alpha aaaa bbbb cccc", 50.0, 680.0),
+            t("Beta value", 250.0, 680.0),
+            t("alpha continued", 50.0, 668.0),
+            t("Gamma aaaa", 50.0, 648.0),
+            t("Delta value", 250.0, 648.0),
+        ];
+        let rules = [h(46.0, 400.0, 712.0), h(46.0, 400.0, 692.0), h(46.0, 400.0, 660.0), h(46.0, 400.0, 640.0), v(46.0, 640.0, 712.0), v(240.0, 640.0, 712.0), v(400.0, 640.0, 712.0)];
+        let want = lines(&["Name aaaa Value bbbb", "Alpha aaaa bbbb cccc Beta value", "alpha continued", "Gamma aaaa Delta value"]);
+        assert_eq!(layout(&with(&items, &[])), want);
+        assert_eq!(layout(&with(&items, &rules)), want);
+    }
+
+    /// Two columns in a frame, a rule in the gutter: the frame crosses the
+    /// gutter's rule only at its ends, so the page reads as without rules.
+    #[test]
+    fn a_vertical_rule_inside_a_frame_changes_nothing() {
+        let mut items = Vec::new();
+        for i in 0..6 {
+            let y = 700.0 - 12.0 * i as f32;
+            items.push(t(&format!("left{i} aaaa bbbb cccc dddd eeee"), 50.0, y));
+            items.push(t(&format!("right{i} aaaa bbbb cccc dddd eeee"), 320.0, y));
+        }
+        let mut rules = boxed(40.0, 620.0, 572.0, 720.0).to_vec();
+        rules.push(v(306.0, 620.0, 720.0));
+        let plain = layout(&with(&items, &[]));
+        assert!(plain.starts_with("left0"));
+        assert_eq!(layout(&with(&items, &rules)), plain);
+    }
+
+    /// A heading over two columns, underlined across the gutter: an underline
+    /// is not a rule across the gutter.
+    #[test]
+    fn an_underlined_heading_changes_nothing() {
+        let mut items = vec![t("A HEADING ACROSS BOTH OF THE COLUMNS HERE AAAA BBBB CCCC", 160.0, 730.0)];
+        for i in 0..6 {
+            let y = 700.0 - 12.0 * i as f32;
+            items.push(t(&format!("left{i} aaaa bbbb cccc dddd eeee"), 50.0, y));
+            items.push(t(&format!("right{i} aaaa bbbb cccc dddd eeee"), 320.0, y));
+        }
+        let plain = layout(&with(&items, &[]));
+        assert!(plain.contains("left5\u{20}aaaa bbbb cccc dddd eeee\nright0"), "{plain}");
+        // the heading's run is 56 characters, 280 wide; its underline 1.5 under the baseline
+        assert_eq!(layout(&with(&items, &[h(160.0, 440.0, 728.5)])), plain);
+        // a rule at the same height but past the heading's ends is a rule across the gutter
+        let walled = layout(&with(&items, &[h(40.0, 572.0, 715.0)]));
+        assert_eq!(walled, plain, "a rule over both columns, above their text, stops no cut");
+    }
+
+    /// Two columns with a footer line under a bar across the page: the bar
+    /// has one line under it, and the columns are still cut.
+    #[test]
+    fn a_bar_over_a_footer_line_stops_no_cut() {
+        let mut items = Vec::new();
+        for i in 0..6 {
+            let y = 700.0 - 12.0 * i as f32;
+            items.push(t(&format!("left{i} aaaa bbbb cccc dddd eeee"), 50.0, y));
+            items.push(t(&format!("right{i} aaaa bbbb cccc dddd eeee"), 320.0, y));
+        }
+        items.push(t("Cat. No. 10231X", 50.0, 610.0));
+        items.push(tr("Form W-9 (Rev. 3-2024)", 560.0, 610.0));
+        let plain = layout(&with(&items, &[]));
+        assert!(plain.starts_with("left0") && plain.contains("left5 aaaa bbbb cccc dddd eeee\nright0"), "{plain}");
+        assert_eq!(layout(&with(&items, &[h(46.0, 565.0, 622.0)])), plain);
+    }
+
+    /// Two columns of prose, `n` lines each from `top`, 12 apart.
+    fn two_columns(tag: (&str, &str), top: f32, n: usize) -> Vec<(String, f32, f32)> {
+        let mut items = Vec::new();
+        for i in 0..n {
+            let y = top - 12.0 * i as f32;
+            items.push(t(&format!("{}{i} aaaa bbbb cccc dddd eeee", tag.0), 50.0, y));
+            items.push(t(&format!("{}{i} aaaa bbbb cccc dddd eeee", tag.1), 320.0, y));
+        }
+        items
+    }
+
+    /// The lines of `tag` 0 to `n`, one after the other.
+    fn column(tag: &str, n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("{tag}{i} aaaa bbbb cccc dddd eeee")).collect()
+    }
+
+    /// Review-3-1 finding 1: a running header over the left column only, a
+    /// rule under it across the page and a column rule hanging from that
+    /// rule. The rule meets the column rule at its end, with no text over it
+    /// on the right: the columns stay columns, not rows read across.
+    #[test]
+    fn a_column_rule_hanging_from_a_header_rule_keeps_the_columns() {
+        let mut items = vec![t("Smith and Jones", 50.0, 730.0)];
+        items.extend(two_columns(("left", "right"), 700.0, 12));
+        let want = ["Smith and Jones".to_string()].into_iter().chain(column("left", 12)).chain(column("right", 12)).collect::<Vec<_>>().join("\n");
+        assert_eq!(layout(&with(&items, &[])), want);
+        assert_eq!(layout(&with(&items, &[h(46.0, 565.0, 718.0), v(306.0, 560.0, 718.0)])), want);
+        // the header at the right only
+        let mut items = vec![t("Journal of Things 117", 320.0, 730.0)];
+        items.extend(two_columns(("left", "right"), 700.0, 12));
+        let ruled = layout(&with(&items, &[h(46.0, 565.0, 718.0), v(306.0, 560.0, 718.0)]));
+        assert!(ruled.contains(&column("left", 12).join("\n")), "{ruled}");
+        assert!(ruled.contains(&column("right", 12).join("\n")), "{ruled}");
+    }
+
+    /// Review-3-1 finding 1: a heading over the left side of a framed block
+    /// of two columns with a rule between them. The frame's top edge has no
+    /// text over it on the right, so it doesn't make the columns rows.
+    #[test]
+    fn a_heading_over_a_framed_pair_of_columns_keeps_the_columns() {
+        let mut items = vec![t("Heading of the box", 50.0, 730.0)];
+        items.extend(two_columns(("left", "right"), 700.0, 8));
+        let want = ["Heading of the box".to_string()].into_iter().chain(column("left", 8)).chain(column("right", 8)).collect::<Vec<_>>().join("\n");
+        assert_eq!(layout(&with(&items, &[])), want);
+        let mut rules = boxed(40.0, 610.0, 572.0, 715.0).to_vec();
+        rules.push(v(306.0, 610.0, 715.0));
+        assert_eq!(layout(&with(&items, &rules)), want);
+    }
+
+    /// Review-3-1 finding 2: a table with a box round one of its columns
+    /// (every line in the box has its partner on both sides, and the table
+    /// goes on past the box). The rows stay rows.
+    #[test]
+    fn a_box_round_one_column_of_a_table_keeps_the_rows() {
+        let mut items = Vec::new();
+        let mut want = Vec::new();
+        for i in 0..6 {
+            let y = 700.0 - 14.0 * i as f32;
+            let d = format!("d{i} aaaa bbbb cccc dddd{}", " eeee".repeat(i % 3));
+            items.extend([t(&d, 50.0, y), tr(&format!("m{i} aaaa"), 420.0, y), tr(&format!("z{i} aaaa b"), 561.0, y)]);
+            want.push(format!("{d} m{i} aaaa z{i} aaaa b"));
+        }
+        let want = want.join("\n");
+        assert_eq!(layout(&with(&items, &[])), want);
+        assert_eq!(layout(&with(&items, &boxed(358.0, 625.0, 427.0, 712.0))), want);
+    }
+
+    /// `n` lines `{tag}{i} {words}` at `x`, from `top` down by `lead`.
+    fn tagged_lines(tag: &str, x: f32, top: f32, lead: f32, n: usize, words: &str) -> Vec<(String, f32, f32)> {
+        (0..n).map(|i| (format!("{tag}{i} {words}"), x, top - lead * i as f32)).collect()
+    }
+
+    fn texts(items: &[(String, f32, f32)]) -> Vec<String> {
+        items.iter().map(|i| i.0.clone()).collect()
+    }
+
+    const P45: &str = "aaaa bbbb cccc dddd eeee ffff gggg hhhh ii";
+    const P40: &str = "aaaa bbbb cccc dddd eeee ffff gggg hh";
+    const P30: &str = "aaaa bbbb cccc dddd eeee ff";
+
+    /// Review-3-2 finding 1, the shape of p17 page 29 (Table 3-1): a
+    /// header row over a rule, two boxes of running text split by a rule,
+    /// full-width notes, then three columns. The header row reads on one
+    /// line, then each box, the notes and each column in turn.
+    #[test]
+    fn a_two_box_table_over_three_columns_reads_box_by_box() {
+        let head = vec![t("HeadL Tests one", 50.0, 585.0), t("HeadR Tests two", 330.0, 585.0)];
+        let (bl, br) = (tagged_lines("boxL", 50.0, 565.0, 12.0, 14, P45), tagged_lines("boxR", 330.0, 565.0, 12.0, 8, P40));
+        let notes: Vec<(String, f32, f32)> = (0..3).map(|i| (format!("note{i} aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp qqqq rrrr"), 50.0, 270.0 - 12.0 * i as f32)).collect();
+        let cols: Vec<Vec<(String, f32, f32)>> = [("c1.", 42.0), ("c2.", 230.0), ("c3.", 418.0)].iter().map(|&(tag, x)| tagged_lines(tag, x, 170.0, 12.0, 7, P30)).collect();
+        let items: Vec<(String, f32, f32)> = [head, bl.clone(), br.clone(), notes.clone()].into_iter().chain(cols.iter().cloned()).flatten().collect();
+        let mut want = vec!["HeadL Tests one HeadR Tests two".to_string()];
+        for part in [&bl, &br, &notes].into_iter().chain(cols.iter()) {
+            want.extend(texts(part));
+        }
+        assert_eq!(layout(&with(&items, &[h(42.0, 570.0, 578.0), v(317.0, 281.0, 594.0)])), want.join("\n"));
+    }
+
+    /// Review-3-2 finding 3: a heading over each of two columns of running
+    /// text, a rule under the headings and a column rule under that rule.
+    /// The columns read one after the other under their headings, as with
+    /// no rules.
+    #[test]
+    fn headings_over_a_rule_and_a_column_rule_keep_the_columns() {
+        let mut items = vec![t("HeadL Tests one", 50.0, 585.0), t("HeadR Tests two", 330.0, 585.0)];
+        items.extend(tagged_lines("boxL", 50.0, 565.0, 12.0, 30, P45));
+        items.extend(tagged_lines("boxR", 330.0, 565.0, 12.0, 30, P40));
+        let plain = layout(&with(&items, &[]));
+        assert!(plain.starts_with("HeadL Tests one\nboxL0"), "{plain}");
+        assert_eq!(layout(&with(&items, &[h(42.0, 570.0, 578.0), v(317.0, 200.0, 594.0)])), plain);
+    }
+
+    /// Review-3-1 finding 1, still open after review 3-2: two stories over
+    /// two others, a column rule between them and a rule across between
+    /// the pairs. Each story reads whole, the upper pair first.
+    #[test]
+    fn two_stories_over_two_others_read_story_by_story() {
+        let w = "aaaa bbbb cccc dddd eeee ffff";
+        let parts = [tagged_lines("TL", 50.0, 700.0, 12.0, 6, w), tagged_lines("TR", 320.0, 700.0, 12.0, 6, w), tagged_lines("BL", 50.0, 600.0, 12.0, 6, w), tagged_lines("BR", 320.0, 600.0, 12.0, 6, w)];
+        let items: Vec<(String, f32, f32)> = parts.iter().flatten().cloned().collect();
+        let want: Vec<String> = parts.iter().flat_map(|p| texts(p)).collect();
+        assert_eq!(layout(&with(&items, &[v(306.0, 520.0, 720.0), h(40.0, 572.0, 622.0)])), want.join("\n"));
+    }
+
+    /// Review-3-2 finding 1, crafted: a ruled grid of prose cells narrower
+    /// than the paragraphs round it. Each cell reads whole, row by row.
+    #[test]
+    fn a_ruled_grid_of_prose_cells_reads_cell_by_cell() {
+        let para = |tag: &str, top: f32| -> Vec<(String, f32, f32)> { (0..3).map(|i| (format!("{tag}{i} aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp qqqq rrrr"), 50.0, top - 12.0 * i as f32)).collect() };
+        let mut items = para("para", 760.0);
+        let mut want = texts(&items);
+        let mut rules = Vec::new();
+        for row in 0..3 {
+            let top = 700.0 - 64.0 * row as f32;
+            for (c, x, n, w) in [('A', 90.0, 2, "aaaa bbbb"), ('B', 200.0, 4, "aaaa bbbb cccc dddd"), ('C', 360.0, 3, "aaaa bbbb cccc dddd")] {
+                let cell = tagged_lines(&format!("r{row}{c}"), x, top, 12.0, n, w);
+                want.extend(texts(&cell));
+                items.extend(cell);
+            }
+            rules.push(h(84.0, 520.0, top + 12.0));
+        }
+        rules.push(h(84.0, 520.0, 700.0 - 64.0 * 3.0 + 12.0));
+        rules.extend([84.0, 194.0, 354.0, 520.0].map(|x| v(x, 520.0, 712.0)));
+        let after = para("after", 490.0);
+        want.extend(texts(&after));
+        items.extend(after);
+        assert_eq!(layout(&with(&items, &rules)), want.join("\n"));
+    }
+
+    /// Review-3-2 finding 2: p17 page 113, the sample tax table, from the
+    /// page's runs and rules over the big table. The table's frame, a rule
+    /// between the incomes and the filing statuses, three short rules in its
+    /// header and a box round one amount. Each income range is read with its
+    /// four amounts, as with no rules.
+    #[test]
+    fn the_sample_tax_table_of_p17_keeps_its_rows() {
+        let page: &[(&str, f32, f32, f32, f32)] = &[
+            ("2025", 46.0, 736.6, 78.3, 14.0), ("T", 46.0, 720.6, 54.6, 14.0), ("ax T", 52.8, 720.6, 80.9, 14.0), ("able", 79.1, 720.6, 107.7, 14.0),
+            ("CAUTION", 133.4, 718.3, 161.1, 5.4), ("!", 144.0, 725.3, 150.4, 19.0), ("See ", 169.6, 742.6, 183.7, 7.0), ("Line ", 184.6, 742.6, 199.4, 7.0),
+            ("16 ", 200.2, 742.6, 209.7, 7.0), ("in ", 210.6, 742.6, 217.7, 7.0), ("the ", 218.5, 742.6, 229.9, 7.0), ("Instructions ", 230.7, 742.6, 267.9, 7.0),
+            ("for ", 268.8, 742.6, 278.4, 7.0), ("Form ", 279.3, 742.6, 296.9, 7.0), ("1040 ", 297.7, 742.6, 315.0, 7.0), ("to ", 315.8, 742.6, 323.4, 7.0),
+            ("see ", 324.2, 742.6, 337.2, 7.0), ("if ", 338.0, 742.6, 343.2, 7.0), ("you ", 344.0, 742.6, 356.7, 7.0), ("must ", 357.6, 742.6, 374.4, 7.0),
+            ("use ", 375.2, 742.6, 388.1, 7.0), ("the T", 169.6, 735.1, 185.3, 7.0), ("ax T", 184.4, 735.1, 197.7, 7.0), ("able below to figure your tax.", 196.8, 735.1, 284.5, 7.0),
+            ("At ", 397.3, 723.8, 406.0, 6.8), ("Least", 397.3, 716.8, 414.4, 6.8), ("But ", 420.4, 723.8, 433.3, 6.8), ("Less ", 420.4, 716.8, 436.9, 6.8),
+            ("Than", 420.4, 709.8, 435.9, 6.8), ("Single", 453.4, 723.8, 472.7, 6.8), ("Married ", 479.5, 723.8, 505.3, 6.8), ("filing", 479.5, 716.8, 494.1, 6.8),
+            ("jointly*", 479.5, 709.8, 500.8, 6.8), ("Married ", 507.6, 723.8, 533.4, 6.8), ("filing", 507.6, 716.8, 522.1, 6.8), ("sepa-", 507.6, 709.8, 525.4, 6.8),
+            ("rately", 507.6, 702.8, 524.6, 6.8), ("Head ", 535.8, 723.8, 554.4, 6.8), ("of a ", 535.8, 716.8, 549.5, 6.8), ("house-", 535.8, 709.8, 557.5, 6.8),
+            ("hold", 535.8, 702.8, 549.3, 6.8), ("Your ", 479.1, 690.3, 499.3, 7.7), ("tax ", 499.8, 690.3, 513.7, 7.7), ("is-", 514.2, 690.3, 528.5, 7.7),
+            ("25,200", 396.8, 680.8, 419.6, 7.7), ("25,250", 396.8, 673.1, 419.6, 7.7), ("25,300", 396.8, 665.4, 419.6, 7.7), ("25,350", 396.8, 657.7, 419.6, 7.7),
+            ("2,789", 453.6, 680.8, 473.5, 7.7), ("2,795", 453.6, 673.1, 473.5, 7.7), ("2,801", 453.6, 665.4, 473.5, 7.7), ("2,807", 453.6, 657.7, 473.5, 7.7),
+            ("Sample T", 394.4, 737.2, 439.3, 9.7), ("able", 438.2, 737.2, 458.3, 9.7), ("25,250", 424.4, 680.8, 447.3, 7.7), ("25,300", 424.4, 673.1, 447.3, 7.7),
+            ("25,350", 424.4, 665.4, 447.3, 7.7), ("25,400", 424.4, 657.7, 447.3, 7.7), ("2,550", 482.7, 680.8, 502.6, 7.7), ("2,556", 482.7, 673.1, 502.6, 7.7),
+            ("2,568", 482.7, 657.7, 502.6, 7.7), ("2,789", 511.0, 680.8, 530.9, 7.7), ("2,795", 511.0, 673.1, 530.9, 7.7), ("2,801", 511.0, 665.4, 530.9, 7.7),
+            ("2,807", 511.0, 657.7, 530.9, 7.7), ("2,687", 537.7, 680.8, 557.7, 7.7), ("2,693", 537.7, 673.1, 557.7, 7.7), ("2,699", 537.7, 665.4, 557.7, 7.7),
+            ("2,705", 537.7, 657.7, 557.7, 7.7), ("2,562", 482.7, 665.4, 502.6, 7.7), ("Example. ", 131.9, 698.5, 164.4, 7.0), ("A ", 165.0, 698.5, 171.3, 7.0),
+            ("married ", 171.9, 698.5, 197.2, 7.0), ("couple ", 197.7, 698.5, 220.2, 7.0), ("are ", 220.7, 698.5, 232.3, 7.0), ("filing ", 232.9, 698.5, 248.9, 7.0),
+            ("a ", 249.5, 698.5, 255.0, 7.0), ("joint ", 255.6, 698.5, 270.1, 7.0), ("return. ", 270.6, 698.5, 292.3, 7.0), ("Their ", 292.8, 698.5, 310.3, 7.0),
+            ("taxable ", 310.9, 698.5, 335.0, 7.0), ("income ", 335.5, 698.5, 359.8, 7.0), ("on ", 360.3, 698.5, 369.8, 7.0), ("Form ", 370.4, 698.5, 388.1, 7.0),
+            ("1040, ", 131.9, 691.0, 151.1, 7.0), ("line ", 151.7, 691.0, 164.2, 7.0), ("15, ", 164.7, 691.0, 176.2, 7.0), ("is ", 176.7, 691.0, 183.5, 7.0),
+            ("$25,300. ", 184.0, 691.0, 212.9, 7.0), ("First, ", 213.5, 691.0, 230.6, 7.0), ("they ", 231.1, 691.0, 245.8, 7.0), ("find ", 246.3, 691.0, 259.4, 7.0),
+            ("the ", 259.9, 691.0, 271.3, 7.0), ("$25,300-25,350 ", 271.8, 691.0, 323.7, 7.0), ("taxable ", 324.3, 691.0, 348.4, 7.0), ("income ", 348.9, 691.0, 373.2, 7.0),
+            ("line. ", 373.7, 691.0, 388.1, 7.0), ("Next, ", 131.9, 683.5, 149.8, 7.0), ("they ", 150.2, 683.5, 164.9, 7.0), ("find ", 165.3, 683.5, 178.3, 7.0),
+            ("the ", 178.7, 683.5, 190.1, 7.0), ("column ", 190.5, 683.5, 214.8, 7.0), ("for ", 215.2, 683.5, 224.9, 7.0), ("married ", 225.3, 683.5, 250.6, 7.0),
+            ("filing ", 251.0, 683.5, 267.1, 7.0), ("jointly ", 267.5, 683.5, 287.0, 7.0), ("and ", 287.4, 683.5, 300.8, 7.0), ("read ", 301.2, 683.5, 316.8, 7.0),
+            ("down ", 317.2, 683.5, 335.6, 7.0), ("the ", 336.0, 683.5, 347.4, 7.0), ("column. ", 347.8, 683.5, 374.0, 7.0), ("The ", 374.4, 683.5, 388.1, 7.0),
+            ("amount ", 131.9, 676.0, 156.8, 7.0), ("shown ", 158.4, 676.0, 180.2, 7.0), ("where ", 181.7, 676.0, 202.3, 7.0), ("the ", 203.9, 676.0, 215.3, 7.0),
+            ("taxable ", 216.8, 676.0, 240.9, 7.0), ("income ", 242.5, 676.0, 266.8, 7.0), ("line ", 268.3, 676.0, 280.9, 7.0), ("and ", 282.4, 676.0, 295.8, 7.0),
+            ("filing ", 297.4, 676.0, 313.4, 7.0), ("status ", 315.0, 676.0, 335.2, 7.0), ("column ", 336.8, 676.0, 361.0, 7.0), ("meet ", 362.6, 676.0, 379.8, 7.0),
+            ("is ", 381.3, 676.0, 388.1, 7.0), ("$2,562. This is the tax amount they should enter in the entry space on Form 1040, ", 131.9, 668.5, 388.1, 7.0), ("line 16.", 131.9, 661.0, 154.2, 7.0),
+        ];
+        let mut p = PageRuns::default();
+        for &(s, x0, y, x1, size) in page {
+            let start = p.text.len() as u32;
+            p.text.push_str(s);
+            p.runs.push(Run { start, end: p.text.len() as u32, x0, y0: y, x1, y1: y, size, space: size * 0.25 });
+        }
+        let rows = ["25,200 25,250 2,789 2,550 2,789 2,687", "25,250 25,300 2,795 2,556 2,795 2,693", "25,300 25,350 2,801 2,562 2,801 2,699", "25,350 25,400 2,807 2,568 2,807 2,705"];
+        let rules = vec![
+            h(394.38, 561.69, 654.33), h(483.57, 501.57, 663.74), h(483.57, 501.57, 671.63), h(394.38, 561.69, 732.57), h(42.0, 570.0, 753.0),
+            v(394.38, 654.33, 732.57), v(450.27, 654.33, 732.57), v(476.66, 697.8, 732.57), v(505.04, 697.8, 732.57), v(533.42, 697.8, 732.57), v(561.69, 654.33, 732.57),
+        ];
+        p.rules = merge_rules(rules, &[0.0, 0.0, 612.0, 792.0]);
+        let ruled = layout(&p);
+        for r in rows {
+            assert!(ruled.contains(r), "{ruled}");
+        }
+    }
+
+    /// Review-3-1 finding 3: terms beside descriptions of three lines, one
+    /// vertical rule between them and no rule across. Each term is read with
+    /// its description, as without the rule.
+    #[test]
+    fn a_term_beside_a_wrapped_description_stays_a_row() {
+        let mut items = Vec::new();
+        let mut want = Vec::new();
+        for k in 0..5 {
+            let y = 700.0 - 44.0 * k as f32;
+            items.push(t(&format!("Term{k} aaaa"), 50.0, y));
+            for w in 0..3 {
+                items.push(t(&format!("desc{k}.{w} aaaa bbbb cccc dddd eeee ffff"), 200.0, y - 12.0 * w as f32));
+            }
+            want.push(format!("Term{k} aaaa desc{k}.0 aaaa bbbb cccc dddd eeee ffff"));
+            want.push(format!("desc{k}.1 aaaa bbbb cccc dddd eeee ffff"));
+            want.push(format!("desc{k}.2 aaaa bbbb cccc dddd eeee ffff"));
+        }
+        let want = want.join("\n");
+        assert_eq!(layout(&with(&items, &[])), want);
+        assert_eq!(layout(&with(&items, &[v(190.0, 500.0, 712.0)])), want);
+    }
+
+    /// Text turned a quarter: its group is laid out turned, and rules drawn
+    /// upright say nothing about it.
+    #[test]
+    fn a_turned_group_ignores_rules() {
+        let mut p = PageRuns::default();
+        let mut rules = Vec::new();
+        for i in 0..7 {
+            let y = 700.0 - 22.0 * i as f32;
+            for (s, x) in [(format!("Label{i} aaaa bbbb cccc"), 50.0f32), (format!("Value{i} aaaa bbbb cccc dddd"), 300.0)] {
+                // (x, y) turned a quarter counter-clockwise about (306, 396)
+                let (tx, ty) = (306.0 - (y - 396.0), 396.0 + (x - 306.0));
+                let start = p.text.len() as u32;
+                p.text.push_str(&s);
+                let w = s.chars().count() as f32 * 5.0;
+                p.runs.push(Run { start, end: p.text.len() as u32, x0: tx, y0: ty, x1: tx, y1: ty + w, size: 10.0, space: 2.5 });
+            }
+            rules.push(h(46.0, 565.0, y - 6.0));
+            rules.push(v(306.0 - (y - 6.0 - 396.0), 100.0, 700.0));
+        }
+        let plain = layout(&p);
+        p.rules = merge_rules(rules, &[0.0, 0.0, 612.0, 792.0]);
+        assert_eq!(layout(&p), plain);
     }
 }

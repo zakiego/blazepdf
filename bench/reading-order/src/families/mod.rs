@@ -35,6 +35,7 @@ impl Family {
     /// The next page of the family, with the shared line rules.
     pub fn generate(&self, rng: &mut Rng) -> Page {
         let mut p = (self.draw)(rng);
+        crate::page::merge_rules(&mut p.runs);
         p.derive_line_rules();
         p
     }
@@ -901,5 +902,135 @@ mod tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod rule_tests {
+    use super::*;
+    use crate::page::Fnv;
+
+    /// Pages per family the tests below look at.
+    const PAGES: usize = 400;
+
+    fn family(id: &str) -> &'static Family {
+        FAMILIES.iter().find(|f| f.id == id).unwrap()
+    }
+
+    /// The fingerprint of a family's first pages with the drawn rules taken
+    /// off (their lines and the rule style in the description).
+    fn without_rules(f: &Family) -> u64 {
+        let mut rng = Rng(f.seed);
+        let mut h = Fnv::default();
+        let mut buf = String::new();
+        for _ in 0..PAGES {
+            let mut p = f.generate(&mut rng);
+            p.runs.rules.clear();
+            if let Some(i) = p.desc.find(crate::page::RULES_DESC) {
+                p.desc.truncate(i);
+            }
+            p.fingerprint(&mut buf);
+            h.write(buf.as_bytes());
+        }
+        h.0
+    }
+
+    /// Every generated page's rules are what the library's merge gives for
+    /// them, so a page holds the rules a PDF of it would give.
+    #[test]
+    fn generated_rules_are_merged_as_the_library_merges() {
+        for f in FAMILIES {
+            let mut rng = Rng(f.seed);
+            let mut ruled = 0;
+            for i in 0..PAGES {
+                let p = f.generate(&mut rng);
+                let again = prasasti_pdf::text::merge_rules(p.runs.rules.clone(), &[0.0, 0.0, 612.0, 792.0]);
+                assert_eq!(again, p.runs.rules, "{} page {i}", f.id);
+                ruled += !p.runs.rules.is_empty() as usize;
+            }
+            let drawn = [
+                "letter",
+                "form",
+                "invoice",
+                "bank-statement",
+                "gov-form",
+                "contract",
+                "prose-columns",
+                "paper",
+                "newsletter",
+                "cv-sidebar",
+                "slides",
+            ]
+            .contains(&f.id);
+            assert_eq!(ruled > 0, drawn, "{}: {ruled} of {PAGES} pages have rules", f.id);
+        }
+    }
+
+    /// Drawing rules takes nothing from a family's main random stream: with
+    /// the rules taken off, every page is the page it was before rules were
+    /// drawn (fingerprints recorded before the generators drew any).
+    /// prose-columns is the one exception: its "hang" decoy (review-3-1
+    /// finding 6) sets the running header over one column, because a header
+    /// across the columns lets the layout cut the header off before it looks
+    /// at the rule and the decoy tests nothing. The header's place and width
+    /// come from the rule stream, so the main stream still gives every other
+    /// page as it was.
+    #[test]
+    fn rules_leave_the_pages_as_they_were() {
+        let before: &[(&str, u64)] = &[
+            ("letter", 0xf9813afdd6eb9f82),
+            ("form", 0x0cff55ea706f0eee),
+            ("invoice", 0x117f5b99bbfa0d25),
+            ("bank-statement", 0x7c110e25e6bb9bf1),
+            ("gov-form", 0x4c7d4b87751824ce),
+            ("prose-columns", 0x6d3edee4d6f8a4a6),
+            ("paper", 0xe83f0eea1082c0ac),
+            ("newsletter", 0x9bc4e88cf9fd8cc1),
+            ("cv-sidebar", 0xd5b1c75ba8eb5461),
+            ("slides", 0x3e55e3bda9652af9),
+            ("contract", 0xe55be096e9d842c8),
+        ];
+        let got: Vec<(&str, u64)> = before.iter().map(|(id, _)| (*id, without_rules(family(id)))).collect();
+        assert_eq!(got, before);
+    }
+}
+
+#[cfg(test)]
+mod rule_place_tests {
+    use super::*;
+
+    /// A drawn rule never runs through the letters of a line: a horizontal
+    /// rule between a run's baseline and the top of its small letters, or a
+    /// vertical rule across a run, is a rule no document would print.
+    #[test]
+    fn rules_cut_through_no_text() {
+        let mut failures = Vec::new();
+        for f in FAMILIES {
+            let mut rng = Rng(f.seed);
+            let mut hit = 0;
+            let mut first = None;
+            for i in 0..2000 {
+                let p = f.generate(&mut rng);
+                let cuts = p.runs.rules.iter().any(|q| {
+                    p.runs.runs.iter().filter(|r| r.y0 == r.y1).any(|r| {
+                        let (x0, x1) = (r.x0.min(r.x1), r.x0.max(r.x1));
+                        if q.y0 == q.y1 {
+                            q.x0 < x1 - 0.5 && q.x1 > x0 + 0.5 && q.y0 > r.y0 + 0.05 * r.size && q.y0 < r.y0 + 0.7 * r.size
+                        } else {
+                            let mid = r.y0 + 0.35 * r.size;
+                            q.x0 > x0 + 0.5 && q.x0 < x1 - 0.5 && q.y0 < mid && q.y1 > mid
+                        }
+                    })
+                });
+                if cuts {
+                    hit += 1;
+                    first.get_or_insert(i);
+                }
+            }
+            if hit > 0 {
+                failures.push(format!("{}: {hit} pages, first page {}", f.id, first.unwrap()));
+            }
+        }
+        assert!(failures.is_empty(), "\n{}", failures.join("\n"));
     }
 }

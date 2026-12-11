@@ -3,11 +3,16 @@
 Usage (needs pdfminer.six, which bench/reading_order.py pins):
   uv run --with pdfminer.six==20260107 bench/tagged_truth.py <in.pdf> [out.json]
 
-truth(pdf) returns {"pages": [{"page": 1, "blocks": ["...", ...]}, ...],
-"artifacts": ["...", ...], "stats": {...}}.
+truth(pdf) returns {"schema": 2, "pages": [{"page": 1, "blocks": ["...", ...],
+"rows": [null, ["...", ...], ...]}, ...], "artifacts": ["...", ...],
+"stats": {...}}.
 A block is the text of one block element of the tree (a paragraph, heading,
-list item or table cell): the marked-content sequences (MCIDs) under it joined
-in tree order. Inline roles (Span, Link, ...) don't start a block. Blocks are
+list item or table row): the marked-content sequences (MCIDs) under it joined
+in tree order. Inline roles (Span, Link, ...) don't start a block, and nothing
+under a table row (TR) does: a row is one block, whatever its cells hold.
+"rows" has one entry per block: null, or for a table row the text of each of
+its cells (the elements right under the TR) in tree order, so a scorer can
+accept a row read line by line across its cells. Blocks are
 listed in the order a depth-first walk of the structure tree reaches them,
 grouped by the page they sit on. Text under /Artifact (running headers and
 footers) is not part of any block; "artifacts" holds it per page, so a scorer
@@ -45,6 +50,8 @@ from pdfminer.psparser import PSLiteral
 
 TRUTH_DIR = Path(__file__).resolve().parent / "corpus" / "truth"
 MAX_UNREACHED = 0.01
+# 2: a table row is one block, and each page lists the cells of its rows.
+TRUTH_SCHEMA = 2
 INLINE = {
     "Span", "Link", "Quote", "Reference", "Code", "Em", "Strong", "Annot", "Sub", "Sup", "BibEntry",
     "Note", "Lbl", "NonStruct", "Ruby", "RB", "RT", "RP", "Warichu", "WT", "WP", "FENote",
@@ -133,16 +140,22 @@ class McidText(PDFTextDevice):
 
 
 class Walker:
-    """Depth-first walk of the structure tree, listing (page, mcid, block id)."""
+    """Depth-first walk of the structure tree, listing (page, mcid, block id,
+    cell id). The cell id is None outside a table row; `rows` holds the block
+    ids that are table rows."""
 
     def __init__(self, page_of: dict[int, int], rolemap: dict[str, str]):
         self.page_of = page_of
         self.rolemap = rolemap
-        self.out: list[tuple[int, int, int]] = []
+        self.out: list[tuple[int, int, int, int | None]] = []
         self.seen: set[int] = set()
         self.blocks = 0
+        self.cells = 0
+        self.rows: set[int] = set()
 
-    def walk(self, node, page, role, block, depth=0):
+    def walk(self, node, page, role, block, depth=0, cell=None, in_row=False, row_child=False):
+        """in_row: under a TR, where nothing starts a block. row_child: an
+        element here is right under the TR, so it starts a cell."""
         if depth > 200:
             return
         if isinstance(node, PDFObjRef):
@@ -152,11 +165,11 @@ class Walker:
         node = resolve1(node)
         if isinstance(node, int):
             if page is not None and block is not None:
-                self.out.append((page, node, block))
+                self.out.append((page, node, block, cell))
             return
         if isinstance(node, list):
             for k in node:
-                self.walk(k, page, role, block, depth + 1)
+                self.walk(k, page, role, block, depth + 1, cell, in_row, row_child)
             return
         if not isinstance(node, dict):
             return
@@ -166,20 +179,30 @@ class Walker:
         here = self.page_of.get(pg.objid) if isinstance(pg, PDFObjRef) else page
         if typ == "MCR":
             if here is not None and "MCID" in node and block is not None:
-                self.out.append((here, int(resolve1(node["MCID"])), block))
+                self.out.append((here, int(resolve1(node["MCID"])), block, cell))
             return
         if typ == "OBJR":
             return
         s = node.get("S")
         s = s.name if isinstance(s, PSLiteral) else role
         s = self.rolemap.get(s, s)
+        if in_row:
+            if row_child:
+                self.cells += 1
+                cell = self.cells
+            if "K" in node:
+                self.walk(node["K"], here, s, block, depth + 1, cell, True, False)
+            return
         if s in INLINE and block is not None:
             s = role
         else:
             self.blocks += 1
             block = self.blocks
+        row = s == "TR"
+        if row:
+            self.rows.add(block)
         if "K" in node:
-            self.walk(node["K"], here, s, block, depth + 1)
+            self.walk(node["K"], here, s, block, depth + 1, None, row, row)
 
 
 INSIDE = ("tags", "drawn")
@@ -194,11 +217,19 @@ def page_blocks(leaves: list[tuple[int, int]], texts: dict[int, str], inside: st
     drawing order ("drawn"). A sequence reached twice, or with no text, is
     skipped; one with only white space doesn't break the run.
     """
+    return page_rows([(m, b, None) for m, b in leaves], texts, inside, set())[0]
+
+
+def page_rows(leaves: list[tuple[int, int, int | None]], texts: dict[int, str], inside: str, rows: set[int]) -> tuple[list[str], list[list[str] | None]]:
+    """The blocks of one page (as page_blocks, from (mcid, block, cell)
+    leaves), and per block None, or for a block in `rows` (a table row) the
+    text of each of its cells in tree order, each cell's sequences joined
+    the way the block's are."""
     if inside not in INSIDE:
         raise ValueError(f"inside must be one of {INSIDE}, not {inside!r}")
     used: set[int] = set()
-    runs: list[tuple[int, list[int]]] = []
-    for mcid, block in leaves:
+    runs: list[tuple[int, list[tuple[int, int | None]]]] = []
+    for mcid, block, cell in leaves:
         text = texts.get(mcid)
         if text is None or mcid in used:
             continue
@@ -206,16 +237,27 @@ def page_blocks(leaves: list[tuple[int, int]], texts: dict[int, str], inside: st
         if not text.strip():
             continue
         if runs and runs[-1][0] == block:
-            runs[-1][1].append(mcid)
+            runs[-1][1].append((mcid, cell))
         else:
-            runs.append((block, [mcid]))
+            runs.append((block, [(mcid, cell)]))
     drawn = {m: i for i, m in enumerate(texts)}
-    out = []
-    for _, mcids in runs:
+
+    def joined(mcids: list[int]) -> str:
         if inside == "drawn":
             mcids = sorted(mcids, key=drawn.__getitem__)
-        out.append("".join(texts[m] for m in mcids))
-    return out
+        return "".join(texts[m] for m in mcids)
+
+    blocks, cells_of = [], []
+    for block, leaf in runs:
+        blocks.append(joined([m for m, _ in leaf]))
+        if block in rows:
+            cells: dict[int | None, list[int]] = {}
+            for m, c in leaf:
+                cells.setdefault(c, []).append(m)
+            cells_of.append([joined(ms) for ms in cells.values()])
+        else:
+            cells_of.append(None)
+    return blocks, cells_of
 
 
 def read(pdf: Path, inside: str = "tags") -> dict:
@@ -238,19 +280,20 @@ def read(pdf: Path, inside: str = "tags") -> dict:
             rolemap[k] = v.name if isinstance(v, PSLiteral) else str(v)
         w = Walker({p.pageid: i for i, p in enumerate(pages)}, rolemap)
         w.walk(root.get("K"), None, None, None)
-    leaves: list[list[tuple[int, int]]] = [[] for _ in pages]
-    for page, mcid, block in w.out:
-        leaves[page].append((mcid, block))
-    blocks = [page_blocks(leaves[i], per_page[i][0], inside) for i in range(len(pages))]
-    used = [{m for m, _ in leaves[i] if m in per_page[i][0]} for i in range(len(pages))]
+    leaves: list[list[tuple[int, int, int | None]]] = [[] for _ in pages]
+    for page, mcid, block, cell in w.out:
+        leaves[page].append((mcid, block, cell))
+    both = [page_rows(leaves[i], per_page[i][0], inside, w.rows) for i in range(len(pages))]
+    blocks = [b for b, _ in both]
+    used = [{m for m, *_ in leaves[i] if m in per_page[i][0]} for i in range(len(pages))]
     stats = {"pages": len(pages), "tagged_chars": 0, "untagged_chars": 0, "artifact_chars": 0, "orphan_chars": 0}
     for i, (by, untagged, artifact, _) in enumerate(per_page):
         stats["tagged_chars"] += sum(len(b.strip()) for b in blocks[i])
         stats["untagged_chars"] += untagged
         stats["artifact_chars"] += artifact
         stats["orphan_chars"] += sum(len(t.strip()) for k, t in by.items() if k not in used[i])
-    pages_out = [{"page": i + 1, "blocks": b} for i, b in enumerate(blocks)]
-    return {"pages": pages_out, "artifacts": [a for *_, a in per_page], "stats": stats}
+    pages_out = [{"page": i + 1, "blocks": b, "rows": r} for i, (b, r) in enumerate(both)]
+    return {"schema": TRUTH_SCHEMA, "pages": pages_out, "artifacts": [a for *_, a in per_page], "stats": stats}
 
 
 def digest(pages: list) -> str:
@@ -276,7 +319,7 @@ def truth(pdf: Path, inside: str = "tags") -> dict:
     cache = TRUTH_DIR / (f"{pdf.name}.json" if inside == "tags" else f"{pdf.name}.{inside}.json")
     if cache.exists():
         data = json.loads(cache.read_text(encoding="utf-8"))
-        if data.get("source_sha256") == sha and data.get("made_by") == made_by():
+        if data.get("schema") == TRUTH_SCHEMA and data.get("source_sha256") == sha and data.get("made_by") == made_by():
             return data
     data = read(pdf, inside)
     s = data["stats"]

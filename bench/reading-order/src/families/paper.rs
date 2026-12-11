@@ -29,6 +29,19 @@ fn footnote_in_place(t: &Truth) -> Option<Truth> {
 }
 
 fn gen_paper(rng: &mut Rng) -> GenPage {
+    // rules: a rule over the body and over the page number across the page
+    // 20%, a vertical rule in the gutter 20%, a short rule over the footnote
+    // 50%, a frame around the page 10%, an underline under the first
+    // section heading 20%. A decoy (review-3-1 finding 6), drawn after the
+    // others: on a two-column page the rule over the body with the gutter
+    // rule hanging from it 20% ("hang"). The rule meets the gutter rule at
+    // its end: no rows.
+    let mut st = style_rng(rng);
+    let (across, gutter, foot_rule, frame, underline) =
+        (st.below(5) == 0, st.below(5) == 0, st.below(2) == 0, st.below(10) == 0, st.below(5) == 0);
+    let hang = st.below(5) == 0;
+    let mut parts: Vec<&str> = Vec::new();
+    let mut underlined = false;
     let mut g = GenPage::new();
     let authors = 1 + rng.below(5);
     let cell_lines = 2 + rng.below(3);
@@ -170,6 +183,10 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
                         12.0,
                         NL,
                     );
+                    if underline && !underlined {
+                        underline_last(&mut g.p);
+                        underlined = true;
+                    }
                     under_heading = true;
                     k += 1;
                     continue;
@@ -202,6 +219,14 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
             let fc = g.chain();
             g.l(fc, "FN0", 54, xs[0], fy, 8.0, false);
             g.l(fc, "FN1", 28, xs[0], fy - 9.5, 8.0, false);
+            if foot_rule {
+                hrule(&mut g.p, xs[0], xs[0] + 72.0, fy + 10.0);
+                parts.push("footnote");
+            }
+        }
+        if gutter {
+            vrule(&mut g.p, 305.0, bottom - 2.0, top + size);
+            parts.push("gutter");
         }
     } else {
         let mut k = 0usize;
@@ -221,6 +246,10 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
                     12.0,
                     NL,
                 );
+                if underline && !underlined {
+                    underline_last(&mut g.p);
+                    underlined = true;
+                }
                 under_heading = true;
                 k += 1;
                 continue;
@@ -247,11 +276,35 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
         if footnote {
             let fc = g.chain();
             g.l(fc, "FN0", 69, 110.0, bottom - 10.0, 8.0, false);
+            if foot_rule {
+                hrule(&mut g.p, 110.0, 182.0, bottom + 1.0);
+                parts.push("footnote");
+            }
         }
     }
     if page_no {
         let pg = g.chain();
         g.l_box(pg, "PG1", 1, 303.0, 50.0, 10.0, false);
+    }
+    if underlined {
+        parts.push("underline");
+    }
+    if hang && two_col {
+        hrule(&mut g.p, 50.0, 560.0, top + 0.9 * pitch);
+        vrule(&mut g.p, 305.0, bottom - 2.0, top + 0.9 * pitch);
+        parts.push("hang");
+    }
+    if across {
+        let (left, right) = if two_col { (50.0, 560.0) } else { (110.0, 500.0) };
+        hrule(&mut g.p, left, right, top + 0.9 * pitch);
+        if page_no {
+            hrule(&mut g.p, left, right, 64.0);
+        }
+        parts.push("across");
+    }
+    if frame {
+        boxrule(&mut g.p, 30.0, 30.0, 582.0, 770.0);
+        parts.push("frame");
     }
     // the title, then the authors row by row and left to right, then the
     // body; the title, the authors and the body each start a line
@@ -272,5 +325,6 @@ fn gen_paper(rng: &mut Rng) -> GenPage {
         let body_end = g.last(0);
         g.order(&body_end, "FN0");
     }
+    rules_desc(&mut g.desc, &style_of(&parts));
     g
 }

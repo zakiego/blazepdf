@@ -8,6 +8,19 @@ pub fn generate(rng: &mut Rng) -> Page {
 }
 
 fn gen_prose2(rng: &mut Rng) -> GenPage {
+    // rules: a rule under the running header and over the footer across the
+    // columns 20%, a vertical rule in each gutter 20%, a short rule over a
+    // footnote 50%, a frame around the page 10%, an underline under a
+    // centred heading 30%. A decoy (review-3-1 finding 6), drawn after the
+    // others: with a running header, the header over one column only and a
+    // rule under it across the columns that the gutter rules hang from 20%
+    // ("hang"). The rule meets each gutter rule at its end: no rows.
+    let mut st = style_rng(rng);
+    let (across, gutter, foot_rule, frame, underline) =
+        (st.below(5) == 0, st.below(5) == 0, st.below(2) == 0, st.below(10) == 0, st.below(10) < 3);
+    let (hang, hang_right) = (st.below(5) == 0, st.below(2) == 0);
+    let mut parts: Vec<&str> = Vec::new();
+    let mut footnote_at: Option<(f32, f32)> = None;
     let mut g = GenPage::new();
     let ncols = if rng.below(4) == 0 { 3 } else { 2 };
     let size = pick(rng, &[9.0f32, 10.0, 10.0, 11.0]);
@@ -50,7 +63,12 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
     );
     g.desc = format!("cols {ncols} size {size} pitch {pitch} lines {lines} header {header} footer {footer} page_no {page_no} same_grid {same_grid} on_grid {on_grid} feature {} in col {fc}", names[feature]);
     let top = 700.0f32;
-    if header {
+    let hang = hang && header;
+    if hang {
+        // a running header over one column: "Smith and Jones" at the left, or the title at the right
+        let hx = if hang_right { x0s[ncols - 1] } else { x0s[0] };
+        g.l(0, "H0", chars - 10, hx, top + 30.0, size, false);
+    } else if header {
         g.l(0, "H0", 100, 50.0, top + 30.0, size, false);
     }
     let tags = ["A", "B", "C"];
@@ -102,6 +120,10 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
                         let cc = 12 + rng.below(10);
                         let w = cc as f32 * size * 0.5;
                         g.l(0, &key, cc, x0s[c] + (colw - w) / 2.0, grid(k), size, NL);
+                        if underline {
+                            underline_last(&mut g.p);
+                            parts.push("underline");
+                        }
                         under_heading = true;
                         i += 1;
                         k += 2.0;
@@ -174,6 +196,7 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
                     9 if i == n - 1 => {
                         k += (2 + rng.below(4)) as f32 + off(rng);
                         g.l(0, &key, chars * 4 / 5, x0s[c], grid(k), 8.0, false);
+                        footnote_at = Some((x0s[c], grid(k)));
                         i += 1;
                         continue;
                     }
@@ -211,6 +234,38 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
         lowest = lowest.min(grid(k));
     }
     let bottom = lowest - pitch * 2.5;
+    let (left, right) = (x0s[0], x0s[ncols - 1] + colw);
+    let head_rule = top + 15.0 + 0.25 * size;
+    if hang {
+        hrule(&mut g.p, left, right, head_rule);
+        for c in 0..ncols - 1 {
+            vrule(&mut g.p, (x0s[c] + colw + x0s[c + 1]) / 2.0, lowest + 0.3 * pitch, head_rule);
+        }
+        parts.push("hang");
+    }
+    if across && (header || footer) {
+        if header {
+            hrule(&mut g.p, left, right, head_rule);
+        }
+        if footer {
+            hrule(&mut g.p, left, right, lowest - pitch * 1.25);
+        }
+        parts.push("across");
+    }
+    if gutter {
+        for c in 0..ncols - 1 {
+            vrule(&mut g.p, (x0s[c] + colw + x0s[c + 1]) / 2.0, lowest + 0.3 * pitch, top + size);
+        }
+        parts.push("gutter");
+    }
+    if let (true, Some((x, y))) = (foot_rule, footnote_at) {
+        hrule(&mut g.p, x, x + colw * 0.3, y + 10.0);
+        parts.push("footnote");
+    }
+    if frame && bottom - 40.0 >= 10.0 {
+        boxrule(&mut g.p, left - 15.0, bottom - 40.0, right + 15.0, top + 45.0);
+        parts.push("frame");
+    }
     if footer {
         g.l(0, "F0", 100, 50.0, bottom, size, NL);
     }
@@ -218,5 +273,6 @@ fn gen_prose2(rng: &mut Rng) -> GenPage {
         let pg = g.chain();
         g.l_box(pg, "PG17", 2, 300.0, bottom - 24.0, size, false);
     }
+    rules_desc(&mut g.desc, &style_of(&parts));
     g
 }

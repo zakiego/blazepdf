@@ -288,7 +288,8 @@ mod tests {
     }
 
     fn form_xobject(content: &str, entries: &str) -> String {
-        format!("<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] {} /Resources << /Font << /F1 3 0 R >> >> /Length {} >>\nstream\n{}\nendstream", entries, content.len(), content)
+        let bbox = if entries.contains("/BBox") { "" } else { "/BBox [0 0 612 792]" };
+        format!("<< /Type /XObject /Subtype /Form {bbox} {} /Resources << /Font << /F1 3 0 R >> >> /Length {} >>\nstream\n{}\nendstream", entries, content.len(), content)
     }
 
     fn page_text(content: &str) -> String {
@@ -1377,6 +1378,234 @@ mod tests {
         }
         assert!("columns".parse::<Order>().is_err());
         assert_eq!(TextOptions::default().order, Order::Auto);
+    }
+
+    // ---- drawn rules (PageRuns::rules) ----
+
+    use crate::text::Rule;
+
+    fn rules_of(content: &str) -> Vec<Rule> {
+        runs_of(content, "", &[]).rules
+    }
+
+    fn h(x0: f32, x1: f32, y: f32) -> Rule {
+        Rule { x0, y0: y, x1, y1: y }
+    }
+
+    fn v(x: f32, y0: f32, y1: f32) -> Rule {
+        Rule { x0: x, y0, x1: x, y1 }
+    }
+
+    #[test]
+    fn rules_stroked_rectangle_gives_its_four_sides() {
+        assert_eq!(
+            rules_of("72 600 200 100 re S"),
+            vec![h(72.0, 272.0, 600.0), h(72.0, 272.0, 700.0), v(72.0, 600.0, 700.0), v(272.0, 600.0, 700.0)]
+        );
+    }
+
+    #[test]
+    fn rules_thin_filled_bar_is_one_rule_along_its_middle() {
+        assert_eq!(rules_of("72 600 200 1 re f"), vec![h(72.0, 272.0, 600.5)]);
+        assert_eq!(rules_of("300 100 2 400 re f"), vec![v(301.0, 100.0, 500.0)]);
+    }
+
+    #[test]
+    fn rules_large_fill_gives_none() {
+        assert_eq!(rules_of("72 600 200 20 re f"), vec![]);
+        assert_eq!(rules_of("0 0 612 792 re f* 72 600 200 12 re F"), vec![]);
+    }
+
+    #[test]
+    fn rules_white_paint_gives_none() {
+        assert_eq!(rules_of("1 G 72 600 m 272 600 l S"), vec![]);
+        assert_eq!(rules_of("1 1 1 RG 72 600 m 272 600 l S"), vec![]);
+        assert_eq!(rules_of("0 0 0 0 K 72 600 m 272 600 l S"), vec![]);
+        assert_eq!(rules_of("1 g 72 600 200 1 re f"), vec![]);
+        assert_eq!(rules_of("1 1 1 rg 72 600 200 1 re f"), vec![]);
+        assert_eq!(rules_of("/DeviceRGB cs 1 1 1 sc 72 600 200 1 re f"), vec![]);
+        // black, grey and colours are kept
+        assert_eq!(rules_of("0.5 G 72 600 m 272 600 l S").len(), 1);
+        assert_eq!(rules_of("1 0 0 RG 72 600 m 272 600 l S").len(), 1);
+        assert_eq!(rules_of("0 0 0 1 k 72 600 200 1 re f").len(), 1);
+        // a white stroke leaves the fill of B to be seen
+        assert_eq!(rules_of("1 G 0 g 72 600 200 1 re B"), vec![h(72.0, 272.0, 600.5)]);
+    }
+
+    #[test]
+    fn rules_colour_spaces_from_the_resources() {
+        let res = "/ColorSpace << /Sp [/Separation /Spot /DeviceCMYK 6 0 R] /N3 [/ICCBased 7 0 R] /N1 [/ICCBased 8 0 R] /P0 /Pattern /Dn [/DeviceN [/A /B] /DeviceCMYK 6 0 R] >>";
+        let extra = [
+            "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [1 0 0 0] /N 1 >>".to_string(),
+            "<< /N 3 /Length 0 >>\nstream\n\nendstream".to_string(),
+            "<< /N 1 /Length 0 >>\nstream\n\nendstream".to_string(),
+        ];
+        let n = |c: &str| runs_of(&format!("{c} 72 600 m 272 600 l S"), res, &extra).rules.len();
+        // a tint of 0 is white, 1 is not
+        assert_eq!(n("/Sp CS 0 SCN"), 0);
+        assert_eq!(n("/Sp CS 1 SCN"), 1);
+        assert_eq!(n("/Dn CS 0 0 SCN"), 0);
+        assert_eq!(n("/Dn CS 0 0.5 SCN"), 1);
+        // ICCBased by the number of components
+        assert_eq!(n("/N3 CS 1 1 1 SC"), 0);
+        assert_eq!(n("/N1 CS 1 SC"), 0);
+        assert_eq!(n("/N1 CS 0.2 SC"), 1);
+        // a pattern is never white; a space set anew starts at black
+        assert_eq!(n("/P0 CS /Pat1 SCN"), 1);
+        assert_eq!(n("1 G /DeviceGray CS"), 1);
+    }
+
+    #[test]
+    fn rules_follow_the_ctm() {
+        assert_eq!(rules_of("q 2 0 0 2 10 20 cm 50 100 m 150 100 l S Q"), vec![h(110.0, 310.0, 220.0)]);
+        // turned by 90 degrees: the horizontal line becomes vertical
+        assert_eq!(rules_of("q 0 1 -1 0 300 0 cm 100 0 m 200 0 l S Q"), vec![v(300.0, 100.0, 200.0)]);
+        // a scale that makes a thin stroke wide: a band, not a rule
+        assert_eq!(rules_of("q 10 0 0 10 0 0 cm 1 w 10 60 m 30 60 l S Q"), vec![]);
+    }
+
+    #[test]
+    fn rules_turned_45_degrees_give_none() {
+        assert_eq!(rules_of("q 0.7071 0.7071 -0.7071 0.7071 300 300 cm 0 0 100 50 re S Q"), vec![]);
+    }
+
+    #[test]
+    fn rules_open_path_closed_with_h() {
+        // a triangle: two straight sides and a slanted one, closed by h
+        assert_eq!(rules_of("100 100 m 300 100 l 300 200 l h S"), vec![h(100.0, 300.0, 100.0), v(300.0, 100.0, 200.0)]);
+        // the same path not closed has the same two rules; s closes it too
+        assert_eq!(rules_of("100 100 m 300 100 l 300 200 l 100 100 l S").len(), 2);
+        assert_eq!(rules_of("100 200 m 100 100 l 300 100 l s"), vec![h(100.0, 300.0, 100.0), v(100.0, 100.0, 200.0)]);
+    }
+
+    #[test]
+    fn rules_rectangle_clip_cuts_a_line() {
+        assert_eq!(rules_of("q 100 0 200 792 re W n 0 400 m 612 400 l S Q 0 300 m 612 300 l S"), vec![h(0.0, 612.0, 300.0), h(100.0, 300.0, 400.0)]);
+        // a line outside the clip is gone
+        assert_eq!(rules_of("q 100 0 200 792 re W n 400 100 m 400 500 l S Q"), vec![]);
+    }
+
+    #[test]
+    fn rules_dashed_and_collinear_pieces_are_one_rule() {
+        assert_eq!(rules_of("[3 2] 0 d 72 600 m 272 600 l S"), vec![h(72.0, 272.0, 600.0)]);
+        let mut c = String::new();
+        for i in 0..10 {
+            let x = 72 + 20 * i;
+            c.push_str(&format!("{x} 600 m {} 600 l S ", x + 18));
+        }
+        assert_eq!(rules_of(&c), vec![h(72.0, 270.0, 600.0)]);
+        // cell borders drawn cell by cell on one line join; a wide gap doesn't
+        assert_eq!(rules_of("72 600 m 172 600 l S 172 600 m 272 600 l S 290 600 m 390 600 l S").len(), 2);
+    }
+
+    #[test]
+    fn rules_on_one_line_join_whatever_the_drawing_order() {
+        // two pieces a hair off the first one's line, joined to each other first
+        let c = "100 190 m 100 210 l S 100.01 150 m 100.01 170 l S 100.01 170 m 100.01 190 l S";
+        assert_eq!(rules_of(c), vec![v(100.0, 150.0, 210.0)]);
+        // a merged list merges to itself
+        let once = rules_of("72 600 m 172 600 l S 172.5 600.3 m 272 600.3 l S 300 600 m 400 600 l S 100 100 m 100 200 l S");
+        assert_eq!(text::merge_rules(once.clone(), &[0.0, 0.0, 612.0, 792.0]), once);
+        assert_eq!(once.len(), 3);
+    }
+
+    #[test]
+    fn rules_curves_give_none() {
+        assert_eq!(rules_of("100 100 m 150 100 200 150 200 200 c S"), vec![]);
+        assert_eq!(rules_of("100 100 m 200 100 300 100 v S 100 300 m 200 300 300 300 y S"), vec![]);
+        // a straight line after a curve still counts
+        assert_eq!(rules_of("100 100 m 150 100 200 150 200 200 c 200 300 l S"), vec![v(200.0, 200.0, 300.0)]);
+    }
+
+    #[test]
+    fn rules_from_a_form_with_a_matrix() {
+        let form = form_xobject("0 0 m 100 0 l S", "/Matrix [1 0 0 1 50 400]");
+        let p = runs_of("q /Fm0 Do Q", "/XObject << /Fm0 6 0 R >>", &[form]);
+        assert_eq!(p.rules, vec![h(50.0, 150.0, 400.0)]);
+    }
+
+    /// Review-3-1 finding 7: a form's /BBox clips what it draws.
+    #[test]
+    fn rules_clipped_to_a_form_bbox() {
+        let form = form_xobject("0 0 m 100 0 l S 0 50 m 100 50 l S", "/Matrix [1 0 0 1 50 400] /BBox [0 0 10 10]");
+        let p = runs_of("q /Fm0 Do Q", "/XObject << /Fm0 6 0 R >>", &[form]);
+        // the line at y 0 is cut to the box's 10 points, the one at 50 is outside it
+        assert_eq!(p.rules, vec![h(50.0, 60.0, 400.0)]);
+        let form = form_xobject("0 0 m 100 0 l S", "/Matrix [1 0 0 1 50 400] /BBox [0 -5 60 5]");
+        let p = runs_of("q /Fm0 Do Q", "/XObject << /Fm0 6 0 R >>", &[form]);
+        assert_eq!(p.rules, vec![h(50.0, 110.0, 400.0)]);
+    }
+
+    /// Review-3-1 finding 7: Lab white and the /None separation paint
+    /// nothing anyone sees.
+    #[test]
+    fn rules_in_lab_white_or_a_none_separation_give_none() {
+        let res = "/ColorSpace << /L [/Lab << /WhitePoint [0.95 1 1.09] >>] /No [/Separation /None /DeviceGray 6 0 R] /Dn [/DeviceN [/None /None] /DeviceCMYK 6 0 R] >>";
+        let extra = ["<< /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>".to_string()];
+        let n = |c: &str| runs_of(&format!("{c} 72 600 m 272 600 l S"), res, &extra).rules.len();
+        assert_eq!(n("/L CS 100 0 0 SC"), 0);
+        assert_eq!(n("/L CS 30 0 0 SC"), 1);
+        // review-3-2 finding 8: L 100 with a strong tint is a light colour
+        assert_eq!(n("/L CS 100 80 60 SC"), 1);
+        assert_eq!(n("/L CS 100 0.5 -0.5 SC"), 0);
+        assert_eq!(n("/No CS 1 SCN"), 0);
+        assert_eq!(n("/Dn CS 1 1 SCN"), 0);
+    }
+
+    /// Review-3-1 finding 7: line width and opacity set through an ExtGState.
+    #[test]
+    fn rules_follow_line_width_and_opacity_from_gs() {
+        let res = "/ExtGState << /Wide << /LW 40 >> /Clear << /CA 0 /ca 0 >> /Half << /CA 0.5 >> /Thin << /LW 0.5 >> >>";
+        let n = |c: &str| runs_of(c, res, &[]).rules.len();
+        // a stroke 40 wide is a band, as `40 w` is
+        assert_eq!(n("/Wide gs 72 600 m 272 600 l S"), 0);
+        assert_eq!(n("40 w 72 600 m 272 600 l S"), 0);
+        assert_eq!(n("/Thin gs 72 600 m 272 600 l S"), 1);
+        // fully transparent strokes and fills paint nothing; half is seen
+        assert_eq!(n("/Clear gs 72 600 m 272 600 l S"), 0);
+        assert_eq!(n("/Clear gs 72 600 200 1 re f"), 0);
+        assert_eq!(n("/Half gs 72 600 m 272 600 l S"), 1);
+        // q and Q restore them
+        assert_eq!(n("q /Clear gs Q 72 600 m 272 600 l S"), 1);
+    }
+
+    #[test]
+    fn rules_capped_on_a_drawing() {
+        let mut c = String::with_capacity(25_000 * 32);
+        for i in 0..25_000 {
+            let y = 10.0 + (i % 700) as f64 + (i / 700) as f64 * 0.001;
+            let x = 10 + 10 * (i / 700);
+            c.push_str(&format!("{x} {y:.3} m {} {y:.3} l S ", x + 5));
+        }
+        let rules = rules_of(&c);
+        assert!(!rules.is_empty() && rules.len() <= 20_000, "{}", rules.len());
+    }
+
+    #[test]
+    fn rules_off_the_page_are_dropped() {
+        assert_eq!(rules_of("100 900 m 300 900 l S -50 100 m -50 300 l S"), vec![]);
+        // one that runs off the page is cut at its edge
+        assert_eq!(rules_of("500 100 m 700 100 l S"), vec![h(500.0, 612.0, 100.0)]);
+    }
+
+    #[test]
+    fn rules_short_pieces_are_dropped() {
+        assert_eq!(rules_of("100 100 3 3 re S 200 100 m 202 100 l S"), vec![]);
+    }
+
+    #[test]
+    fn rules_bad_operands_dont_panic() {
+        assert_eq!(rules_of("1e308 0 0 1e308 0 0 cm 1e308 0 0 1e308 0 0 cm 0 0 m 100 0 l S"), vec![]);
+        assert_eq!(rules_of("l S m re f c h S W n 100 S"), vec![]);
+        assert_eq!(rules_of("/Unknown cs 1 1 1 sc 72 600 200 1 re f").len(), 0);
+    }
+
+    #[test]
+    fn rules_do_not_change_the_text() {
+        let ruled = format!("72 690 m 300 690 l S {} 0.5 w 72 600 200 100 re S {}", line(700, "head"), line(680, "body"));
+        let plain = format!("{} {}", line(700, "head"), line(680, "body"));
+        assert_eq!(page_text(&ruled), page_text(&plain));
+        assert!(!runs_of(&ruled, "", &[]).rules.is_empty());
     }
 
     #[test]

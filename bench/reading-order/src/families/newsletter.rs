@@ -8,6 +8,20 @@ pub fn generate(rng: &mut Rng) -> Page {
 }
 
 fn gen_news(rng: &mut Rng) -> GenPage {
+    // rules: vertical rules between the columns 30% (broken at a headline
+    // across them), a rule under the masthead 40%, a box around the sidebar
+    // 50%, an underline under the headline 20% (none beside a sidebar).
+    // Decoys (review-3-1 finding 6), drawn after the others so those stay:
+    // column rules that hang from the masthead rule 20% ("hang"), and with a
+    // headline a rule across the columns under it that the column rules of
+    // the story under it hang from 20% ("story-rule"). A rule that meets a
+    // column rule at its end says nothing about rows.
+    let mut st = style_rng(rng);
+    let (columns, mast_rule, side_box, underline) =
+        (st.below(10) < 3, st.below(10) < 4, st.below(2) == 0, st.below(5) == 0);
+    let (hang, story_rule) = (st.below(5) == 0, st.below(5) == 0);
+    let mut story_y: Option<f32> = None;
+    let mut parts: Vec<&str> = Vec::new();
     let mut g = GenPage::new();
     let ncols = if rng.below(2) == 0 { 3 } else { 2 };
     let size = pick(rng, &[9.0f32, 10.0]);
@@ -121,11 +135,23 @@ fn gen_news(rng: &mut Rng) -> GenPage {
     let top = 700.0f32;
     let total = 16 + rng.below(26);
     let mut low;
+    // (bottom, top) of each stretch of the columns
+    let mut stretches: Vec<(f32, f32)> = Vec::new();
     if headline {
         let upper = 5 + rng.below(total / 2);
         low = story(&mut g, rng, top, upper, false, "u");
+        stretches.push((low, top));
         let hy = low - pitch * 1.5;
         g.l(0, "HL", 34 + rng.below(22), x0s[0], hy, 16.0, NL);
+        // not beside a sidebar: the headline runs into its column
+        if underline && !sidebar {
+            underline_last(&mut g.p);
+            parts.push("underline");
+        }
+        stretches.push((0.0, hy - pitch * 2.0));
+        if story_rule {
+            story_y = Some(hy - pitch);
+        }
         low = story(
             &mut g,
             rng,
@@ -136,6 +162,7 @@ fn gen_news(rng: &mut Rng) -> GenPage {
         );
     } else {
         low = story(&mut g, rng, top, total, quote, "u");
+        stretches.push((0.0, top));
     }
     if sidebar {
         let sc = g.chain();
@@ -146,6 +173,7 @@ fn gen_news(rng: &mut Rng) -> GenPage {
         let mut sy = top - rng.range(0.0, 6.0);
         g.l(sc, "SB0", 10 + rng.below(8), x, sy, size + 1.0, false);
         g.order("MT", "SB0");
+        let sb_top = sy + size + 5.0;
         sy -= sp * 1.5;
         for i in 0..6 + rng.below(20) {
             g.l(
@@ -163,6 +191,39 @@ fn gen_news(rng: &mut Rng) -> GenPage {
             }
         }
         low = low.min(sy);
+        // no box where a headline across the columns runs into the sidebar's column
+        let (bx0, by0, bx1) = (x0s[ncols - 1] + 2.0, sy + 0.4 * sp, x0s[ncols - 1] + colw + 2.0);
+        let crossed = g.p.runs.iter().any(|r| r.x0 < bx0 && r.x1 > bx0 && r.y0 + 0.8 * r.size > by0 && r.y0 - 0.25 * r.size < sb_top);
+        if side_box && !crossed {
+            boxrule(&mut g.p, bx0, by0, bx1, sb_top);
+            parts.push("sidebar-box");
+        }
+    }
+    if let Some(last) = stretches.last_mut() {
+        last.0 = low;
+    }
+    if columns || hang || story_y.is_some() {
+        for (s, &(bottom, top)) in stretches.iter().enumerate() {
+            let upper = match (s, story_y) {
+                (0, _) if hang => 749.5,
+                (1, Some(y)) => y,
+                _ => top + size,
+            };
+            for c in 0..ncols - 1 {
+                vrule(&mut g.p, (x0s[c] + colw + x0s[c + 1]) / 2.0, bottom + 0.3 * pitch, upper);
+            }
+        }
+        if let Some(y) = story_y {
+            // across the story's columns, to the gutter rule beside a sidebar
+            let right = if sidebar { (x0s[main_cols - 1] + colw + x0s[main_cols]) / 2.0 } else { x0s[ncols - 1] + colw };
+            hrule(&mut g.p, x0s[0], right, y);
+            parts.push("story-rule");
+        }
+        parts.push(if hang { "hang" } else { "columns" });
+    }
+    if mast_rule || hang {
+        hrule(&mut g.p, x0s[0], x0s[ncols - 1] + colw, 749.5);
+        parts.push("masthead");
     }
     if footer {
         // its own chain: it follows the last line of the story and the sidebar, not one of them directly
@@ -177,5 +238,6 @@ fn gen_news(rng: &mut Rng) -> GenPage {
         let pg = g.chain();
         g.l_box(pg, "PG4", 1, 303.0, low - pitch * 2.5 - 20.0, size, false);
     }
+    rules_desc(&mut g.desc, &style_of(&parts));
     g
 }

@@ -8,6 +8,9 @@ pub fn generate(rng: &mut Rng) -> Page {
 }
 
 fn gen_invoice2(rng: &mut Rng) -> GenPage {
+    let mut st = style_rng(rng);
+    let style = table_style(&mut st);
+    let head_rule = st.below(10) < 3;
     let mut g = GenPage::new();
     let size = 10.0f32;
     let pitch = pick(rng, &[12.0f32, 13.0, 14.0]);
@@ -34,6 +37,7 @@ fn gen_invoice2(rng: &mut Rng) -> GenPage {
             "left-aligned"
         }
     );
+    let rules = format!("{}{}", if rows > 0 { TABLE_STYLES[style] } else { "notable" }, if head_rule { "+head" } else { "" });
     g.desc = format!("pitch {pitch} name_size {name_size} addr {n1} meta {n2} offset {offset} right_aligned {right_aligned} short_right {short_right} parties {parties} body {body} rows {rows} row_pitch {row_pitch}");
     let mut y = 760.0f32;
     g.l(0, "NM", 14 + rng.below(12), 50.0, y, name_size, false);
@@ -84,7 +88,12 @@ fn gen_invoice2(rng: &mut Rng) -> GenPage {
             );
         }
     }
+    let low = (first - pitch * n1 as f32).min(ry - pitch * n2 as f32) + pitch;
     y = (first - pitch * n1 as f32).min(ry - pitch * n2 as f32) - pitch * rng.range(1.0, 4.0);
+    if head_rule {
+        // a rule under the letterhead, half way to the text under it
+        hrule(&mut g.p, 50.0, 561.0, (low - 0.3 * size + y + 0.8 * size) / 2.0);
+    }
     if parties {
         // the parties after the name and the address; Ship to, which sits
         // under the letterhead block at the right, after that block too.
@@ -137,6 +146,8 @@ fn gen_invoice2(rng: &mut Rng) -> GenPage {
         y -= pitch * rng.range(0.5, 2.5);
     }
     if rows > 0 {
+        let ys: Vec<f32> = (0..=rows).map(|i| y - row_pitch * i as f32).collect();
+        table_rules(&mut g.p, style, 46.0, 565.0, &ys, row_pitch, &[340.0, 390.0, 480.0]);
         g.l(rest, "Hd", 12, 50.0, y, size, NL);
         // the column heads Qty, Price, Amount
         for (k, chars, xr) in [("Hq", 3, 380.0f32), ("Hp", 5, 470.0), ("Ha", 6, 561.0)] {
@@ -204,5 +215,6 @@ fn gen_invoice2(rng: &mut Rng) -> GenPage {
         let end = g.last(c);
         g.order(&end, &body_start);
     }
+    rules_desc(&mut g.desc, &rules);
     g
 }
