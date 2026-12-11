@@ -421,12 +421,18 @@ fn by_text(window: &[&Edge], p: usize, row: &EdgeRow, side: Side, need: usize) -
 /// A line of a column sits at most this many of the column's line pitches
 /// from the column's next line.
 const PITCH: f32 = 1.6;
+/// A column whose pitch is more than this many times a line's distance from
+/// it is no column the line goes on: the rows after its next line are far
+/// apart (a page of few lines). A two-line footnote under a column has a
+/// ratio of 3.6.
+const SPARSE: f32 = 4.0;
 
 /// The column that a line from `x0` to `x1` on row `k` of `rows` (one side
 /// of `e`, from the edge inwards) goes on: the first row further in with a
 /// piece across the line holds the column's next line, nothing of that
-/// column lies between them, and the line is within [`PITCH`] of the
-/// column's own line pitch from it. The line starts where the column's next
+/// column lies between them, and the line is within [`PITCH`] line pitches
+/// of it. The pitch is the smallest gap between two lines of a column further
+/// in, and at most [`SPARSE`] times the line's distance. The line starts where the column's next
 /// line or the one after it starts, or lies inside the two. Gives the index
 /// of the column's next row and the column's left and right edges.
 fn column_at(e: &Edge, rows: &[EdgeRow], k: usize, x0: f32, x1: f32) -> Option<(usize, f32, f32)> {
@@ -437,8 +443,24 @@ fn column_at(e: &Edge, rows: &[EdgeRow], k: usize, x0: f32, x1: f32) -> Option<(
     }
     let (r2, q2) = rows[j1 + 1..].iter().find_map(|r| across(r).map(|q| (r, q)))?;
     let y1 = rows[j1].y;
-    let pitch = (y1 - r2.y).abs();
-    if pitch <= 0.0 || (rows[k].y - y1).abs() > PITCH * pitch {
+    // the pitch: the smallest gap between a row further in and the next row
+    // under it with a piece across one of its pieces. A heading or a
+    // paragraph gap at the head of the column doesn't double it, nor does a
+    // column set with blank lines between its first lines
+    let mut pitch = (y1 - r2.y).abs();
+    for (a, ra) in rows.iter().enumerate().skip(k + 1) {
+        let pa = e.pieces(ra);
+        if let Some(rb) = rows[a + 1..].iter().find(|rb| e.pieces(rb).iter().any(|q| pa.iter().any(|p| p.x0 < q.x1 && q.x0 < p.x1))) {
+            let g = (ra.y - rb.y).abs();
+            if g > 0.0 {
+                pitch = pitch.min(g);
+            }
+        }
+    }
+    let gap = (rows[k].y - y1).abs();
+    // and on a page of few lines no pitch at all: the row after the
+    // column's next line may be one at the other end of the page
+    if pitch <= 0.0 || gap > PITCH * pitch || pitch > SPARSE * gap {
         return None;
     }
     let (cx0, cx1) = (q1.x0.min(q2.x0), q1.x1.max(q2.x1));
@@ -1409,5 +1431,107 @@ mod tests {
             v
         });
         assert_eq!(furniture_of(&ps, 2).1, s(&["3"]));
+    }
+
+    /// `n` lines of one column, 12 points apart from `top`, different on
+    /// every page.
+    fn column(i: usize, c: usize, x: f32, top: f32, n: usize) -> Spec {
+        (0..n).map(|k| (format!("{} {} {}", word(i * 1000 + c * 100 + k), word(i * 1000 + c * 100 + k + 50), word(i * 1000 + c * 100 + k + 90)), x, top - 12.0 * k as f32, 10.0)).collect()
+    }
+
+    #[test]
+    fn a_header_over_columns_that_start_with_a_heading() {
+        // a header in two pieces 30 points over two columns, each starting
+        // with a heading and a blank line: the column's first gap is two
+        // lines, its pitch is one
+        let ps = pages(6, |i| {
+            let mut v = vec![("Form W-9 (Rev. 3-2024)".to_string(), 72.0, 750.0, 9.0), (format!("Page {}", i + 2), 320.0, 750.0, 9.0)];
+            for (c, x) in [72.0, 320.0].into_iter().enumerate() {
+                v.push((format!("Heading {}", word(i * 3 + c + 900)), x, 720.0, 10.0));
+                v.extend(column(i, c, x, 696.0, 38));
+            }
+            v.push(("Quarterly review".into(), 250.0, 40.0, 9.0));
+            v
+        });
+        for at in 0..6 {
+            assert_eq!(furniture_of(&ps, at), (s(&["Form W-9 (Rev. 3-2024)", &format!("Page {}", at + 2)]), s(&["Quarterly review"])), "page {at}");
+        }
+        // a header over the right column only, which starts with a heading
+        let ps = pages(6, |i| {
+            let mut v = vec![("The Annual Report".to_string(), 320.0, 750.0, 9.0)];
+            v.extend(column(i, 0, 72.0, 720.0, 40));
+            v.push((format!("Heading {}", word(i + 900)), 320.0, 720.0, 10.0));
+            v.extend(column(i, 1, 320.0, 696.0, 38));
+            v.push(((i + 1).to_string(), 300.0, 40.0, 9.0));
+            v
+        });
+        for at in 0..6 {
+            assert_eq!(furniture_of(&ps, at), (s(&["The Annual Report"]), s(&[&(at + 1).to_string()])), "page {at}");
+        }
+    }
+
+    /// A statement's letterhead: a name and two lines under it at the left,
+    /// two address lines at the right; `body` lines and a footer.
+    fn letterhead(i: usize, body: usize) -> Spec {
+        let mut v: Spec = vec![
+            ("Northwind Traders Ltd".into(), 50.0, 760.0, 16.0),
+            ("12 High Street, Leeds".into(), 440.0, 760.0, 10.0),
+            ("LS1 4AB, United Kingdom".into(), 446.0, 748.0, 10.0),
+            ("Account 4471-2209".into(), 50.0, 742.4, 10.0),
+            ("Statement for March 2025".into(), 50.0, 730.4, 10.0),
+        ];
+        for k in 0..body {
+            v.push((format!("{} {} {} {}", word(i * 100 + k), word(i * 100 + k + 30), word(i * 100 + k + 60), word(i * 100 + k + 80)), 50.0, 721.8 - 12.7 * (body - 1 - k) as f32 - (721.8 - 670.9 - 12.7 * (body - 1) as f32), 10.0));
+        }
+        v.push(("Registered in England and Wales, company 0123456".into(), 150.0, 60.0, 8.0));
+        v
+    }
+
+    #[test]
+    fn a_letterhead_over_a_short_page_stays_whole() {
+        // one line of body: the row after it is the footer, hundreds of
+        // points away, and is no pitch of a column
+        let head = s(&["Northwind Traders Ltd", "12 High Street, Leeds", "LS1 4AB, United Kingdom", "Account 4471-2209", "Statement for March 2025"]);
+        let foot = s(&["Registered in England and Wales, company 0123456"]);
+        let ps = pages(6, |i| letterhead(i, 1));
+        for at in 0..6 {
+            assert_eq!(furniture_of(&ps, at), (head.clone(), foot.clone()), "page {at}");
+        }
+        // a short page among pages of five lines of body (page 383 of the
+        // benchmark's invoices)
+        let ps = pages(5, |i| letterhead(i, if i == 2 { 1 } else { 5 }));
+        assert_eq!(furniture_of(&ps, 2), (head, foot));
+    }
+
+    #[test]
+    fn a_footer_close_under_columns_stays_in_them() {
+        // the documented limit: a footer 1.5 line pitches under three
+        // columns, with no gap that tells it from a column's last line, is
+        // read as the columns' last lines (IRS Publication 17 sets it 1.84
+        // pitches under, and there it is found)
+        let three = |drop: f32| {
+            pages(6, move |i| {
+                let mut v: Spec = [60.0, 240.0, 420.0].into_iter().enumerate().flat_map(|(c, x)| column(i, c, x, 720.0, 40)).collect();
+                let y = 720.0 - 12.0 * 39.0 - drop;
+                v.push(((26 + i).to_string(), 60.0, y, 9.0));
+                v.push(("Chapter 3 Dependents".into(), 250.0, y, 9.0));
+                v.push(("Publication 17 (2025)".into(), 440.0, y, 9.0));
+                v
+            })
+        };
+        let ps = three(18.0);
+        assert_eq!(furniture_of(&ps, 2), (vec![], vec![]));
+        let ps = three(22.0);
+        assert_eq!(furniture_of(&ps, 2), (vec![], s(&["28", "Chapter 3 Dependents", "Publication 17 (2025)"])));
+        // a page number 1.5 pitches under the middle of three columns
+        let mid = |drop: f32| {
+            pages(6, move |i| {
+                let mut v: Spec = [60.0, 240.0, 420.0].into_iter().enumerate().flat_map(|(c, x)| column(i, c, x, 720.0, 40)).collect();
+                v.push(((i + 1).to_string(), 300.0, 720.0 - 12.0 * 39.0 - drop, 9.0));
+                v
+            })
+        };
+        assert_eq!(furniture_of(&mid(18.0), 2), (vec![], vec![]));
+        assert_eq!(furniture_of(&mid(30.0), 2), (vec![], s(&["3"])));
     }
 }
