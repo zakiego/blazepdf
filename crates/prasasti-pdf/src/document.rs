@@ -89,7 +89,9 @@ pub struct Document {
     encrypt_ref: Option<ObjRef>,
     pages: OnceLock<Vec<PageInfo>>,
     structure: OnceLock<Option<StructTree>>,
-    /// The edge lines of each page, filled when a page's runs are read.
+    /// The edge lines of each page, filled when `page_text` reads a page's
+    /// runs. A whole-document extraction holds its own and drops them as it
+    /// goes.
     edges: OnceLock<Vec<OnceLock<Edge>>>,
     /// Runs of pages read only for their edge lines, kept for when the page
     /// itself is read: at most [`AHEAD_PAGES`].
@@ -606,7 +608,7 @@ impl Document {
         &self.edges.get_or_init(|| (0..self.pages().len()).map(|_| OnceLock::new()).collect())[index]
     }
 
-    fn edge_of(&self, index: usize, runs: Option<&PageRuns>) -> Edge {
+    pub(crate) fn edge_of(&self, index: usize, runs: Option<&PageRuns>) -> Edge {
         let b = self.pages()[index].media_box;
         let width = (b[2] - b[0]).abs() as f32;
         let empty = || Edge { width, ..Edge::default() };
