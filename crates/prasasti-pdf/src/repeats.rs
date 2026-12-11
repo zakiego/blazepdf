@@ -91,6 +91,10 @@ pub enum Kind {
     Number(i32),
     /// Text with a letter. Every run of digits is `#` in the shape.
     Text,
+    /// Two or three numbers of 1 to 4 digits without letters, joined by
+    /// "/", "-", a dash or "." ("3 / 40", "3-12"), each `#` in the shape. A
+    /// third number that isn't there is 0.
+    Numbers([i32; 3]),
     /// Anything else (figures, punctuation), as it is.
     Exact,
 }
@@ -243,7 +247,7 @@ fn pieces(page: &PageRuns, line: &[usize], buf: &mut Scratch, e: &mut Edge) {
                 Some(found) => found,
                 None if lettered && s.bytes().any(|b| b.is_ascii_digit()) => (Kind::Text, hash(fold_digits(s, &mut buf.shape))),
                 None if lettered => (Kind::Text, hash(s.as_bytes())),
-                None => (Kind::Exact, hash(s.as_bytes())),
+                None => numbers_shape(s, &mut buf.shape).unwrap_or_else(|| (Kind::Exact, hash(s.as_bytes()))),
             };
             (s, kind, shape)
         } else {
@@ -320,15 +324,35 @@ fn side_rows(e: &Edge, side: Side) -> &[EdgeRow] {
 
 /// Whether piece `a` on a page of width `width` with baseline `ay` is the same
 /// furniture as piece `b` with baseline `by` on a page `d` pages after it.
-fn matches(a: &EdgePiece, ay: f32, b: &EdgePiece, by: f32, d: i32, width: f32) -> bool {
+/// `constant` is whether `a`, a number, repeats unchanged on the pages of
+/// its parity (see [`by_text`]).
+fn matches(a: &EdgePiece, ay: f32, b: &EdgePiece, by: f32, d: i32, width: f32, constant: bool) -> bool {
     let same = match (a.kind, b.kind) {
         // a page number counts up with the pages; a roman word that doesn't
-        // count ("mix") repeats as it is
-        (Kind::Number(x), Kind::Number(y)) => a.shape == b.shape && (y - x == d || (a.word.is_some() && a.word == b.word)),
+        // count ("mix") repeats as it is, and so does a number that doesn't
+        // change ("2025") where the pages of its parity have it too
+        (Kind::Number(x), Kind::Number(y)) => a.shape == b.shape && (y - x == d || (a.word.is_some() && a.word == b.word) || (constant && x == y)),
+        // "3 / 40": one number counts with the pages and the others stay, or
+        // none changes
+        (Kind::Numbers(x), Kind::Numbers(y)) => {
+            let mut changed = (0..3).filter(|&k| x[k] != y[k]);
+            a.shape == b.shape
+                && match (changed.next(), changed.next()) {
+                    (None, _) => true,
+                    (Some(k), None) => y[k] - x[k] == d,
+                    _ => false,
+                }
+        }
         (Kind::Text, Kind::Text) | (Kind::Exact, Kind::Exact) => a.shape == b.shape,
         _ => false,
     };
-    if !same || (ay - by).abs() > NEAR {
+    same && placed(a, ay, b, by, width)
+}
+
+/// Whether piece `a` with baseline `ay` is at the place of piece `b` with
+/// baseline `by` on a page of width `width`.
+fn placed(a: &EdgePiece, ay: f32, b: &EdgePiece, by: f32, width: f32) -> bool {
+    if (ay - by).abs() > NEAR {
         return false;
     }
     let centre = |p: &EdgePiece| 0.5 * (p.x0 + p.x1);
@@ -343,13 +367,19 @@ fn by_text(window: &[&Edge], p: usize, row: &EdgeRow, side: Side, need: usize) -
         .pieces(row)
         .iter()
         .map(|q| {
+            // a bare number that doesn't change counts as text when every
+            // other page of its parity in the window has it unchanged
+            let constant = matches!(q.kind, Kind::Number(_)) && q.word.is_none() && {
+                let mut same = window.iter().enumerate().filter(|&(j, _)| j != p && (j as i32 - p as i32) % 2 == 0).peekable();
+                same.peek().is_some() && same.all(|(_, other)| side_rows(other, side).iter().filter(|r| (r.y - row.y).abs() <= NEAR).any(|r| other.pieces(r).iter().any(|o| o.kind == q.kind && o.shape == q.shape && placed(q, row.y, o, r.y, width))))
+            };
             let mut hits = 0;
             for (j, other) in window.iter().enumerate() {
                 if j == p {
                     continue;
                 }
                 let d = j as i32 - p as i32;
-                let found = side_rows(other, side).iter().filter(|r| (r.y - row.y).abs() <= NEAR).any(|r| other.pieces(r).iter().any(|o| matches(q, row.y, o, r.y, d, width)));
+                let found = side_rows(other, side).iter().filter(|r| (r.y - row.y).abs() <= NEAR).any(|r| other.pieces(r).iter().any(|o| matches(q, row.y, o, r.y, d, width, constant)));
                 if found {
                     hits += 1;
                     if hits >= need {
@@ -495,7 +525,47 @@ fn shape_of(s: &str, out: &mut Vec<u8>) -> (Kind, u64) {
     if lettered {
         return (Kind::Text, hash(fold_digits(s, out)));
     }
-    (Kind::Exact, hash(s.as_bytes()))
+    numbers_shape(s, out).unwrap_or_else(|| (Kind::Exact, hash(s.as_bytes())))
+}
+
+/// The kind and shape of `s`, without letters, when it is two or three
+/// numbers (see [`Kind::Numbers`]). `out` is a buffer.
+fn numbers_shape(s: &str, out: &mut Vec<u8>) -> Option<(Kind, u64)> {
+    let core = s.trim_matches(is_trim);
+    let start = s.len() - s.trim_start_matches(is_trim).len();
+    let mut values = [0i32; 3];
+    let mut n = 0;
+    let (mut digits, mut v) = (0, 0i32);
+    out.clear();
+    out.extend_from_slice(&s.as_bytes()[..start]);
+    for c in core.chars() {
+        if let Some(d) = c.to_digit(10).filter(|_| c.is_ascii_digit()) {
+            digits += 1;
+            if digits > 4 {
+                return None;
+            }
+            v = v * 10 + d as i32;
+        } else if matches!(c, '/' | '-' | '\u{2013}' | '\u{2014}' | '.') {
+            if digits == 0 || n == 2 {
+                return None;
+            }
+            values[n] = v;
+            n += 1;
+            (digits, v) = (0, 0);
+            out.push(b'#');
+            let mut b = [0u8; 4];
+            out.extend_from_slice(c.encode_utf8(&mut b).as_bytes());
+        } else {
+            return None;
+        }
+    }
+    if digits == 0 || n == 0 {
+        return None;
+    }
+    values[n] = v;
+    out.push(b'#');
+    out.extend_from_slice(&s.as_bytes()[start + core.len()..]);
+    Some((Kind::Numbers(values), hash(out)))
 }
 
 /// `s` with every run of digits one '#' (a digit after a '#' joins it), in
@@ -949,6 +1019,79 @@ mod tests {
         }));
         assert_eq!(furniture_of(&ps, 3).1, s(&["13", "Chapter 4 Filing Status", "Publication 17"]));
         assert_eq!(furniture_of(&ps, 4).1, s(&["14", "Chapter 4 Filing Status", "Publication 17"]));
+    }
+
+    /// Six pages of two columns over a footer: "Acme Corporation", `middle(i)`
+    /// and "Quarterly review" in three pieces.
+    fn acme(middle: fn(usize) -> String) -> Vec<PageRuns> {
+        pages(6, move |i| {
+            let mut v = columns(i, 30);
+            v.push(("Acme Corporation".into(), 72.0, 40.0, 9.0));
+            v.push((middle(i), 300.0, 40.0, 9.0));
+            v.push(("Quarterly review".into(), 480.0, 40.0, 9.0));
+            v
+        })
+    }
+
+    #[test]
+    fn page_numbers_written_with_two_or_three_numbers() {
+        // "3 / 40", "3-12", "2.4": one number counts with the pages, the
+        // others stay
+        for middle in [(|i| format!("{} / 40", i + 1)) as fn(usize) -> String, |i| format!("3-{}", i + 1), |i| format!("{}.4", i + 2), |i| format!("1 \u{2013} {} \u{2013} 9", i + 1), |i| format!("{} of 40", i + 1)] {
+            let ps = acme(middle);
+            for at in 0..6 {
+                assert_eq!(furniture_of(&ps, at).1, s(&["Acme Corporation", &middle(at), "Quarterly review"]), "page {at}: {}", middle(at));
+            }
+        }
+        // alone on the row
+        let ps = pages(6, |i| {
+            let mut v = columns(i, 30);
+            v.push((format!("{} / 40", i + 1), 72.0, 40.0, 9.0));
+            v
+        });
+        for at in 0..6 {
+            assert_eq!(furniture_of(&ps, at).1, s(&[&format!("{} / 40", at + 1)]), "page {at}");
+        }
+        assert!(matches!(kind("3/40"), Kind::Numbers(_)));
+        assert_eq!(shape("3 / 40"), shape("4 / 40"));
+        assert_ne!(shape("3 / 40"), shape("3 - 40"));
+        assert_eq!(kind("1/2/3/4"), Kind::Exact);
+        assert_eq!(kind("12345/6"), Kind::Exact);
+    }
+
+    #[test]
+    fn numbers_that_dont_count_with_the_pages_are_not_furniture() {
+        // both numbers change, or the one that changes doesn't count by one
+        // a page
+        for middle in [(|i| format!("{} / {}", i + 1, 40 + i)) as fn(usize) -> String, |i| format!("3-{}", 2 * i + 1), |i| format!("{}.{}", 7 * i % 5, i)] {
+            let ps = acme(middle);
+            assert_eq!(furniture_of(&ps, 2), (vec![], vec![]), "{}", middle(2));
+        }
+    }
+
+    #[test]
+    fn a_year_that_repeats_on_every_page() {
+        // a bare number that doesn't change counts as text that repeats when
+        // the pages of the same parity in the window have it too
+        let ps = acme(|_| "2025".into());
+        for at in 0..6 {
+            assert_eq!(furniture_of(&ps, at).1, s(&["Acme Corporation", "2025", "Quarterly review"]), "page {at}");
+        }
+        let ps = pages(6, |i| {
+            let mut v = columns(i, 30);
+            v.push(("2025".into(), 72.0, 40.0, 9.0));
+            v
+        });
+        for at in 0..6 {
+            assert_eq!(furniture_of(&ps, at).1, s(&["2025"]), "page {at}");
+        }
+        // where the year is on one page of the same parity and not the other
+        let ps = pages(6, |i| {
+            let mut v = columns(i, 30);
+            v.push((if i == 4 { word(99) } else { "2025".into() }, 72.0, 40.0, 9.0));
+            v
+        });
+        assert!(furniture_of(&ps, 2).1.is_empty());
     }
 
     #[test]
