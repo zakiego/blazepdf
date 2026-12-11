@@ -1224,9 +1224,10 @@ mod neighbour_tests {
                 runs: keep.iter().map(|&i| p.runs[i]).collect::<Vec<Run>>(),
                 ..PageRuns::default()
             };
-            for r in edge(&row, width).top {
-                for piece in r.pieces {
-                    out.push((piece.shape, piece.runs.iter().map(|&k| keep[k as usize] as u32).collect()));
+            let e = edge(&row, width);
+            for r in &e.top {
+                for piece in e.pieces(r) {
+                    out.push((piece.shape, e.runs(piece).iter().map(|&k| keep[k as usize] as u32).collect()));
                 }
             }
         }

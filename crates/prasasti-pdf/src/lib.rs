@@ -193,58 +193,130 @@ const CHUNK_PAGES: usize = 16;
 #[cfg(feature = "parallel")]
 const CHUNK_PAGES_PER_THREAD: usize = 4;
 
-/// A page read for a whole-document extraction: its runs (`None` when
-/// reading panicked) and its edge lines.
-type ReadPage = (Option<text::PageRuns>, repeats::Edge);
-
-/// Page `index` read for a whole-document extraction. Runs read ahead by an
-/// earlier `page_text` are taken, not read again.
-fn read_page(doc: &Document, index: usize) -> ReadPage {
-    let runs = doc.take_ahead(index).or_else(|| read_runs(doc, index));
-    let edge = doc.edge_of(index, runs.as_ref());
-    (runs, edge)
+/// A function over a list, on one thread or several, results in order.
+trait Each {
+    fn each<T: Send, R: Send>(&self, items: Vec<T>, f: &(dyn Fn(T) -> R + Sync)) -> Vec<R>;
 }
 
-/// The text of page `index` of a whole-document extraction: `edges` holds
-/// the edge lines of the pages from `first` on.
-fn finish_held(doc: &Document, index: usize, runs: Option<text::PageRuns>, opts: &TextOptions, first: usize, edges: &[repeats::Edge]) -> String {
-    let window = || {
-        let lo = index.saturating_sub(WINDOW);
-        let hi = (index + WINDOW).min(doc.pages().len() - 1);
-        (edges[lo - first..=hi - first].iter().collect(), index - lo)
+/// [`Each`] on the calling thread.
+struct Serial;
+
+impl Each for Serial {
+    fn each<T: Send, R: Send>(&self, items: Vec<T>, f: &(dyn Fn(T) -> R + Sync)) -> Vec<R> {
+        items.into_iter().map(f).collect()
+    }
+}
+
+/// [`Each`] on the current rayon pool.
+#[cfg(feature = "parallel")]
+struct Parallel;
+
+#[cfg(feature = "parallel")]
+impl Each for Parallel {
+    fn each<T: Send, R: Send>(&self, items: Vec<T>, f: &(dyn Fn(T) -> R + Sync)) -> Vec<R> {
+        use rayon::prelude::*;
+        items.into_par_iter().map(f).collect()
+    }
+}
+
+/// How a page of a whole-document extraction is read, decided before any
+/// page is written: by its tags, by position, or not at all (its runs could
+/// not be read, or deciding panicked).
+enum How {
+    Nothing,
+    Tags(tagged::Plan),
+    Position,
+}
+
+/// How page `index` with `runs` is read in the order `opts` asks for: what
+/// [`finish_page`] does, without writing the page.
+fn plan_page(doc: &Document, index: usize, runs: Option<&text::PageRuns>, opts: &TextOptions) -> How {
+    let Some(runs) = runs else {
+        return How::Nothing;
     };
-    finish_read(doc, index, runs, opts, &window)
+    let tree = match opts.order {
+        Order::Geometry => None,
+        Order::Auto => doc.structure(),
+        Order::Tags => doc.struct_tree(),
+    };
+    let Some(leaves) = tree.and_then(|t| t.pages.get(index)).filter(|l| !l.is_empty()) else {
+        return How::Position;
+    };
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| tagged::plan(runs, leaves, opts.order == Order::Auto))) {
+        Ok(Some(plan)) => How::Tags(plan),
+        Ok(None) => How::Position,
+        Err(_) => How::Nothing,
+    }
 }
 
-/// Every page's text, a chunk of pages at a time: `read` gives the runs and
-/// edge lines of a range of pages, `finish` the text of a chunk's pages from
-/// the first one's index, their runs, and the edge lines of the pages from
-/// the index it is given on. Each page is read once, and the edge lines of a
-/// page are dropped once no page still to finish looks at them.
-#[allow(clippy::type_complexity)]
-fn extract_chunked(
-    n: usize,
-    chunk: usize,
-    read: &dyn Fn(std::ops::Range<usize>) -> Vec<ReadPage>,
-    finish: &dyn Fn(usize, Vec<Option<text::PageRuns>>, usize, &[repeats::Edge]) -> Vec<String>,
-) -> Vec<String> {
+/// The text of page `index` of a whole-document extraction, read as `how`
+/// says: `edges` holds the edge lines of the pages from `first` on, at least
+/// of the pages around every page read by position.
+fn finish_planned(doc: &Document, index: usize, runs: Option<text::PageRuns>, how: How, first: usize, edges: &[Option<repeats::Edge>]) -> String {
+    let (Some(mut runs), false) = (runs, matches!(how, How::Nothing)) else {
+        return String::new();
+    };
+    let run = std::panic::AssertUnwindSafe(|| match how {
+        How::Tags(plan) => plan.emit(&mut runs),
+        _ => {
+            let lo = index.saturating_sub(WINDOW);
+            let hi = (index + WINDOW).min(doc.pages().len() - 1);
+            // every page around one read by position has its edge lines;
+            // read a page again rather than lay it out wrong if one hasn't
+            let missing: Vec<(usize, repeats::Edge)> = (lo..=hi).filter(|&j| edges[j - first].is_none()).map(|j| (j, doc.edge_of(j, read_runs(doc, j).as_ref()))).collect();
+            debug_assert!(missing.is_empty(), "page {index}: no edge lines for {missing:?}");
+            let window: Vec<&repeats::Edge> = (lo..=hi).map(|j| edges[j - first].as_ref().or_else(|| missing.iter().find(|m| m.0 == j).map(|m| &m.1))).collect::<Option<_>>().unwrap_or_default();
+            layout::layout_among(&runs, &window, index - lo)
+        }
+    });
+    std::panic::catch_unwind(run).unwrap_or_default()
+}
+
+/// Every page's text, a chunk of pages at a time: `read` gives the runs of a
+/// range of pages, `each` runs the work of a chunk. Each page is read once.
+/// A chunk's pages are planned first (see [`How`]), then only the pages
+/// within [`WINDOW`] of a page read by position get edge lines, from their
+/// runs as read, and the edge lines are dropped once no page still to finish
+/// looks at them.
+fn extract_chunked(doc: &Document, opts: &TextOptions, chunk: usize, each: &impl Each, read: &dyn Fn(std::ops::Range<usize>) -> Vec<Option<text::PageRuns>>) -> Vec<String> {
+    let n = doc.pages().len();
     let chunk = chunk.max(WINDOW);
     let mut out = Vec::with_capacity(n);
-    // runs of pages from `start` on, read ahead with the chunk before
-    let mut held: Vec<Option<text::PageRuns>> = Vec::new();
+    // pages from `start` on, read ahead with the chunk before
+    let mut held: Vec<(Option<text::PageRuns>, How)> = Vec::new();
+    let mut by_position = vec![false; n];
     // edge lines of the pages from `first` on
-    let mut edges: Vec<repeats::Edge> = Vec::new();
+    let mut edges: Vec<Option<repeats::Edge>> = Vec::new();
     let mut first = 0;
     let mut start = 0;
     while start < n {
         let end = (start + chunk).min(n);
         let to = (end + WINDOW).min(n);
-        for (runs, edge) in read(start + held.len()..to) {
-            held.push(runs);
-            edges.push(edge);
+        let from = start + held.len();
+        let runs: Vec<(usize, Option<text::PageRuns>)> = (from..).zip(read(from..to)).collect();
+        let planned = each.each(runs, &|(i, runs)| {
+            let how = plan_page(doc, i, runs.as_ref(), opts);
+            (runs, how)
+        });
+        for (i, (_, how)) in (from..).zip(&planned) {
+            by_position[i] = matches!(how, How::Position);
+        }
+        held.extend(planned);
+        // the edge lines of the pages around one read by position, while
+        // their runs are held: a page before `start` got its own with the
+        // chunk before, which knew every page within WINDOW of it
+        edges.resize_with(to - first, || None);
+        let near = |j: usize| (j.saturating_sub(WINDOW)..(j + WINDOW + 1).min(n)).any(|k| by_position[k]);
+        let wanted: Vec<usize> = (start.max(first)..to).filter(|&j| edges[j - first].is_none() && near(j)).collect();
+        let held_ref = &held;
+        let built = each.each(wanted.clone(), &|j| doc.edge_of(j, held_ref[j - start].0.as_ref()));
+        for (j, e) in wanted.into_iter().zip(built) {
+            edges[j - first] = Some(e);
         }
         let rest = held.split_off(end - start);
-        out.extend(finish(start, std::mem::replace(&mut held, rest), first, &edges));
+        let pages: Vec<(usize, (Option<text::PageRuns>, How))> = (start..).zip(std::mem::replace(&mut held, rest)).collect();
+        let edges_ref = &edges;
+        out.extend(each.each(pages, &|(i, (runs, how))| finish_planned(doc, i, runs, how, first, edges_ref)));
         // the next chunk looks back at most WINDOW pages
         let keep = end.saturating_sub(WINDOW).max(first);
         edges.drain(..keep - first);
@@ -252,6 +324,12 @@ fn extract_chunked(
         start = end;
     }
     out
+}
+
+/// The runs of pages for a whole-document extraction. Runs read ahead by an
+/// earlier `page_text` are taken, not read again.
+fn held_runs(doc: &Document, index: usize) -> Option<text::PageRuns> {
+    doc.take_ahead(index).or_else(|| read_runs(doc, index))
 }
 
 /// The order of `page_text`, `extract_text` and `extract_text_parallel`:
@@ -280,12 +358,7 @@ impl Document {
 
     /// Text of every page, with options.
     pub fn extract_text_with(&self, opts: &TextOptions) -> Vec<String> {
-        extract_chunked(
-            self.pages().len(),
-            CHUNK_PAGES,
-            &|pages| pages.map(|i| read_page(self, i)).collect(),
-            &|start, runs, first, edges| runs.into_iter().enumerate().map(|(k, r)| finish_held(self, start + k, r, opts, first, edges)).collect(),
-        )
+        extract_chunked(self, opts, CHUNK_PAGES, &Serial, &|pages| pages.map(|i| held_runs(self, i)).collect())
     }
 
     /// Like [`Document::extract_text`], on several threads. `threads == 0`
@@ -300,14 +373,13 @@ impl Document {
     #[cfg(feature = "parallel")]
     pub fn extract_text_parallel_with(&self, threads: usize, opts: &TextOptions) -> Vec<String> {
         use rayon::prelude::*;
-        let n = self.pages().len();
         let tagged = opts.order != Order::Geometry && self.catalog().is_some_and(|c| c.get(b"StructTreeRoot").is_some());
         let run = || {
             // The tree walk is one thread's work, and every page waits for it:
             // read the runs of the first chunk on the other threads meanwhile.
             let walk = std::sync::atomic::AtomicBool::new(tagged);
             let read = |pages: std::ops::Range<usize>| {
-                let read = || pages.clone().into_par_iter().map(|i| read_page(self, i)).collect::<Vec<_>>();
+                let read = || pages.clone().into_par_iter().map(|i| held_runs(self, i)).collect::<Vec<_>>();
                 if walk.swap(false, std::sync::atomic::Ordering::Relaxed) {
                     let ((), runs) = rayon::join(
                         || {
@@ -320,11 +392,8 @@ impl Document {
                     read()
                 }
             };
-            let finish = |start: usize, runs: Vec<Option<text::PageRuns>>, first: usize, edges: &[repeats::Edge]| {
-                runs.into_par_iter().enumerate().map(|(k, r)| finish_held(self, start + k, r, opts, first, edges)).collect::<Vec<String>>()
-            };
             let chunk = (CHUNK_PAGES_PER_THREAD * rayon::current_num_threads()).max(CHUNK_PAGES);
-            extract_chunked(n, chunk, &read, &finish)
+            extract_chunked(self, opts, chunk, &Parallel, &read)
         };
         if threads == 0 {
             return run();
@@ -1849,28 +1918,94 @@ mod tests {
         assert_eq!(reads() - before, 5);
     }
 
+    fn edges_built() -> usize {
+        repeats::EDGES.with(|n| n.get())
+    }
+
+    /// Six tagged pages of two columns under a running header and over a
+    /// page number, drawn row by row. Pages in `untagged` have no tags, so
+    /// they are read by position.
+    fn six_tagged_pages(untagged: &[usize]) -> Vec<u8> {
+        let mut contents = Vec::new();
+        let mut kids = Vec::new();
+        for i in 0..6 {
+            let mut c = String::from("/Artifact BMC BT /F1 9 Tf 1 0 0 1 72 760 Tm (Digital Identity) Tj 1 0 0 1 420 760 Tm (Guidelines) Tj ET EMC ");
+            for k in 0..8u32 {
+                let y = 700.0 - 12.0 * k as f32;
+                c.push_str(&tl(k, 72.0, y, &format!("p{i}l{k} {FILL}")));
+                c.push_str(&tl(8 + k, 320.0, y, &format!("p{i}r{k} {FILL}")));
+            }
+            c.push_str(&format!("/Artifact BMC BT /F1 9 Tf 1 0 0 1 300 40 Tm ({}) Tj ET EMC", i + 1));
+            contents.push(c);
+            if !untagged.contains(&i) {
+                for m in [0..8u32, 8..16] {
+                    kids.push(format!("<< /S /P /Pg {} 0 R /K [{}] >>", 4 + 2 * i, m.map(|k| k.to_string()).collect::<Vec<_>>().join(" ")));
+                }
+            }
+        }
+        let pages: Vec<(&str, &str, &str)> = contents.iter().map(|c| (c.as_str(), "", "")).collect();
+        let root = format!("<< /Type /StructTreeRoot /K [{}] >>", kids.join(" "));
+        make_pdf_cat("/MarkInfo << /Marked true >> /StructTreeRoot 16 0 R", &pages, &[root])
+    }
+
+    #[test]
+    fn pages_read_by_their_tags_build_no_edge_lines() {
+        let auto = TextOptions::with_order(Order::Auto);
+        let geometry = TextOptions::with_order(Order::Geometry);
+        // every page by its tags: no page is compared with another
+        let doc = Document::from_bytes(six_tagged_pages(&[])).unwrap();
+        let before = edges_built();
+        let all = doc.extract_text_with(&auto);
+        assert_eq!(edges_built() - before, 0);
+        assert!(all[2].starts_with("Digital Identity Guidelines\np2l0"), "{}", all[2]);
+        let before = edges_built();
+        doc.extract_text_with(&geometry);
+        assert_eq!(edges_built() - before, 6);
+        // page 3 by position: the pages within two of it
+        let doc = Document::from_bytes(six_tagged_pages(&[3])).unwrap();
+        let before = edges_built();
+        let all = doc.extract_text_with(&auto);
+        assert_eq!(edges_built() - before, 5);
+        assert_eq!(all[3], Document::from_bytes(six_tagged_pages(&[3])).unwrap().page_text_with(3, &geometry).unwrap());
+        assert_eq!(all[2], Document::from_bytes(six_tagged_pages(&[])).unwrap().page_text_with(2, &auto).unwrap());
+    }
+
     #[test]
     fn chunks_carry_the_pages_read_ahead() {
         // the text doesn't depend on the chunk size, in either order, and
         // each page is read once
-        for (pdf, order) in [(six_pages(), Order::Auto), (six_pages_with_furniture(), Order::Geometry), (six_pages_with_furniture(), Order::Auto)] {
+        let files = [
+            (six_pages(), Order::Auto),
+            (six_pages_with_furniture(), Order::Geometry),
+            (six_pages_with_furniture(), Order::Auto),
+            (six_tagged_pages(&[0, 3]), Order::Auto),
+            (six_tagged_pages(&[0, 3]), Order::Tags),
+            (six_tagged_pages(&[4, 5]), Order::Auto),
+            (six_tagged_pages(&[]), Order::Geometry),
+        ];
+        for (pdf, order) in files {
             let opts = TextOptions::with_order(order);
             let all = Document::from_bytes(pdf.clone()).unwrap().extract_text_with(&opts);
+            // the same as each page read alone
+            for (i, text) in all.iter().enumerate() {
+                assert_eq!(&Document::from_bytes(pdf.clone()).unwrap().page_text_with(i, &opts).unwrap(), text, "page {i}, {order}");
+            }
             for chunk in [1, 2, 3, 4, 5, 6, 7] {
                 let doc = Document::from_bytes(pdf.clone()).unwrap();
                 let before = reads();
-                let got = extract_chunked(6, chunk, &|pages| pages.map(|i| read_page(&doc, i)).collect(), &|start, runs, first, edges| {
-                    runs.into_iter().enumerate().map(|(k, r)| finish_held(&doc, start + k, r, &opts, first, edges)).collect()
-                });
+                let got = extract_chunked(&doc, &opts, chunk, &Serial, &|pages| pages.map(|i| held_runs(&doc, i)).collect());
                 assert_eq!(got, all, "chunk {chunk}, {order}");
                 assert_eq!(reads() - before, 6, "chunk {chunk}, {order}");
+                #[cfg(feature = "parallel")]
+                {
+                    let doc = Document::from_bytes(pdf.clone()).unwrap();
+                    assert_eq!(extract_chunked(&doc, &opts, chunk, &Parallel, &|pages| pages.map(|i| held_runs(&doc, i)).collect()), all, "parallel chunk {chunk}, {order}");
+                }
             }
+            #[cfg(feature = "parallel")]
             for threads in [0, 1, 2, 4] {
                 assert_eq!(Document::from_bytes(pdf.clone()).unwrap().extract_text_parallel_with(threads, &opts), all, "{threads} threads, {order}");
             }
         }
-        let doc = Document::from_bytes(six_pages()).unwrap();
-        let none = extract_chunked(0, 2, &|pages| pages.map(|i| read_page(&doc, i)).collect(), &|_, _, _, _| unreachable!());
-        assert_eq!(none, Vec::<String>::new());
     }
 }

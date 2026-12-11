@@ -25,7 +25,9 @@ const GAP_EM: f32 = 1.0;
 /// Longest roman numeral read as a page number.
 const ROMAN_MAX: usize = 7;
 
-/// The edge lines of one page.
+/// The edge lines of one page. The pieces of its rows and the runs of its
+/// pieces are kept in two lists for the whole page: [`Edge::pieces`] and
+/// [`Edge::runs`] give a row's pieces and a piece's runs.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Edge {
     /// The first rows from the top, topmost first.
@@ -36,6 +38,22 @@ pub struct Edge {
     pub rows: u32,
     /// The width of the page's media box.
     pub width: f32,
+    /// The pieces of every row, each row's left to right.
+    pub all_pieces: Vec<EdgePiece>,
+    /// The runs of every piece.
+    pub all_runs: Vec<u32>,
+}
+
+impl Edge {
+    /// The pieces of `row`, left to right.
+    pub fn pieces(&self, row: &EdgeRow) -> &[EdgePiece] {
+        &self.all_pieces[row.pieces.0 as usize..row.pieces.1 as usize]
+    }
+
+    /// Indices of the runs of `piece` in the page's runs.
+    pub fn runs(&self, piece: &EdgePiece) -> &[u32] {
+        &self.all_runs[piece.runs.0 as usize..piece.runs.1 as usize]
+    }
 }
 
 /// One printed row: runs on one baseline.
@@ -43,8 +61,8 @@ pub struct Edge {
 pub struct EdgeRow {
     /// The baseline.
     pub y: f32,
-    /// The row's pieces, left to right.
-    pub pieces: Vec<EdgePiece>,
+    /// The row's pieces: a range of [`Edge::all_pieces`].
+    pub pieces: (u32, u32),
 }
 
 /// Runs of a row with less than an em between each two.
@@ -60,8 +78,8 @@ pub struct EdgePiece {
     /// a word such as "mix" or "cd" that reads as a roman numeral but repeats
     /// unchanged on the pages around it still repeats as text.
     pub word: Option<u64>,
-    /// Indices of the piece's runs in the page's runs.
-    pub runs: Vec<u32>,
+    /// The piece's runs: a range of [`Edge::all_runs`].
+    pub runs: (u32, u32),
 }
 
 /// What a piece's text is, which decides how its shape is taken.
@@ -77,10 +95,18 @@ pub enum Kind {
     Exact,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Edges this thread built: which pages an extraction compares.
+    pub(crate) static EDGES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The edge lines of a page whose media box is `width` wide. Only upright
 /// runs count; a page whose upright text leans (a scan: the typical skew is
 /// not zero, the test layout turns a page by) has no edge lines.
 pub fn edge(page: &PageRuns, width: f32) -> Edge {
+    #[cfg(test)]
+    EDGES.with(|n| n.set(n.get() + 1));
     let runs = &page.runs;
     // (baseline, run) of the upright runs, top to bottom
     let mut ys: Vec<(f32, u32)> = Vec::with_capacity(runs.len());
@@ -124,14 +150,20 @@ pub fn edge(page: &PageRuns, width: f32) -> Edge {
     let blank = |i: usize| page.text.get(runs[i].start as usize..runs[i].end as usize).is_none_or(|t| t.trim().is_empty());
     lines.retain(|&(_, a, b)| !idx[a..b].iter().all(|&i| blank(i)));
     let n = lines.len();
+    let mut e = Edge { rows: n as u32, width, ..Edge::default() };
     let mut buf = Scratch::default();
-    let mut row = |k: usize| {
+    let mut row = |e: &mut Edge, k: usize| {
         let (y, a, b) = lines[k];
-        EdgeRow { y, pieces: pieces(page, &idx[a..b], &mut buf) }
+        let from = e.all_pieces.len() as u32;
+        pieces(page, &idx[a..b], &mut buf, e);
+        EdgeRow { y, pieces: (from, e.all_pieces.len() as u32) }
     };
-    let top = (0..n.min(TOP_ROWS)).map(&mut row).collect();
-    let bottom = (0..n.min(BOTTOM_ROWS)).map(|k| row(n - 1 - k)).collect();
-    Edge { top, bottom, rows: n as u32, width }
+    let top: Vec<EdgeRow> = (0..n.min(TOP_ROWS)).map(|k| row(&mut e, k)).collect();
+    // on a short page the rows at the bottom are rows of the top too
+    let bottom = (0..n.min(BOTTOM_ROWS)).map(|k| n - 1 - k).map(|k| top.get(k).cloned().unwrap_or_else(|| row(&mut e, k))).collect();
+    e.top = top;
+    e.bottom = bottom;
+    e
 }
 
 /// Buffers reused across the rows of a page.
@@ -144,13 +176,14 @@ struct Scratch {
 }
 
 /// The pieces of one row, left to right: cut where two runs are an em apart.
-fn pieces(page: &PageRuns, line: &[usize], buf: &mut Scratch) -> Vec<EdgePiece> {
+/// They go to the end of `e.all_pieces`, their runs to the end of
+/// `e.all_runs`.
+fn pieces(page: &PageRuns, line: &[usize], buf: &mut Scratch, e: &mut Edge) {
     let runs = &page.runs;
     let sorted = &mut buf.line;
     sorted.clear();
     sorted.extend_from_slice(line);
     sorted.sort_unstable_by(|&a, &b| runs[a].x0.total_cmp(&runs[b].x0).then(a.cmp(&b)));
-    let mut out = Vec::new();
     let mut start = 0;
     while start < sorted.len() {
         let mut end = start + 1;
@@ -177,8 +210,21 @@ fn pieces(page: &PageRuns, line: &[usize], buf: &mut Scratch) -> Vec<EdgePiece> 
             }
             bytes.extend(t.bytes().filter(|b| !b.is_ascii_whitespace()).map(|b| b.to_ascii_lowercase()));
         }
-        let s: &str = if ascii {
-            std::str::from_utf8(bytes).unwrap_or("")
+        let (s, kind, shape) = if ascii {
+            let s = std::str::from_utf8(bytes).unwrap_or("");
+            if s.is_empty() {
+                continue;
+            }
+            // `shape_of`, without the passes ASCII doesn't need: text with
+            // no digit is its own folded shape
+            let lettered = s.bytes().any(|b| b.is_ascii_lowercase());
+            let (kind, shape) = match number_shape(s, lettered, &mut buf.text) {
+                Some(found) => found,
+                None if lettered && s.bytes().any(|b| b.is_ascii_digit()) => (Kind::Text, hash(fold_digits(s, &mut buf.shape))),
+                None if lettered => (Kind::Text, hash(s.as_bytes())),
+                None => (Kind::Exact, hash(s.as_bytes())),
+            };
+            (s, kind, shape)
         } else {
             let s = &mut buf.text;
             s.clear();
@@ -187,26 +233,27 @@ fn pieces(page: &PageRuns, line: &[usize], buf: &mut Scratch) -> Vec<EdgePiece> 
                 let t = page.text.get(r.start as usize..r.end as usize).unwrap_or("");
                 s.extend(t.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase));
             }
-            s
+            if s.is_empty() {
+                continue;
+            }
+            let (kind, shape) = shape_of(s, &mut buf.shape);
+            (s.as_str(), kind, shape)
         };
-        if s.is_empty() {
-            continue;
-        }
-        let (kind, shape) = shape_of(s, &mut buf.shape);
         let word = match kind {
             Kind::Number(_) if s.bytes().any(|b| b.is_ascii_alphabetic()) => Some(hash(s.as_bytes())),
             _ => None,
         };
-        out.push(EdgePiece {
+        let from = e.all_runs.len() as u32;
+        e.all_runs.extend(g.iter().map(|&i| i as u32));
+        e.all_pieces.push(EdgePiece {
             x0: g.iter().map(|&i| runs[i].x0.min(runs[i].x1)).fold(f32::INFINITY, f32::min),
             x1: g.iter().map(|&i| runs[i].x0.max(runs[i].x1)).fold(f32::NEG_INFINITY, f32::max),
             kind,
             shape,
             word,
-            runs: g.iter().map(|&i| i as u32).collect(),
+            runs: (from, e.all_runs.len() as u32),
         });
     }
-    out
 }
 
 /// Two matching pieces have baselines, and one of their left edges, right
@@ -271,7 +318,8 @@ fn matches(a: &EdgePiece, ay: f32, b: &EdgePiece, by: f32, d: i32, width: f32) -
 /// whether the same piece is on at least `need` other pages.
 fn by_text(window: &[&Edge], p: usize, row: &EdgeRow, side: Side, need: usize) -> Vec<bool> {
     let width = window[p].width;
-    row.pieces
+    window[p]
+        .pieces(row)
         .iter()
         .map(|q| {
             let mut hits = 0;
@@ -280,7 +328,7 @@ fn by_text(window: &[&Edge], p: usize, row: &EdgeRow, side: Side, need: usize) -
                     continue;
                 }
                 let d = j as i32 - p as i32;
-                let found = side_rows(other, side).iter().filter(|r| (r.y - row.y).abs() <= NEAR).any(|r| r.pieces.iter().any(|o| matches(q, row.y, o, r.y, d, width)));
+                let found = side_rows(other, side).iter().filter(|r| (r.y - row.y).abs() <= NEAR).any(|r| other.pieces(r).iter().any(|o| matches(q, row.y, o, r.y, d, width)));
                 if found {
                     hits += 1;
                     if hits >= need {
@@ -320,7 +368,7 @@ fn peel(window: &[&Edge], at: usize, side: Side, need: usize) -> usize {
         }
         // the flags of the other pages' rows at this baseline, taken once for
         // the row: per piece they would cost the row's pieces cubed
-        let mates: Vec<Vec<(&EdgeRow, Vec<bool>)>> = if missing {
+        let mates: Vec<Vec<(&[EdgePiece], Vec<bool>)>> = if missing {
             window
                 .iter()
                 .enumerate()
@@ -328,13 +376,13 @@ fn peel(window: &[&Edge], at: usize, side: Side, need: usize) -> usize {
                     if j == at {
                         return Vec::new();
                     }
-                    side_rows(other, side).iter().filter(|r| (r.y - row.y).abs() <= NEAR).map(|r| (r, by_text(window, j, r, side, 1))).collect()
+                    side_rows(other, side).iter().filter(|r| (r.y - row.y).abs() <= NEAR).map(|r| (other.pieces(r), by_text(window, j, r, side, 1))).collect()
                 })
                 .collect()
         } else {
             Vec::new()
         };
-        for (m, q) in row.pieces.iter().enumerate().filter(|_| missing) {
+        for (m, q) in e.pieces(row).iter().enumerate().filter(|_| missing) {
             if rep[m] {
                 continue;
             }
@@ -345,8 +393,8 @@ fn peel(window: &[&Edge], at: usize, side: Side, need: usize) -> usize {
                 }
                 let mut over = 0;
                 let mut all = true;
-                for (r, flags) in rows {
-                    for (o, &f) in r.pieces.iter().zip(flags) {
+                for (pieces, flags) in rows {
+                    for (o, &f) in pieces.iter().zip(flags) {
                         if o.x0 < q.x1 && q.x0 < o.x1 {
                             over += 1;
                             all &= f;
@@ -397,7 +445,7 @@ pub fn furniture(window: &[&Edge], at: usize) -> Furniture {
     let mut f = Furniture::default();
     let tops = &e.top[..top];
     for row in tops {
-        f.top.extend(row.pieces.iter().flat_map(|p| p.runs.iter().copied()));
+        f.top.extend(e.pieces(row).iter().flat_map(|p| e.runs(p).iter().copied()));
     }
     // on a short page the top and bottom rows are the same rows: a row peeled
     // from both edges goes to the top
@@ -405,7 +453,7 @@ pub fn furniture(window: &[&Edge], at: usize) -> Furniture {
         if tops.iter().any(|t| t.y == row.y) {
             continue;
         }
-        f.bottom.extend(row.pieces.iter().flat_map(|p| p.runs.iter().copied()));
+        f.bottom.extend(e.pieces(row).iter().flat_map(|p| e.runs(p).iter().copied()));
     }
     f
 }
@@ -419,34 +467,48 @@ fn is_trim(c: char) -> bool {
 /// without white space.
 fn shape_of(s: &str, out: &mut Vec<u8>) -> (Kind, u64) {
     let lettered = s.chars().any(char::is_alphabetic);
-    let core = s.trim_matches(is_trim);
-    out.clear();
-    if !core.is_empty() && core.len() <= ROMAN_MAX {
-        let start = s.len() - s.trim_start_matches(is_trim).len();
-        let number = (!lettered && core.len() <= 4 && core.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| core.parse().ok())
-            .flatten()
-            .or_else(|| core.bytes().all(|b| b"ivxlcdm".contains(&b)).then(|| roman(core)).flatten());
-        if let Some(v) = number {
-            out.extend_from_slice(&s.as_bytes()[..start]);
-            out.push(b'#');
-            out.extend_from_slice(&s.as_bytes()[start + core.len()..]);
-            return (Kind::Number(v), hash(out));
-        }
+    let mut tmp = String::new();
+    if let Some(found) = number_shape(s, lettered, &mut tmp) {
+        return found;
     }
     if lettered {
-        // every run of digits is one '#'
-        let mut digits = false;
-        for &b in s.as_bytes() {
-            let d = b.is_ascii_digit();
-            if !(d && digits) {
-                out.push(if d { b'#' } else { b });
-            }
-            digits = d || b == b'#';
-        }
-        return (Kind::Text, hash(out));
+        return (Kind::Text, hash(fold_digits(s, out)));
     }
     (Kind::Exact, hash(s.as_bytes()))
+}
+
+/// `s` with every run of digits one '#' (a digit after a '#' joins it), in
+/// `out`.
+fn fold_digits<'a>(s: &str, out: &'a mut Vec<u8>) -> &'a [u8] {
+    out.clear();
+    let mut digits = false;
+    for &b in s.as_bytes() {
+        let d = b.is_ascii_digit();
+        if !(d && digits) {
+            out.push(if d { b'#' } else { b });
+        }
+        digits = d || b == b'#';
+    }
+    out
+}
+
+/// The kind and shape of `s` when it is a page number (see [`Kind::Number`]);
+/// `lettered` is whether it has a letter. `out` is a buffer.
+fn number_shape(s: &str, lettered: bool, out: &mut String) -> Option<(Kind, u64)> {
+    let core = s.trim_matches(is_trim);
+    if core.is_empty() || core.len() > ROMAN_MAX {
+        return None;
+    }
+    let start = s.len() - s.trim_start_matches(is_trim).len();
+    let v = (!lettered && core.len() <= 4 && core.bytes().all(|b| b.is_ascii_digit()))
+        .then(|| core.parse().ok())
+        .flatten()
+        .or_else(|| core.bytes().all(|b| b"ivxlcdm".contains(&b)).then(|| roman(core)).flatten())?;
+    out.clear();
+    out.push_str(&s[..start]);
+    out.push('#');
+    out.push_str(&s[start + core.len()..]);
+    Some((Kind::Number(v), hash(out.as_bytes())))
 }
 
 /// The value of a lowercase roman numeral of up to [`ROMAN_MAX`] letters,
@@ -545,7 +607,8 @@ mod tests {
 
     fn shape(s: &str) -> u64 {
         let p = page(&[(s, 72.0, 700.0, 10.0)]);
-        edge(&p, 612.0).top[0].pieces[0].shape
+        let e = edge(&p, 612.0);
+        e.pieces(&e.top[0])[0].shape
     }
 
     #[test]
@@ -554,20 +617,21 @@ mod tests {
         let e = edge(&p, 612.0);
         assert_eq!(e.rows, 1);
         assert_eq!(e.top.len(), 1);
-        let row = &e.top[0];
-        assert_eq!(row.pieces.len(), 3);
-        assert_eq!(row.pieces[0].kind, Kind::Number(28));
-        assert_eq!(row.pieces[1].kind, Kind::Text);
-        assert_eq!(row.pieces[2].runs, vec![2]);
-        assert!(row.pieces[0].x1 < row.pieces[1].x0);
+        let row = e.pieces(&e.top[0]);
+        assert_eq!(row.len(), 3);
+        assert_eq!(row[0].kind, Kind::Number(28));
+        assert_eq!(row[1].kind, Kind::Text);
+        assert_eq!(e.runs(&row[2]), [2]);
+        assert!(row[0].x1 < row[1].x0);
     }
 
     #[test]
     fn runs_closer_than_an_em_are_one_piece() {
         let p = page(&[("Form", 72.0, 700.0, 10.0), ("W-9", 95.0, 700.0, 10.0), ("Page 2", 500.0, 700.0, 10.0)]);
-        let pieces = &edge(&p, 612.0).top[0].pieces;
+        let e = edge(&p, 612.0);
+        let pieces = e.pieces(&e.top[0]);
         assert_eq!(pieces.len(), 2);
-        assert_eq!(pieces[0].runs, vec![0, 1]);
+        assert_eq!(e.runs(&pieces[0]), [0, 1]);
         assert_eq!(pieces[0].shape, shape("formw-#"));
     }
 
@@ -591,6 +655,21 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_is_shaped_as_its_text() {
+        // the pieces of a row take their shape in one pass over ASCII runs:
+        // the same kind and shape as the text lowercased without white space
+        for t in ["Page 5 of 142", "- 12 -", "[IV]", "MIX", "vii", "12345", "12,000 12,050", "Publication 17 (2025)", "a1b22c333", "##7##", "#1", "1#2", "(3)", "-", "x", "Ünïcode 12 page", "Chapter IV", "2025", "3 / 40", "iiii"] {
+            let p = page(&[(t, 72.0, 700.0, 10.0)]);
+            let e = edge(&p, 612.0);
+            let piece = &e.pieces(&e.top[0])[0];
+            let s: String = t.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect();
+            assert_eq!((piece.kind, piece.shape), shape_of(&s, &mut Vec::new()), "{t}");
+            let word = matches!(piece.kind, Kind::Number(_)) && s.bytes().any(|b| b.is_ascii_alphabetic());
+            assert_eq!(piece.word, word.then(|| hash(s.as_bytes())), "{t}");
+        }
+    }
+
+    #[test]
     fn digits_fold_in_text() {
         assert_eq!(kind("Page 5 of 142"), Kind::Text);
         assert_eq!(shape("Page 5 of 142"), shape("Page 6 of 142"));
@@ -602,7 +681,8 @@ mod tests {
     fn figures_without_letters_are_exact() {
         assert_eq!(kind("12,00012,0501,205"), Kind::Exact);
         let p = page(&[("12,000 12,050 1,205", 72.0, 700.0, 10.0)]);
-        let piece = &edge(&p, 612.0).top[0].pieces[0];
+        let e = edge(&p, 612.0);
+        let piece = &e.pieces(&e.top[0])[0];
         assert_eq!(piece.kind, Kind::Exact);
         assert_ne!(piece.shape, shape("12,000 12,050 1,206"));
     }
@@ -615,7 +695,7 @@ mod tests {
         p.runs.push(Run { start, end: p.text.len() as u32, x0: 20.0, y0: 300.0, x1: 20.0, y1: 360.0, size: 10.0, space: 2.5 });
         let e = edge(&p, 612.0);
         assert_eq!(e.rows, 2);
-        let all: Vec<u32> = e.top.iter().chain(&e.bottom).flat_map(|r| &r.pieces).flat_map(|p| p.runs.clone()).collect();
+        let all: Vec<u32> = e.top.iter().chain(&e.bottom).flat_map(|r| e.pieces(r)).flat_map(|p| e.runs(p).iter().copied()).collect();
         assert!(!all.contains(&2));
     }
 
@@ -670,7 +750,7 @@ mod tests {
         let p = page(&[("   ", 72.0, 750.0, 10.0), ("Body", 72.0, 400.0, 10.0), (" ", 300.0, 400.0, 10.0)]);
         let e = edge(&p, 612.0);
         assert_eq!(e.rows, 1);
-        assert_eq!(e.top[0].pieces.len(), 1);
+        assert_eq!(e.pieces(&e.top[0]).len(), 1);
     }
 
     /// Letters only, different for every seed: body text that never repeats.
