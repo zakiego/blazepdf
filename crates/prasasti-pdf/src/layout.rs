@@ -431,9 +431,10 @@ pub fn layout(page: &PageRuns) -> String {
 /// repeat on the pages around it (see [`furniture`]) are a header and a
 /// footer, and only their place changes: the page is cut as [`layout`] cuts
 /// it, the header's text comes first in the order the cut reads it, then the
-/// rest, then the footer, its pieces laid out as a block of their own (a
-/// footer in three pieces under three columns is one line). Turned text
-/// follows as in [`layout`].
+/// rest, then the footer, each of its printed rows one line with its pieces
+/// left to right (a footer in three pieces under three columns is one line).
+/// White space on a header or footer row is left out. Turned text follows as
+/// in [`layout`].
 pub fn layout_among(page: &PageRuns, window: &[&Edge], at: usize) -> String {
     let f = furniture(window, at);
     if f.is_empty() {
@@ -529,7 +530,7 @@ fn layout_full(page: &PageRuns, mut spans: Option<&mut Vec<Span>>, furniture: Op
                     if !out.is_empty() && !out.ends_with('\n') {
                         out.push('\n');
                     }
-                    layout_group(page, &[], bottom, &mut out, spans.as_deref_mut());
+                    emit_rows(page, bottom, &mut out, spans.as_deref_mut());
                 }
             }
             None => layout_group(page, rules, items, &mut out, spans.as_deref_mut()),
@@ -597,6 +598,37 @@ pub(crate) fn median(mut v: Vec<f32>) -> f32 {
     let mid = v.len() / 2;
     v.select_nth_unstable_by(mid, |a, b| a.total_cmp(b));
     v[mid]
+}
+
+/// A footer: each printed row one line, its runs left to right.
+fn emit_rows(page: &PageRuns, mut items: Vec<Item>, out: &mut String, mut spans: Option<&mut Vec<Span>>) {
+    for it in &mut items {
+        it.drawn_y = it.y;
+    }
+    let lines = form_lines(&mut items);
+    let mut order: Vec<usize> = Vec::new();
+    for (n, &(a, b)) in lines.iter().enumerate() {
+        order.clear();
+        order.extend(a..b);
+        order.sort_by(|&p, &q| items[p].x0.total_cmp(&items[q].x0).then(p.cmp(&q)));
+        // drop exact duplicates (text drawn twice for a bold effect)
+        let mut last: Option<usize> = None;
+        order.retain(|&k| {
+            let it = &items[k];
+            let twice = last.is_some_and(|l| {
+                let l = &items[l];
+                (it.x0 - l.x0).abs() < 0.05 * it.size && (it.drawn_y - l.drawn_y).abs() < 0.05 * it.size && run_text(page, &page.runs[it.run]) == run_text(page, &page.runs[l.run])
+            });
+            if !twice {
+                last = Some(k);
+            }
+            !twice
+        });
+        if n > 0 {
+            out.push('\n');
+        }
+        emit_segment(page, &items, &order, out, spans.as_deref_mut());
+    }
 }
 
 fn layout_group(page: &PageRuns, rules: &[Rule], items: Vec<Item>, out: &mut String, spans: Option<&mut Vec<Span>>) {
@@ -1848,6 +1880,30 @@ mod tests {
             let lines: Vec<&str> = text.lines().collect();
             assert!(lines.iter().all(|l| !l.trim().is_empty()), "page {i}: {text}");
             assert!(lines.last().is_some_and(|l| l.starts_with(&(1 + i).to_string()) && l.ends_with("Quarterly review")), "page {i}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_footer_of_two_rows_is_read_row_by_row() {
+        // "Acme Corporation ... Page N" over "Confidential ... Quarterly
+        // review", under two columns: one line per printed row
+        let pages: Vec<PageRuns> = (0..6)
+            .map(|i| {
+                let tag = (b'a' + i as u8) as char;
+                page_of(&[
+                    column(&format!("{tag}l"), 72.0, 700.0, 40),
+                    column(&format!("{tag}r"), 320.0, 700.0, 40),
+                    one("Acme Corporation", 72.0, 52.0, 9.0),
+                    one(&format!("Page {}", i + 1), 480.0, 52.0, 9.0),
+                    one("Confidential", 72.0, 40.0, 9.0),
+                    one("Quarterly review", 480.0, 40.0, 9.0),
+                ])
+            })
+            .collect();
+        for (i, text) in among(&pages).iter().enumerate() {
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines[lines.len() - 2..], [format!("Acme Corporation Page {}", i + 1).as_str(), "Confidential Quarterly review"], "page {i}");
+            assert_eq!(lines.len(), 82, "page {i}");
         }
     }
 
