@@ -1173,12 +1173,41 @@ fn valid_columns(segs: &[Seg], idx: &[usize], cut: f32, med: f32, min_lines: usi
     let wl = median(left.iter().map(|&i| segs[i].x1 - segs[i].x0).collect());
     let wr = median(right.iter().map(|&i| segs[i].x1 - segs[i].x0).collect());
     if wl < 6.0 * med || wr < 6.0 * med {
-        return Verdict::Neither;
+        // blocks of a header that mix sizes (a large form number over small
+        // print, beside a title over a smaller line) are narrow in the
+        // region's ems but not in their own, so a narrow side is measured
+        // in its own ems. Only for small blocks: three lines or fewer a
+        // side, each side one stack, and not every line of the shorter side
+        // on a baseline of the other (rows with a footer under them). Such
+        // sides can be columns but never rows: a gap with no verdict before
+        // must not start banning
+        if !(ll.len() <= 3 && rl.len() <= 3 && narrow_side_ok(segs, &left, wl, med) && narrow_side_ok(segs, &right, wr, med)) {
+            return Verdict::Neither;
+        }
+        let tight = ll.iter().filter(|a| rl.binary_search_by_key(&a.0, |b| b.0).is_ok_and(|k| (a.1 - rl[k].1).abs() <= 0.15 * a.5.max(rl[k].5))).count();
+        if tight >= ll.len().min(rl.len()) || blocks(segs, &left).len() != 1 || blocks(segs, &right).len() != 1 || gutter_stray(segs, &left, &right, &ll, &rl) {
+            return Verdict::Neither;
+        }
+        return match row_anchored(segs, &left, &right, &ll, &rl, med) {
+            Verdict::Columns => Verdict::Columns,
+            _ => Verdict::Neither,
+        };
     }
     if gutter_stray(segs, &left, &right, &ll, &rl) {
         return Verdict::Neither;
     }
     row_anchored(segs, &left, &right, &ll, &rl, med)
+}
+
+/// Whether a side of median segment width `w` is wide enough for a column:
+/// 6 em of the region, or, when the side mixes sizes (its largest 1.5 times
+/// its smallest or more), 6 of its own ems (median width over size).
+fn narrow_side_ok(segs: &[Seg], side: &[usize], w: f32, med: f32) -> bool {
+    if w >= 6.0 * med {
+        return true;
+    }
+    let (small, large) = side.iter().fold((f32::MAX, 0.0f32), |(a, b), &i| (a.min(segs[i].size), b.max(segs[i].size)));
+    large >= 1.5 * small.max(1.0) && median(side.iter().map(|&i| (segs[i].x1 - segs[i].x0) / segs[i].size.max(1.0)).collect()) >= 6.0
 }
 
 /// The lines a side has text on: (line, top to bottom position, left edge,
@@ -2855,6 +2884,75 @@ mod tests {
         let page = "Page 5";
         let (p, cols) = row_over_columns(&[("L", 50.0), ("R", 320.0)], &[("Form W-9 (Rev. 3-2024)", 50.0), (page, 480.0 - 5.0 * page.len() as f32)], 30.0);
         assert_eq!(layout(&p), format!("Form W-9 (Rev. 3-2024)\n{}\n{page}\n{}", cols[0], cols[1]));
+    }
+
+    /// A run of `t` at `size` centred on `xc`.
+    fn centred(t: &str, xc: f32, y: f32, size: f32) -> Vec<(String, f32, f32, f32)> {
+        one(t, xc - t.chars().count() as f32 * size * 0.25, y, size)
+    }
+
+    /// A run of `t` at `size` ending at `xr`.
+    fn ending_at(t: &str, xr: f32, y: f32, size: f32) -> Vec<(String, f32, f32, f32)> {
+        one(t, xr - t.chars().count() as f32 * size * 0.5, y, size)
+    }
+
+    /// A government form's header: an 18pt form number over 7pt print at the
+    /// left, a 13pt title over an 8pt line in the middle, 7pt print over a
+    /// 20pt year at the right, a body under it. Each block is read whole,
+    /// not across the three.
+    #[test]
+    fn header_blocks_of_mixed_sizes_are_read_block_by_block() {
+        let (fo, ti, tj, om) = (words("FO", 1, 22), words("TI", 1, 30), words("TJ", 1, 55), words("OM", 1, 16));
+        let p = page_of(&[
+            one("1040", 40.0, 752.0, 18.0),
+            one(&fo, 40.0, 740.0, 7.0),
+            centred(&ti, 306.0, 756.0, 13.0),
+            centred(&tj, 306.0, 742.0, 8.0),
+            ending_at(&om, 572.0, 760.0, 7.0),
+            ending_at("2026", 572.0, 740.0, 20.0),
+            block("B", 40.0, 712.0, 4, 70, 10.0, 12.0),
+        ]);
+        let body = texts(&block("B", 40.0, 712.0, 4, 70, 10.0, 12.0));
+        assert_eq!(layout(&p), format!("1040\n{fo}\n{ti}\n{tj}\n{om}\n2026\n{body}"));
+    }
+
+    /// Two signature blocks on shared baselines with a small footer row right
+    /// under them: the sides mix sizes, but every line has a partner on the
+    /// other side, so they are rows, not blocks of a header.
+    #[test]
+    fn signature_blocks_with_a_small_footer_under_them_are_unchanged() {
+        let p = page_of(&[
+            block("B", 40.0, 712.0, 4, 70, 10.0, 12.0),
+            one("By Buyer aaaaa", 40.0, 640.0, 10.0),
+            one("Name aaaa", 40.0, 628.0, 10.0),
+            one("Form 7 rev 26", 40.0, 618.0, 6.0),
+            one("By Seller bbbb", 300.0, 640.0, 10.0),
+            one("Name bbbb", 300.0, 628.0, 10.0),
+            one("Page 3 of 3 bb", 300.0, 618.0, 6.0),
+        ]);
+        let body = texts(&block("B", 40.0, 712.0, 4, 70, 10.0, 12.0));
+        assert_eq!(layout(&p), format!("{body}\nBy Buyer aaaaa\nName aaaa\nBy Seller bbbb\nName bbbb\nForm 7 rev 26 Page 3 of 3 bb"));
+    }
+
+    /// A 14pt title over a column of 8pt labels beside a column of values
+    /// set a little lower, one of which wraps: the side of the labels has
+    /// more than three lines and is not measured in its own ems, so the
+    /// order is the one it had before.
+    #[test]
+    fn title_over_small_labels_beside_values_is_unchanged() {
+        let mut parts = vec![one("Applicant aaaa", 40.0, 712.0, 14.0)];
+        let mut y = 690.0;
+        for i in 0..4 {
+            parts.push(one(&words("Lb", i, 12), 40.0, y, 8.0));
+            parts.push(one(&words("Value", i, 30), 200.0, y - 4.0, 10.0));
+            if i == 1 {
+                y -= 12.0;
+                parts.push(one(&words("Wrap", i, 20), 200.0, y - 4.0, 10.0));
+            }
+            y -= 16.0;
+        }
+        let want = "Applicant aaaa\nLb0 aaaa bbb\nLb1 aaaa bbb\nValue0 aaaa bbbb cccc dddd eee\nValue1 aaaa bbbb cccc dddd eee\nWrap1 aaaa bbbb cccc\nLb2 aaaa bbb\nValue2 aaaa bbbb cccc dddd eee\nLb3 aaaa bbb\nValue3 aaaa bbbb cccc dddd eee";
+        assert_eq!(layout(&page_of(&parts)), want);
     }
 
     /// A resume: a large name flush left over a tagline, entries with a date
