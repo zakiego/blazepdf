@@ -613,11 +613,13 @@ impl Document {
     pub(crate) fn edge_of(&self, index: usize, runs: Option<&PageRuns>) -> Edge {
         let b = self.pages()[index].media_box;
         let width = (b[2] - b[0]).abs() as f32;
+        let left = b[0].min(b[2]) as f32;
         let empty = || Edge { width, ..Edge::default() };
-        match runs {
+        let e = match runs {
             Some(runs) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::repeats::edge(runs, width))).unwrap_or_else(|_| empty()),
             None => empty(),
-        }
+        };
+        Edge { left, ..e }
     }
 
     /// All pages in order, with inherited attributes.

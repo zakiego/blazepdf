@@ -38,6 +38,9 @@ pub struct Edge {
     pub rows: u32,
     /// The width of the page's media box.
     pub width: f32,
+    /// The left edge of the page's media box: a mirrored piece is mirrored
+    /// about `left + width / 2`.
+    pub left: f32,
     /// The pieces of every row, each row's left to right.
     pub all_pieces: Vec<EdgePiece>,
     /// The runs of every piece.
@@ -285,7 +288,7 @@ fn pieces(page: &PageRuns, line: &[usize], buf: &mut Scratch, e: &mut Edge) {
 /// edges or centres, at most this many points apart.
 const NEAR: f32 = 1.5;
 /// A piece mirrored about the page centre (odd and even pages) matches when
-/// its left edge is this close to the page width minus the other's right edge.
+/// its left edge is this close to the mirror of the other's right edge.
 const MIRROR: f32 = 2.5;
 /// Deepest header, in rows. A repeating block deeper than this at the top is a
 /// letterhead, a table header or a form, not a header.
@@ -322,11 +325,12 @@ fn side_rows(e: &Edge, side: Side) -> &[EdgeRow] {
     }
 }
 
-/// Whether piece `a` on a page of width `width` with baseline `ay` is the same
-/// furniture as piece `b` with baseline `by` on a page `d` pages after it.
+/// Whether piece `a` on a page whose media box starts at `left` and is
+/// `width` wide, with baseline `ay`, is the same furniture as piece `b` with
+/// baseline `by` on a page `d` pages after it.
 /// `constant` is whether `a`, a number, repeats unchanged on the pages of
 /// its parity (see [`by_text`]).
-fn matches(a: &EdgePiece, ay: f32, b: &EdgePiece, by: f32, d: i32, width: f32, constant: bool) -> bool {
+fn matches(a: &EdgePiece, ay: f32, b: &EdgePiece, by: f32, d: i32, (left, width): (f32, f32), constant: bool) -> bool {
     let same = match (a.kind, b.kind) {
         // a page number counts up with the pages; a roman word that doesn't
         // count ("mix") repeats as it is, and so does a number that doesn't
@@ -346,23 +350,24 @@ fn matches(a: &EdgePiece, ay: f32, b: &EdgePiece, by: f32, d: i32, width: f32, c
         (Kind::Text, Kind::Text) | (Kind::Exact, Kind::Exact) => a.shape == b.shape,
         _ => false,
     };
-    same && placed(a, ay, b, by, width)
+    same && placed(a, ay, b, by, (left, width))
 }
 
 /// Whether piece `a` with baseline `ay` is at the place of piece `b` with
-/// baseline `by` on a page of width `width`.
-fn placed(a: &EdgePiece, ay: f32, b: &EdgePiece, by: f32, width: f32) -> bool {
+/// baseline `by` on a page whose media box starts at `left` and is `width`
+/// wide.
+fn placed(a: &EdgePiece, ay: f32, b: &EdgePiece, by: f32, (left, width): (f32, f32)) -> bool {
     if (ay - by).abs() > NEAR {
         return false;
     }
     let centre = |p: &EdgePiece| 0.5 * (p.x0 + p.x1);
-    (a.x0 - b.x0).abs() <= NEAR || (a.x1 - b.x1).abs() <= NEAR || (centre(a) - centre(b)).abs() <= NEAR || (a.x0 - (width - b.x1)).abs() <= MIRROR
+    (a.x0 - b.x0).abs() <= NEAR || (a.x1 - b.x1).abs() <= NEAR || (centre(a) - centre(b)).abs() <= NEAR || (a.x0 - (2.0 * left + width - b.x1)).abs() <= MIRROR
 }
 
 /// Rule 1 for row `row` of page `p` of the window: for each of its pieces,
 /// whether the same piece is on at least `need` other pages.
 fn by_text(window: &[&Edge], p: usize, row: &EdgeRow, side: Side, need: usize) -> Vec<bool> {
-    let width = window[p].width;
+    let bx = (window[p].left, window[p].width);
     window[p]
         .pieces(row)
         .iter()
@@ -371,7 +376,7 @@ fn by_text(window: &[&Edge], p: usize, row: &EdgeRow, side: Side, need: usize) -
             // other page of its parity in the window has it unchanged
             let constant = matches!(q.kind, Kind::Number(_)) && q.word.is_none() && {
                 let mut same = window.iter().enumerate().filter(|&(j, _)| j != p && (j as i32 - p as i32) % 2 == 0).peekable();
-                same.peek().is_some() && same.all(|(_, other)| side_rows(other, side).iter().filter(|r| (r.y - row.y).abs() <= NEAR).any(|r| other.pieces(r).iter().any(|o| o.kind == q.kind && o.shape == q.shape && placed(q, row.y, o, r.y, width))))
+                same.peek().is_some() && same.all(|(_, other)| side_rows(other, side).iter().filter(|r| (r.y - row.y).abs() <= NEAR).any(|r| other.pieces(r).iter().any(|o| o.kind == q.kind && o.shape == q.shape && placed(q, row.y, o, r.y, bx))))
             };
             let mut hits = 0;
             for (j, other) in window.iter().enumerate() {
@@ -379,7 +384,7 @@ fn by_text(window: &[&Edge], p: usize, row: &EdgeRow, side: Side, need: usize) -
                     continue;
                 }
                 let d = j as i32 - p as i32;
-                let found = side_rows(other, side).iter().filter(|r| (r.y - row.y).abs() <= NEAR).any(|r| other.pieces(r).iter().any(|o| matches(q, row.y, o, r.y, d, width, constant)));
+                let found = side_rows(other, side).iter().filter(|r| (r.y - row.y).abs() <= NEAR).any(|r| other.pieces(r).iter().any(|o| matches(q, row.y, o, r.y, d, bx, constant)));
                 if found {
                     hits += 1;
                     if hits >= need {
@@ -951,6 +956,26 @@ mod tests {
         for at in 0..5 {
             let (_, bottom) = furniture_of(&ps, at);
             assert_eq!(bottom, s(&[&(3 + at).to_string()]), "page {at}");
+        }
+    }
+
+    #[test]
+    fn page_numbers_mirrored_on_a_media_box_that_does_not_start_at_0() {
+        // the pages of the test above, drawn on /MediaBox [-30 -30 582 762]
+        let ps = pages(5, |i| {
+            let mut v = columns(i, 30);
+            let n = (3 + i).to_string();
+            let x = if i % 2 == 0 { 540.0 - 5.0 * n.len() as f32 } else { 72.0 };
+            v.push((n, x, 40.0, 10.0));
+            v.into_iter().map(|(t, x, y, size)| (t, x - 30.0, y - 30.0, size)).collect()
+        });
+        let edges: Vec<Edge> = ps.iter().map(|p| Edge { left: -30.0, ..edge(p, 612.0) }).collect();
+        for at in 0..5usize {
+            let lo = at.saturating_sub(2);
+            let window: Vec<&Edge> = edges[lo..=(at + 2).min(4)].iter().collect();
+            let f = furniture(&window, at - lo);
+            let r = &ps[at].runs[*f.bottom.first().unwrap_or_else(|| panic!("page {at}: no footer")) as usize];
+            assert_eq!(&ps[at].text[r.start as usize..r.end as usize], (3 + at).to_string(), "page {at}");
         }
     }
 
