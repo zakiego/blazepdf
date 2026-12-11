@@ -258,9 +258,10 @@ impl Cx<'_> {
                 }
                 // a rule away from the gap at the height of a rule across it
                 let level = |h: &Rule| band.iter().any(|c| c.x0 < cur - med && c.x1 > a + med && (c.y0 - h.y0).abs() <= 0.5 * med);
-                // a leader: no text over it, running from the end of one piece
-                // of text to the start of the next on its line (within 1.5
-                // em), both on its side of the gap. The text is looked up on
+                // a leader: no text over it, with text before it and text
+                // after it on its line, at any distance (a leader may start
+                // at one tab stop), both on its side of the gap. A line to
+                // write on has nothing after it. The text is looked up on
                 // the page, not in the region: once a column is cut off, the
                 // rest of the region still sees that column's leaders.
                 // Segments are in line order, so only the lines from this one
@@ -277,8 +278,8 @@ impl Cx<'_> {
                         if s.x0 < h.x1 - 0.5 * med && s.x1 > h.x0 + 0.5 * med {
                             return false;
                         }
-                        before |= s.x1 <= h.x0 + 0.5 * med && s.x1 >= h.x0 - 1.5 * med;
-                        after |= s.x0 >= h.x1 - 0.5 * med && s.x0 <= h.x1 + 1.5 * med;
+                        before |= s.x1 <= h.x0 + 0.5 * med;
+                        after |= s.x0 >= h.x1 - 0.5 * med;
                     }
                     before && after
                 };
@@ -4414,6 +4415,29 @@ mod rule_tests {
     fn a_menu_in_two_columns_with_leaders_reads_column_by_column() {
         let (p, want) = leader_columns(2, 18, (50.0, 240.0, 30.0), 16.0, 10.0, -1.0, "Dish");
         assert_eq!(layout(&p), want);
+    }
+
+    /// Review-5-3 finding 1: leaders drawn from one tab stop past the longest
+    /// name, so they start up to 5 em after a short name. Column by column.
+    #[test]
+    fn leaders_from_one_tab_stop_read_column_by_column() {
+        for (cols, rows, (x0, w, gap), pitch, size, tag) in [(2, 18, (50.0, 240.0, 30.0), 16.0, 10.0, "Dish"), (3, 30, (40.0, 160.0, 24.0), 12.0, 9.0, "Sec")] {
+            let cw = 0.6 * size;
+            let (mut items, mut rules, mut want) = (Vec::new(), Vec::new(), Vec::new());
+            for c in 0..cols {
+                let x = x0 + c as f32 * (w + gap);
+                for k in 0..rows {
+                    let (y, n) = (700.0 - pitch * k as f32, c * rows + k + 1);
+                    let name = filler(&format!("{tag}{n:02}"), 10 + (n * 5) % 8);
+                    let num = format!("{}", n * 3 + 1);
+                    let vw = num.len() as f32 * cw;
+                    rules.push(h(x + 17.0 * cw + 6.0, x + w - vw - 3.0, y - 1.0));
+                    want.push(format!("{name} {num}"));
+                    items.extend([(name, x, y, size), (num, x + w - vw, y, size)]);
+                }
+            }
+            assert_eq!(layout(&courier(&items, rules)), want.join("\n"), "{tag}");
+        }
     }
 
     /// Review-5-2 finding 1: a contents list in three columns, a leader from
