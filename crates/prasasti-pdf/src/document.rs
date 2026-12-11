@@ -12,6 +12,7 @@ use crate::filters;
 use crate::lex::skip_ws;
 use crate::object::*;
 use crate::parser::Parser;
+use crate::structure::{self, StructTree};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum XrefEntry {
@@ -37,10 +38,24 @@ impl Source {
     }
 }
 
-struct ObjStm {
-    data: Vec<u8>,
+pub(crate) struct ObjStm {
+    pub(crate) data: Vec<u8>,
     /// (object number, absolute offset in `data`)
-    entries: Vec<(u32, usize)>,
+    pub(crate) entries: Vec<(u32, usize)>,
+    /// Where each entry's object ends: the next larger offset of the stream,
+    /// or the end of `data`.
+    pub(crate) ends: Vec<usize>,
+}
+
+/// Where the unparsed bytes of an object's value start.
+pub(crate) enum Raw {
+    /// In a decoded (and decrypted) object stream, from the first offset to
+    /// the second (where the next object of the stream starts).
+    Stm(Arc<ObjStm>, usize, usize),
+    /// In the file, at this offset (after `n g obj`).
+    File(usize),
+    /// Not found where the cross-reference data says: parse it instead.
+    None,
 }
 
 /// A page with its inherited attributes resolved.
@@ -68,6 +83,7 @@ pub struct Document {
     crypt: Option<Crypt>,
     encrypt_ref: Option<ObjRef>,
     pages: OnceLock<Vec<PageInfo>>,
+    structure: OnceLock<Option<StructTree>>,
     pub(crate) fonts: Mutex<HashMap<ObjRef, Arc<crate::font::Font>>>,
     header_offset: usize,
     recovered: bool,
@@ -138,6 +154,7 @@ impl Document {
             crypt: None,
             encrypt_ref: None,
             pages: OnceLock::new(),
+            structure: OnceLock::new(),
             fonts: Mutex::new(HashMap::new()),
             header_offset,
             recovered,
@@ -196,6 +213,12 @@ impl Document {
         self.recovered
     }
 
+    /// Whether object `num` is held in the object cache.
+    #[cfg(test)]
+    pub(crate) fn cached(&self, num: u32) -> bool {
+        self.cache.get(num as usize).is_some_and(|c| c.get().is_some())
+    }
+
     /// Fetch an indirect object. Missing objects are `Null`.
     pub fn get(&self, r: ObjRef) -> Arc<Object> {
         let idx = r.num as usize;
@@ -219,6 +242,96 @@ impl Document {
             }
         }
         obj
+    }
+
+    /// Like [`Document::get`], without keeping the object: for one walk over
+    /// many objects that are never read again (the structure tree).
+    pub(crate) fn get_uncached(&self, r: ObjRef) -> Arc<Object> {
+        if let Some(o) = self.cache.get(r.num as usize).and_then(|c| c.get()) {
+            return o.clone();
+        }
+        Arc::new(self.load_object_bounded(r, true).unwrap_or(Object::Null))
+    }
+
+    /// Where the unparsed value of object `r` starts. `last` holds the object
+    /// stream of the previous call, so a run of objects from one stream takes
+    /// no lock.
+    pub(crate) fn raw(&self, r: ObjRef, last: &mut Option<(u32, Arc<ObjStm>)>) -> Raw {
+        match self.xref.get(r.num as usize).copied() {
+            Some(XrefEntry::Compressed(stm, idx)) => {
+                let s = match last {
+                    Some((n, s)) if *n == stm => s.clone(),
+                    _ => {
+                        let Ok(s) = self.objstm(stm) else { return Raw::None };
+                        *last = Some((stm, s.clone()));
+                        s
+                    }
+                };
+                match s.entries.get(idx as usize) {
+                    Some(&(n, off)) if n == r.num && off < s.data.len() => {
+                        let end = s.ends[idx as usize];
+                        Raw::Stm(s, off, end)
+                    }
+                    _ => Raw::None,
+                }
+            }
+            Some(XrefEntry::Offset(off, _)) => {
+                let at = |off: usize| -> Option<usize> {
+                    let mut p = Parser::new(self.data(), off);
+                    p.skip_ws();
+                    if p.uint() != Some(r.num as u64) {
+                        return None;
+                    }
+                    p.skip_ws();
+                    p.uint()?;
+                    p.skip_ws();
+                    (p.keyword() == b"obj").then_some(p.pos)
+                };
+                if off >= self.data().len() {
+                    return Raw::None;
+                }
+                match at(off).or_else(|| if self.header_offset > 0 { at(off + self.header_offset) } else { None }) {
+                    Some(pos) => Raw::File(pos),
+                    None => Raw::None,
+                }
+            }
+            _ => Raw::None,
+        }
+    }
+
+    /// Object streams decoded so far.
+    pub(crate) fn objstm_keys(&self) -> Vec<u32> {
+        self.objstms.lock().unwrap().keys().copied().collect()
+    }
+
+    /// Forget every decoded object stream but `keep`.
+    /// Forget the decoded object streams `nums`.
+    pub(crate) fn objstm_forget(&self, nums: &[u32]) {
+        let mut m = self.objstms.lock().unwrap();
+        for n in nums {
+            m.remove(n);
+        }
+    }
+
+    /// The structure tree, read once on first use: `None` when there is
+    /// none, when a cap was hit or when reading it failed. Whatever
+    /// `/MarkInfo` says.
+    pub(crate) fn struct_tree(&self) -> Option<&StructTree> {
+        self.structure
+            .get_or_init(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| structure::read(self))).ok().flatten())
+            .as_ref()
+    }
+
+    /// The structure tree of a tagged file, when its tags can be used:
+    /// `/MarkInfo` has `/Marked true` and no `/Suspects true`, and the tree
+    /// was read whole. The first call walks the whole tree.
+    pub fn structure(&self) -> Option<&StructTree> {
+        self.struct_tree().filter(|t| t.marked && !t.suspects)
+    }
+
+    /// True when the file is tagged: see [`Document::structure`].
+    pub fn is_tagged(&self) -> bool {
+        self.structure().is_some()
     }
 
     /// Resolve a reference (following chains); other objects pass through.
@@ -264,25 +377,32 @@ impl Document {
     }
 
     fn load_object(&self, r: ObjRef) -> Result<Object> {
+        self.load_object_bounded(r, false)
+    }
+
+    /// `bounded`: an object of an object stream is read only up to the next
+    /// object's offset (the structure walk, which must not read a damaged
+    /// element into the next one).
+    fn load_object_bounded(&self, r: ObjRef, bounded: bool) -> Result<Object> {
         match self.xref.get(r.num as usize).copied() {
             Some(XrefEntry::Offset(off, _)) => match self.parse_at(off, r.num) {
                 Ok(o) => Ok(o),
-                Err(_) => self.load_from_scan(r),
+                Err(_) => self.load_from_scan(r, bounded),
             },
-            Some(XrefEntry::Compressed(stm, idx)) => match self.load_compressed(stm, idx, r.num) {
+            Some(XrefEntry::Compressed(stm, idx)) => match self.load_compressed(stm, idx, r.num, bounded) {
                 Ok(o) => Ok(o),
-                Err(_) => self.load_from_scan(r),
+                Err(_) => self.load_from_scan(r, bounded),
             },
             Some(XrefEntry::Free) => Ok(Object::Null),
-            None => self.load_from_scan(r),
+            None => self.load_from_scan(r, bounded),
         }
     }
 
-    fn load_from_scan(&self, r: ObjRef) -> Result<Object> {
+    fn load_from_scan(&self, r: ObjRef, bounded: bool) -> Result<Object> {
         let idx = self.scan_index.get_or_init(|| scan_objects(self.data()).0);
         match idx.get(&r.num).copied() {
             Some(XrefEntry::Offset(off, _)) => self.parse_at(off, r.num),
-            Some(XrefEntry::Compressed(stm, i)) => self.load_compressed(stm, i, r.num),
+            Some(XrefEntry::Compressed(stm, i)) => self.load_compressed(stm, i, r.num, bounded),
             _ => Ok(Object::Null),
         }
     }
@@ -336,24 +456,40 @@ impl Document {
             let Some(off) = p.uint() else { break };
             entries.push((objnum as u32, first + off as usize));
         }
-        let s = Arc::new(ObjStm { data, entries });
+        let mut offsets: Vec<usize> = entries.iter().map(|e| e.1).collect();
+        offsets.sort_unstable();
+        let ends = entries
+            .iter()
+            .map(|e| match offsets.partition_point(|&o| o <= e.1) {
+                i if i < offsets.len() => offsets[i].min(data.len()),
+                _ => data.len(),
+            })
+            .collect();
+        let s = Arc::new(ObjStm { data, entries, ends });
         self.objstms.lock().unwrap().insert(num, s.clone());
         Ok(s)
     }
 
-    fn load_compressed(&self, stm: u32, idx: u32, expect: u32) -> Result<Object> {
+    fn load_compressed(&self, stm: u32, idx: u32, expect: u32, bounded: bool) -> Result<Object> {
         let s = self.objstm(stm)?;
-        let off = match s.entries.get(idx as usize) {
-            Some(&(n, off)) if n == expect => off,
-            _ => match s.entries.iter().find(|(n, _)| *n == expect) {
-                Some(&(_, off)) => off,
+        let i = match s.entries.get(idx as usize) {
+            Some(&(n, _)) if n == expect => idx as usize,
+            _ => match s.entries.iter().position(|(n, _)| *n == expect) {
+                Some(i) => i,
                 None => return parse_err("object not in object stream"),
             },
         };
+        let (off, end) = (s.entries[i].1, s.ends[i]);
         if off >= s.data.len() {
             return parse_err("object stream offset out of range");
         }
-        Parser::new(&s.data, off).parse()
+        // The structure walk reads up to the next object of the stream, so a
+        // damaged element isn't read into it. Everything else reads to the end
+        // of the value: an index whose next offset is too small would cut a
+        // good object short (review-2-2 finding 6), and a page lost that way
+        // is lost for every order.
+        let data = if bounded { &s.data[..end] } else { &s.data[..] };
+        Parser::new(data, off).parse()
     }
 
     /// Raw (still encoded) stream bytes, decrypted.

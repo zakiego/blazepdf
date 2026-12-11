@@ -12,6 +12,14 @@ prasasti uses [semantic versioning](https://semver.org). Each release is a git t
 
 ## Unreleased
 
+### Breaking
+
+- Changed: Tagged PDFs read in the order of their tags on pages where the tags can be trusted. Pass `order="geometry"` (`--order geometry` on the command line) to get the old output. ([#10](https://github.com/zakiego/prasasti/pull/10))
+
+### PDF
+
+- Added: `order` on every text call (`auto`, `geometry` or `tags`), `--order` on the command line, `is_tagged`, and `tagged:` in `prasasti info`. ([#10](https://github.com/zakiego/prasasti/pull/10))
+
 ## 0.1.1 (2026-12-10)
 
 ### Packages

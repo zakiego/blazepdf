@@ -8,6 +8,7 @@ the truth.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 
 MIN_LETTERS = 12
@@ -79,3 +80,87 @@ def file_score(pages: list[dict], texts: list[str], artifacts: list[str] | None 
         tot["order_breaks"] += breaks
         tot["repeated"] += repeated
     return tot
+
+
+def short_lines(text: str) -> int:
+    """Lines of 1 or 2 characters, spaces left out: a word or a formula cut
+    into pieces, one per line, which the block scores can't see (squash drops
+    white space)."""
+    return sum(1 for line in text.split("\n") if 0 < len(line.strip()) <= 2)
+
+
+def detached_marks(text: str) -> int:
+    """Combining marks with no letter before them (at the start of the text,
+    of a line, or after a space): an accent written away from its letter."""
+    return sum(1 for i, c in enumerate(text) if unicodedata.combining(c) and (i == 0 or text[i - 1].isspace()))
+
+
+def line_shape(texts: list[str]) -> dict:
+    """The line-shape numbers of a reader's pages. They need no truth: the
+    same count for two orders of one file says which one shreds lines."""
+    return {"short_lines": sum(map(short_lines, texts)), "detached_marks": sum(map(detached_marks, texts))}
+
+
+# A printed row (target/release/printed-rows: a page's runs grouped by
+# baseline, left to right) is cut into pieces where 3 or more spaces stand in
+# it: two runs more than an em apart (a gutter, a cell, a comment set off from
+# its statement).
+ROW_GAP = re.compile(r"\s{3,}")
+# Letters a piece needs to count, and the two pieces together.
+MIN_PART = 3
+MIN_PAIR = 10
+
+
+def bare(text: str) -> str:
+    """Letters and digits only, NFKD, lower case. Unlike squash, an accent
+    is dropped rather than composed with the letter before it: where it lands
+    differs between readers, and it is not what makes a line one line."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if c.isalnum()).lower()
+
+
+def row_pairs(printed: str) -> list[str]:
+    """Two pieces next to each other on one printed row, joined, for every
+    such pair of a page with enough letters."""
+    out = []
+    for line in printed.split("\n"):
+        parts = [p for p in (bare(x) for x in ROW_GAP.split(line.strip())) if p]
+        out += [a + b for a, b in zip(parts, parts[1:]) if len(a) >= MIN_PART and len(b) >= MIN_PART and len(a + b) >= MIN_PAIR]
+    return out
+
+
+def torn_rows(printed: str, text: str, reference: str) -> int:
+    """Pairs of row_pairs that the tags read as one run (the left piece, then
+    the right piece, in `reference`: the page's tagged blocks in tag order)
+    and that are not one run in a reader's page: a statement and its comment,
+    or the two halves of one sentence, with other text between them.
+
+    The tags decide, not the row: two columns, two cells read one after the
+    other, or a header beside the body are never one run in the tags, so a
+    reader that reads them apart tears nothing."""
+    out, ref = bare(text), bare(reference)
+    return sum(1 for p in row_pairs(printed) if p in ref and p not in out)
+
+
+def page_measures(text: str, printed: str, blocks: list[str] | None = None, artifact: str = "", reference: str | None = None) -> tuple[int, int, int, int]:
+    """(block errors, short lines, detached marks, torn rows) of one page.
+    The block errors (broken, order breaks and repeated) are 0 without a
+    truth. Torn rows are judged against `reference`, the tag reading of the
+    page; by default the truth's blocks joined in their order, and nothing
+    (no torn rows) without a truth."""
+    errors = sum(page_score(blocks, text, artifact)[1:]) if blocks is not None else 0
+    if reference is None:
+        reference = "".join(blocks) if blocks is not None else ""
+    return errors, short_lines(text), detached_marks(text), torn_rows(printed, text, reference)
+
+
+def worse_page(geometry: tuple, auto: tuple) -> bool:
+    """Whether `auto` reads a page worse than `geometry`: more block errors,
+    or as many and more of another page_measures number."""
+    if auto[0] != geometry[0]:
+        return auto[0] > geometry[0]
+    return any(x > y for x, y in zip(auto[1:], geometry[1:]))
+
+
+def worse_pages(geometry: list[tuple], auto: list[tuple]) -> list[int]:
+    """The pages (1-based) where `auto` is worse than `geometry` (worse_page)."""
+    return [i + 1 for i, (g, a) in enumerate(zip(geometry, auto)) if worse_page(g, a)]

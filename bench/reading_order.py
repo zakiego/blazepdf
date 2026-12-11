@@ -10,19 +10,22 @@ Usage:
   uv run bench/reading_order.py --update [--accept-worse row,row] [--relabel row,row [--library-changed]] [--from results.json]
   uv run bench/reading_order.py --init [--from results.json]
   uv run bench/reading_order.py --diff-baseline <git ref>
-  uv run bench/reading_order.py --admit <pdf>
+  uv run bench/reading_order.py --admit <pdf> [--inside tags|drawn]
 
 Sections:
   families  generated pages per layout family (bench/reading-order), errors per family
   files     the six generated PDFs with a known text, order and content scores
-  tagged    real tagged PDFs, scored by blocks against the order of their tags
+  tagged    real tagged PDFs, scored by blocks against the order of their tags,
+            twice: tagged-geometry rows read by position alone (prasasti text
+            --order geometry), tagged-auto rows in the order of the tags on
+            pages whose tags can be trusted (--order auto)
 
 --check compares every number with bench/reading-order-baseline.json and exits
 1 when any is worse, or better without the baseline updated (the baseline only
 ratchets down, and every improvement shows in a diff). --update rewrites the
 baseline from a run of all three sections, refusing a worse number, or a row
 the run doesn't have, unless --accept-worse names its row (a family id,
-files:<name> or tagged-geometry:<file>). --from takes the numbers from a
+files:<name>, tagged-geometry:<file> or tagged-auto:<file>). --from takes the numbers from a
 results file instead of running, for copying the Linux numbers from the CI
 artifact. --init writes the baseline when there is none, and refuses when git
 has it at HEAD.
@@ -82,6 +85,57 @@ platform, scan-skew's included, and is enforced everywhere.
 --admit scores one tagged file with prasasti, pdftotext and pdftotext -raw
 (content order). A file is admitted when content order has at most 1 error per
 100 blocks: two independent records of the author's order agree. Run by hand.
+--inside picks the truth it scores against (tags by default).
+
+Two truths come from a tagged file (bench/tagged_truth.py). "tags": the blocks
+of the structure tree, each one's marked-content sequences joined in tree
+order. "drawn": the same blocks in the same order, each one's sequences joined
+in the order the page draws them. The drawn truth is for files whose tags are
+wrong inside a block, where a truth from the tags would score a tag reader as
+perfect: NIST SP 800-63-3 (Word) hoists each link in front of the text of its
+paragraph on 11 pages, and the printed page (p. 49, read off the render) has
+the address last. Inside a block the drawn truth is content order, so there it
+is not independent of the drawing order; it is trusted because the printed
+page agrees with it and the geometric reader, which ignores the drawing order,
+agrees on all 11 pages. A file is admitted on the drawn truth the same way
+(content order within 1 error per 100 blocks), and its rows are the ones a
+tag reader can lose on.
+
+On the files whose truth is their tags, a tagged-auto row measures agreement
+with the truth reader, not correctness: it guards the gate, where untagged and
+artifact text go, and the cut of runs that cross two sequences. The rows a tag
+reader can lose on are the ones on the drawn truth. Not a score either: the
+same files read in tag order on every page (--order tags), printed and
+written under "informational"/"tag-order", show what the gate saves.
+
+The block scores drop white space, so a word cut into one piece per line
+scores the same as the word, and inside a block the truth is the tag or the
+drawing order, which on math is not the printed order. So every tagged row
+also counts its line shape, from the output alone: lines of 1 or 2
+characters (short_lines) and combining marks with no letter before them
+(detached_marks). Both ratchet like the block numbers, and the same count
+for geometry is the yardstick for auto. PDF 32000 (SHAPE_ONLY) has those
+numbers and torn_rows, and no block scores: no truth, so no pdfminer in CI.
+
+Neither count sees a printed line torn in two with other text between its
+halves (an algorithm step whose comment comes out three steps later, review-2-2
+finding 1), and both can be lowered by gluing fragments onto one wrong line.
+So every tagged row also counts torn_rows. The printed rows of a page come
+from target/release/printed-rows (the page's glyph runs grouped by baseline,
+before any reading order, the same for every order), cut where two runs stand
+more than an em apart. Two neighbouring pieces (3 letters each, 10 together,
+accents left out) count only when the tags read them as one run: the left
+piece, then the right one, in the truth's blocks joined in tag order, or for
+PDF 32000 (no truth) in `prasasti text --order tags`. Such a pair that is not
+one run in the output is torn. Two columns, two cells read one after the
+other, or a header beside the body are never one run in the tags, so reading
+them apart tears nothing. torn_rows ratchets like the rest; printed-rows.rs is
+part of the tagged scorer's hash.
+
+Not ratcheted: each file's pages where auto is worse than geometry (more block
+errors, or as many and more short lines, detached marks or torn rows), under
+"informational"/"worse-pages". The count moves when geometry gets better on a
+page auto leaves alone, so a step that improves geometry would trip it.
 
 Not a score: when pdftotext is on PATH, the mean per-page token similarity to
 its output on three real files is printed and written under "informational".
@@ -113,9 +167,9 @@ from pathlib import Path
 from rapidfuzz.distance import Levenshtein
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from block_score import file_score  # noqa: E402
+from block_score import bare, file_score, line_shape, page_measures, row_pairs, torn_rows, worse_page, worse_pages  # noqa: E402,F401
 from compare import ACCURACY, DOCS, content_f1, order_score, tokens  # noqa: E402
-from tagged_truth import NotTagged, digest, read, truth  # noqa: E402
+from tagged_truth import INSIDE, NotTagged, digest, page_blocks, read, truth  # noqa: E402,F401
 
 ROOT = Path(__file__).resolve().parent.parent
 BENCH = ROOT / "bench"
@@ -130,7 +184,12 @@ BASELINE = BENCH / "reading-order-baseline.json"
 # the same bits everywhere). In a local run off the baseline's platform a
 # count difference there is a warning; in CI, and everywhere else, it fails.
 PLATFORM_ROW = "scan-skew"
-LOWER_IS_BETTER = {"bad_pages", "breaks", "missing", "broken", "order_breaks", "repeated"}
+# The line-shape numbers of a tagged row (block_score.line_shape): lines of 1
+# or 2 characters, and combining marks with no letter before them. They need
+# no truth, and see what the block scores can't (a word cut into one piece
+# per line, an accent away from its letter).
+LINE_SHAPE = ("short_lines", "detached_marks")
+LOWER_IS_BETTER = {"bad_pages", "breaks", "missing", "broken", "order_breaks", "repeated", *LINE_SHAPE, "torn_rows"}
 HIGHER_IS_BETTER = {"order", "content"}
 # What a tagged row is measured on. It depends on the truth alone, so it moves
 # only when the truth or the scorer changes, and a move counts as worse.
@@ -147,8 +206,15 @@ TRUTH_DIGITS = 16
 # The scorers, hashed whole: a key of "scorers" in a run and the baseline, and
 # the section of rows each one scores. A row whose numbers move under a changed
 # scorer is a relabel too.
-SCORERS = {"families": "families", "tagged": "tagged-geometry"}
+SCORERS = {"families": ("families",), "tagged": ("tagged-geometry", "tagged-auto")}
+# The sections of tagged rows, and the order each one reads the files in.
+TAGGED_SECTIONS = {"tagged-geometry": "geometry", "tagged-auto": "auto"}
+TAGGED_METRICS = ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated", *LINE_SHAPE, "torn_rows", "reversed_bad_pages", "reversed_order_breaks", "truth")
 BLOCK_SCORE = BENCH / "block_score.py"
+# The printed rows torn_rows is counted on, and the source of the binary that
+# writes them (part of the tagged scorer).
+ROWS_BIN = ROOT / "target" / "release" / "printed-rows"
+ROWS_SRC = BENCH / "reading-order" / "rows" / "printed-rows.rs"
 # The crates the measured binaries are built from. --relabel is refused when
 # they differ from the baseline's: a relabel is measured on the library the
 # baseline was, so a move under it is the benchmark's, not the layout's.
@@ -164,17 +230,30 @@ SECTIONS = ("families", "files", "tagged")
 # the new truth's order, is `LABELS tagged-geometry:<file> truth` and needs
 # --relabel.
 # --admit, content order (pdftotext -raw), errors per 100 blocks on b208cb7:
+# Each file maps to (digest, truth): "tags" or "drawn" (see the usage text).
 TAGGED = {
     # 0.08 (5 of 6,093 blocks)
-    "p17.pdf": "2b229476e26a746e2377965f819b32e7256a68d07128763a0f1509939e4d647f",
+    "p17.pdf": ("2b229476e26a746e2377965f819b32e7256a68d07128763a0f1509939e4d647f", "tags"),
     # 0.00
-    "fw9--2024.pdf": "2266f435955fbb5702041035e273f0ed3d0bc38632b588afc39a28027466a433",
+    "fw9--2024.pdf": ("2266f435955fbb5702041035e273f0ed3d0bc38632b588afc39a28027466a433", "tags"),
     # 0.00
-    "f1040--2024.pdf": "436faa7fd6455827436f2e9afbb7829d1518a650382e53ba779bf4b81553377a",
+    "f1040--2024.pdf": ("436faa7fd6455827436f2e9afbb7829d1518a650382e53ba779bf4b81553377a", "tags"),
     # 0.55 (2 of 364 blocks)
-    "NIST.CSWP.29.pdf": "355598d6c6db6a8b27df1f88a6078ea881cd5e6a5301ddd0843daaee35a7001f",
+    "NIST.CSWP.29.pdf": ("355598d6c6db6a8b27df1f88a6078ea881cd5e6a5301ddd0843daaee35a7001f", "tags"),
+    # Tags wrong inside a block (links hoisted), scored on the drawn truth.
+    # --admit --inside drawn: 0.00 (on the tag truth 3.15, refused: 25 broken of 794)
+    "NIST.SP.800-63-3.pdf": ("d1127cfa44fdcff43ece9f92b071aa565806c4708210ff61fa76e5862133c6fe", "drawn"),
+    # 0.00
+    "NIST.SP.800-63b.pdf": ("60a6d4254006205c8cbc021442463251f28c3834cb49805ee85bcf905ae4f819", "drawn"),
+    # 0.96 (7 of 730 blocks; math: accents and scripts drawn apart from their letters)
+    "NIST.FIPS.203.pdf": ("219003d39e842d52f2d13fea83f646270b97ed43aedf832d93f65757b62b7230", "drawn"),
 }
 ADMIT_MAX = 1.0
+# Tagged files with line-shape numbers only, no truth and no block scores (in
+# both tagged sections). PDF 32000 is where tag order shredded the most lines
+# (review-2-1 finding 2), and a truth of its 753 pages would cost CI a
+# pdfminer run.
+SHAPE_ONLY = ("PDF32000_2008.pdf",)
 # Files compared with pdftotext, not scored.
 INFORMATIONAL = {"1706.03762v7": DL / "1706.03762v7", "1512.03385v1": DL / "1512.03385v1", "p17.pdf": DL / "p17.pdf"}
 
@@ -186,17 +265,12 @@ class Stop(Exception):
 def prasasti_text(pdf: Path, order: str = "geometry") -> list[str]:
     """Pages of prasasti's text for one file, split on form feed.
 
-    `order` names the reading-order path. Today `prasasti text` has only the
-    geometric one, so any other value is an error. Once the CLI gets a flag to
-    choose (step 2: tags), pass it here explicitly for every order, "geometry"
-    included: the tagged-geometry rows must measure the geometric path even
-    when tags become the default.
+    `order` is passed to `prasasti text --order` every time, "geometry"
+    included: a row measures the path it names whatever the CLI's default is.
     """
-    if order != "geometry":
-        raise ValueError(f"prasasti_text: order {order!r} is not available yet; only 'geometry' is")
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "out.txt"
-        p = subprocess.run([str(CLI), "text", str(pdf), "-o", str(out)], capture_output=True, text=True)
+        p = subprocess.run([str(CLI), "text", str(pdf), "--order", order, "-o", str(out)], capture_output=True, text=True)
         if p.returncode != 0:
             raise Stop(f"prasasti text {pdf} failed: {p.stderr.strip()[:300]}")
         return out.read_text(encoding="utf-8", errors="replace").split("\f")
@@ -288,7 +362,7 @@ def library_hash() -> str:
 
 
 def tagged_scorer_hash() -> str:
-    return tree_hash([BLOCK_SCORE])
+    return tree_hash([BLOCK_SCORE, ROWS_SRC])
 
 
 def reversed_texts(pages: list[dict]) -> list[str]:
@@ -296,28 +370,74 @@ def reversed_texts(pages: list[dict]) -> list[str]:
     return ["\n".join(reversed(p["blocks"])) for p in pages]
 
 
-def run_tagged() -> dict:
+def printed_rows(pdf: Path) -> list[str]:
+    """The printed rows of each page (target/release/printed-rows)."""
+    if not ROWS_BIN.exists():
+        raise Stop(f"missing {ROWS_BIN.relative_to(ROOT)}: build reading-order-bench or drop --no-build")
+    p = subprocess.run([str(ROWS_BIN), str(pdf)], capture_output=True)
+    if p.returncode != 0:
+        raise Stop(f"printed-rows {pdf} failed: {p.stderr.decode(errors='replace').strip()[:300]}")
+    return p.stdout.decode("utf-8", errors="replace").split("\f")
+
+
+def shaped(pdf: Path, t: dict | None) -> tuple[dict, list[int]]:
+    """The numbers of one file in every section of TAGGED_SECTIONS: line
+    shape and torn rows, and with a truth `t` the block scores. Without a
+    truth the tag reading torn rows are judged against is `--order tags`.
+    Also the pages where auto is worse than geometry (block_score.worse_page)."""
+    printed = printed_rows(pdf)
+    tags = prasasti_text(pdf, order="tags") if t is None else None
+    rows, per = {}, {}
+    for section, order in TAGGED_SECTIONS.items():
+        texts = prasasti_text(pdf, order=order)
+        row = file_score(t["pages"], texts, t["artifacts"]) if t else {}
+        row.update(line_shape(texts))
+        per[section] = []
+        for i, text in enumerate(texts):
+            blocks = t["pages"][i]["blocks"] if t and i < len(t["pages"]) else None
+            artifact = t["artifacts"][i] if t and i < len(t["artifacts"]) else ""
+            reference = tags[i] if tags is not None and i < len(tags) else None
+            per[section].append(page_measures(text, printed[i] if i < len(printed) else "", blocks, artifact, reference))
+        row["torn_rows"] = sum(m[3] for m in per[section])
+        rows[section] = row
+    return rows, worse_pages(per["tagged-geometry"], per["tagged-auto"])
+
+
+def run_tagged() -> tuple[dict, dict, dict]:
+    """Rows of every section in TAGGED_SECTIONS, the informational rows of
+    tag order on every page, and each file's pages where auto is worse than
+    geometry."""
     if not CLI.exists():
         raise Stop(f"missing {CLI.relative_to(ROOT)}: build it or drop --no-build")
-    rows = {}
-    for name, want in TAGGED.items():
+    out: dict = {section: {} for section in TAGGED_SECTIONS}
+    tag_order, worse = {}, {}
+    for name, (want, inside) in TAGGED.items():
         pdf = DL / name
         if not pdf.exists():
             raise Stop(f"missing {pdf.relative_to(ROOT)} (uv run --project bench bench/fetch.py --set reading-order)")
         try:
-            t = truth(pdf)
+            t = truth(pdf, inside)
         except NotTagged as e:
             raise Stop(str(e)) from e
         got = digest(t["pages"])
         if got != want:
-            raise Stop(f"truth changed for {name}: digest {got}, pinned {want}")
-        row = file_score(t["pages"], prasasti_text(pdf, order="geometry"), t["artifacts"])
+            raise Stop(f"truth changed for {name} ({inside}): digest {got}, pinned {want}")
         back = file_score(t["pages"], reversed_texts(t["pages"]), t["artifacts"])
-        row["reversed_bad_pages"] = back["bad_pages"]
-        row["reversed_order_breaks"] = back["order_breaks"]
-        row["truth"] = got[:TRUTH_DIGITS]
-        rows[name] = row
-    return rows
+        numbers, worse[name] = shaped(pdf, t)
+        for section, row in numbers.items():
+            row["reversed_bad_pages"] = back["bad_pages"]
+            row["reversed_order_breaks"] = back["order_breaks"]
+            row["truth"] = got[:TRUTH_DIGITS]
+            out[section][name] = row
+        tag_order[name] = file_score(t["pages"], prasasti_text(pdf, order="tags"), t["artifacts"])
+    for name in SHAPE_ONLY:
+        pdf = DL / name
+        if not pdf.exists():
+            raise Stop(f"missing {pdf.relative_to(ROOT)} (uv run --project bench bench/fetch.py --set reading-order)")
+        numbers, worse[name] = shaped(pdf, None)
+        for section, row in numbers.items():
+            out[section][name] = row
+    return out, tag_order, worse
 
 
 def pdftotext_pages(pdf: Path, *flags: str) -> list[str]:
@@ -327,18 +447,18 @@ def pdftotext_pages(pdf: Path, *flags: str) -> list[str]:
     return p.stdout.split("\f")
 
 
-def admit(pdf: Path) -> int:
+def admit(pdf: Path, inside: str = "tags") -> int:
     if not shutil.which("pdftotext"):
         print("error: --admit needs pdftotext on PATH", file=sys.stderr)
         return 2
     try:
-        t = read(pdf)
+        t = read(pdf, inside)
     except NotTagged as e:
         print(f"refused: {e}", file=sys.stderr)
         return 1
     s = t["stats"]
     print(f"{pdf.name}: {s['pages']} pages, tagged {s['tagged_chars']}, untagged {s['untagged_chars']}, orphan {s['orphan_chars']}, artifact {s['artifact_chars']}")
-    print(f"truth digest {digest(t['pages'])}")
+    print(f"truth: {inside}, digest {digest(t['pages'])}")
     readers = {"prasasti": lambda: prasasti_text(pdf), "pdftotext": lambda: pdftotext_pages(pdf), "pdftotext -raw": lambda: pdftotext_pages(pdf, "-raw")}
     raw = None
     for name, get in readers.items():
@@ -349,7 +469,7 @@ def admit(pdf: Path) -> int:
             raw = per100
     unreached = s["untagged_chars"] + s["orphan_chars"]
     ok = raw is not None and raw <= ADMIT_MAX and unreached <= 0.01 * s["tagged_chars"]
-    print(("admitted" if ok else "not admitted") + f": content order has {raw:.2f} errors per 100 blocks (limit {ADMIT_MAX:.2f})")
+    print(("admitted" if ok else "not admitted") + f" on the {inside} truth: content order has {raw:.2f} errors per 100 blocks (limit {ADMIT_MAX:.2f})")
     return 0 if ok else 1
 
 
@@ -369,9 +489,25 @@ def files_table(files: dict) -> list[str]:
 
 
 def tagged_table(rows: dict) -> list[str]:
-    lines = ["| File | Pages | Bad pages | Blocks | Broken | Order breaks | Repeated |", "|---|---:|---:|---:|---:|---:|---:|"]
+    head = "| File | Pages | Bad pages | Blocks | Broken | Order breaks | Repeated | Lines of 1-2 chars | Detached marks | Torn rows |"
+    lines = [head, "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for name, r in rows.items():
-        lines.append(f"| {name} | {r['pages']} | {r['bad_pages']} | {r['blocks']} | {r['broken']} | {r['order_breaks']} | {r['repeated']} |")
+        cells = [r.get(m, "") for m in ("pages", "bad_pages", "blocks", "broken", "order_breaks", "repeated", *LINE_SHAPE, "torn_rows")]
+        lines.append(f"| {name} | " + " | ".join(str(c) for c in cells) + " |")
+    return lines
+
+
+def gap_table(geometry: dict, auto: dict, worse: dict | None = None) -> list[str]:
+    """Auto minus geometry per file, for the numbers that need no truth: a
+    positive number is where auto shreds or tears more than geometry does.
+    With `worse`, the pages where auto is worse than geometry (not a score)."""
+    worse = worse or {}
+    lines = ["| File | Lines of 1-2 chars | Detached marks | Torn rows | Pages worse than geometry |", "|---|---:|---:|---:|---:|"]
+    for name, a in auto.items():
+        g = geometry.get(name, {})
+        cells = [f"{a[m] - g[m]:+d}" if m in a and m in g else "" for m in (*LINE_SHAPE, "torn_rows")]
+        cells.append(str(len(worse[name])) if name in worse else "")
+        lines.append(f"| {name} | " + " | ".join(cells) + " |")
     return lines
 
 
@@ -392,6 +528,14 @@ def report(result: dict) -> str:
         parts += ["### Reading order: generated files", "", *files_table(result["files"]), ""]
     if result.get("tagged-geometry"):
         parts += ["### Reading order: tagged files (geometric order)", "", *tagged_table(result["tagged-geometry"]), ""]
+    if result.get("tagged-auto"):
+        parts += ["### Reading order: tagged files (tag order where the tags can be trusted)", "", *tagged_table(result["tagged-auto"]), ""]
+        if result.get("tagged-geometry"):
+            worse = result.get("informational", {}).get("worse-pages")
+            parts += ["### Reading order: tagged files, auto minus geometry", "", *gap_table(result["tagged-geometry"], result["tagged-auto"], worse), ""]
+    tag_order = result.get("informational", {}).get("tag-order")
+    if tag_order:
+        parts += ["### Reading order: tagged files, tag order on every page (not a score)", "", *tagged_table(tag_order), ""]
     info = informational_table(result.get("informational", {}))
     if info:
         parts += ["### Reading order: agreement with pdftotext", "", *info, ""]
@@ -433,14 +577,15 @@ def baseline_of(result: dict) -> dict:
         b["library"] = result["library"]
     if "scorers" in result:
         b["scorers"] = dict(result["scorers"])
-    tagged_metrics = ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated", "reversed_bad_pages", "reversed_order_breaks", "truth")
     b.update(
         {
             "families": {k: family_row(k, f, result) for k, f in result.get("families", {}).items()},
             "files": {k: {m: f[m] for m in ("order", "content")} for k, f in result.get("files", {}).items()},
-            "tagged-geometry": {k: {m: f[m] for m in tagged_metrics if m in f} for k, f in result.get("tagged-geometry", {}).items()},
         }
     )
+    for section in TAGGED_SECTIONS:
+        if section in result or section == "tagged-geometry":
+            b[section] = {k: {m: f[m] for m in TAGGED_METRICS if m in f} for k, f in result.get(section, {}).items()}
     clusters = {k: {c: [v["pages"], v["bad_pages"]] for c, v in f["clusters"].items()} for k, f in result.get("families", {}).items() if f.get("clusters")}
     if clusters:
         b["clusters"] = clusters
@@ -448,10 +593,10 @@ def baseline_of(result: dict) -> dict:
 
 
 def rows(b: dict) -> dict[str, dict]:
-    """Rows by name: a family id, files:<name>, tagged-geometry:<file>."""
+    """Rows by name: a family id, files:<name>, tagged-geometry:<file>, tagged-auto:<file>."""
     out = dict(b.get("families", {}))
-    out.update({f"files:{k}": v for k, v in b.get("files", {}).items()})
-    out.update({f"tagged-geometry:{k}": v for k, v in b.get("tagged-geometry", {}).items()})
+    for section in ("files", *TAGGED_SECTIONS):
+        out.update(section_rows(b, section))
     return out
 
 
@@ -499,6 +644,13 @@ def compare(base: dict, cur: dict) -> Diff:
     """Every difference between the baseline and `cur`, a baseline_of a run."""
     d = Diff()
     off_platform = base["platform"] != cur["platform"]
+    # a changed scorer may add or drop a number of its rows: that is the
+    # scorer's relabel below, not a row's shape
+    rescored = set()
+    for key, sections in SCORERS.items():
+        if base.get("scorers", {}).get(key) not in (None, cur.get("scorers", {}).get(key)) and cur.get("scorers", {}).get(key) is not None:
+            for section in sections:
+                rescored |= section_rows(base, section).keys()
     b_rows, c_rows = rows(base), rows(cur)
     for name in b_rows.keys() - c_rows.keys():
         d.shape.append(f"MISSING {name}: in the baseline, not in this run")
@@ -515,10 +667,12 @@ def compare(base: dict, cur: dict) -> Diff:
                     d.labels.append(f"LABELS {name} {metric} {old} -> {new}: the benchmark changed, not the layout (--update --relabel {name}, and say why)")
                 continue
             if metric not in c:
-                d.shape.append(f"MISSING {name} {metric}: in the baseline, not in this run")
+                if name not in rescored:
+                    d.shape.append(f"MISSING {name} {metric}: in the baseline, not in this run")
                 continue
             if metric not in b:
-                d.shape.append(f"EXTRA {name} {metric}: in this run, not in the baseline (run --update and commit)")
+                if name not in rescored:
+                    d.shape.append(f"EXTRA {name} {metric}: in this run, not in the baseline (run --update and commit)")
                 continue
             old, new = b[metric], c[metric]
             if metric in EXACT:
@@ -542,15 +696,17 @@ def compare(base: dict, cur: dict) -> Diff:
             else:
                 d.better.append(f"BETTER {line}: run --update and commit")
     # a changed scorer: every row of its section whose numbers moved is a relabel
-    for key, section in SCORERS.items():
+    for key, sections in SCORERS.items():
         old, new = base.get("scorers", {}).get(key), cur.get("scorers", {}).get(key)
         if old == new:
             continue
         if new is None:
             d.lost.append(f"LOST scorer {key}: in the baseline, not in this run")
             continue
-        b_sec, c_sec = section_rows(base, section), section_rows(cur, section)
-        hit = [n for n in b_sec if n in c_sec and moved(b_sec[n], c_sec[n])]
+        hit = []
+        for section in sections:
+            b_sec, c_sec = section_rows(base, section), section_rows(cur, section)
+            hit += [n for n in b_sec if n in c_sec and moved(b_sec[n], c_sec[n])]
         if off_platform:
             hit = [n for n in hit if n != PLATFORM_ROW]
         for name in hit:
@@ -591,7 +747,7 @@ def sections_of(result: dict) -> set[str]:
     """The sections a run measured (older results files: the ones with numbers)."""
     if "sections" in result:
         return set(result["sections"])
-    names = {"families": "families", "files": "files", "tagged-geometry": "tagged"}
+    names = {"families": "families", "files": "files", "tagged-geometry": "tagged", "tagged-auto": "tagged"}
     return {sec for key, sec in names.items() if result.get(key)}
 
 
@@ -628,7 +784,7 @@ def dump_baseline(b: dict) -> str:
         if key in b:
             head += f", {json.dumps(key)}: {json.dumps(b[key])}"
     parts = [head]
-    for section in ("families", "files", "tagged-geometry", "clusters"):
+    for section in ("families", "files", *TAGGED_SECTIONS, "clusters"):
         if section not in b:
             continue
         body = ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in b[section].items())
@@ -781,7 +937,7 @@ def diff_against(ref: str) -> int:
 
 def run(args, only: list[str]) -> dict:
     if not args.no_build:
-        need = (["reading-order-bench"] if "families" in only else []) + (["prasasti-cli"] if {"files", "tagged"} & set(only) else [])
+        need = (["reading-order-bench"] if {"families", "tagged"} & set(only) else []) + (["prasasti-cli"] if {"files", "tagged"} & set(only) else [])
         if need:
             build(need)
     result: dict = {"schema": 1, "pages": args.pages, "platform": local_platform(), "sections": only, "library": library_hash(), "scorers": {"tagged": tagged_scorer_hash()}}
@@ -792,8 +948,17 @@ def run(args, only: list[str]) -> dict:
         result["families"] = fam["families"]
     if "files" in only:
         result["files"] = run_files()
-    result["tagged-geometry"] = run_tagged() if "tagged" in only else {}
+    tag_order, worse = {}, {}
+    if "tagged" in only:
+        tagged, tag_order, worse = run_tagged()
+        result.update(tagged)
+    else:
+        result["tagged-geometry"] = {}
     info = run_informational() if {"files", "tagged"} & set(only) else {}
+    if tag_order:
+        info["tag-order"] = tag_order
+    if worse:
+        info["worse-pages"] = worse
     if "families" in only:
         floor = run_families(args.pages, reader="raster")["families"]
         info["top-to-bottom"] = {k: {m: f[m] for m in ("pages", "bad_pages", "breaks", "missing")} for k, f in floor.items()}
@@ -813,6 +978,7 @@ def main() -> int:
     mode.add_argument("--init", action="store_true", help="write the baseline from nothing")
     mode.add_argument("--diff-baseline", metavar="REF", help="list every baseline row that differs from the baseline at git REF, then exit")
     mode.add_argument("--admit", metavar="PDF", help="score one tagged file with prasasti and pdftotext, then exit")
+    ap.add_argument("--inside", default="tags", choices=INSIDE, help="with --admit: the truth to score against (default tags)")
     ap.add_argument("--accept-worse", default="", metavar="ROWS", help="with --update: rows allowed to get worse")
     ap.add_argument("--relabel", default="", metavar="ROWS", help="with --update: rows whose pages, labels, probe numbers or scorer changed")
     ap.add_argument("--library-changed", action="store_true", help="with --update --relabel: the library change itself moved what the relabeled rows are measured on, and none of their counts moved")
@@ -822,7 +988,7 @@ def main() -> int:
         if not args.no_build:
             build(["prasasti-cli"])
         try:
-            return admit(Path(args.admit))
+            return admit(Path(args.admit), args.inside)
         except Stop as e:
             print(f"error: {e}", file=sys.stderr)
             return 2
@@ -830,6 +996,9 @@ def main() -> int:
         return diff_against(args.diff_baseline)
     if args.library_changed and not args.update:
         print("error: --library-changed needs --update", file=sys.stderr)
+        return 2
+    if args.inside != "tags" and not args.admit:
+        print("error: --inside needs --admit", file=sys.stderr)
         return 2
     if args.source and not (args.update or args.init):
         print("error: --from needs --update or --init", file=sys.stderr)

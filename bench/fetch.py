@@ -50,12 +50,37 @@ FILES = {
         "https://arxiv.org/pdf/1512.03385v1",
         "1e0651b6810ecba34a3dbc5b5b0209226f889004607c1f203540a48d64e5a93a",
     ),
+    # Tagged files whose tags are wrong inside a block, scored on the drawn truth.
+    "NIST.SP.800-63-3.pdf": (
+        "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-63-3.pdf",
+        "915bb812cb705918461e642e84141c6ca2adc2ca0106e1d88f3884c61f07110a",
+    ),
+    "NIST.SP.800-63b.pdf": (
+        "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-63b.pdf",
+        "ccfce7510a1267933f912d023306c6e7d485f21be63d271108b61aad6139127e",
+    ),
+    "NIST.FIPS.203.pdf": (
+        "https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.203.pdf",
+        "fe1f12f32a7e44ec9fdebbf400cda843a40b506dee676725234dc6f7923b6cac",
+    ),
 }
 
 SETS = {
     "all": list(FILES),
-    # four tagged files scored by bench/reading_order.py, and two untagged papers it compares with pdftotext
-    "reading-order": ["p17.pdf", "fw9--2024.pdf", "f1040--2024.pdf", "NIST.CSWP.29.pdf", "1706.03762v7", "1512.03385v1"],
+    # seven tagged files scored by bench/reading_order.py, one it counts line shapes on (PDF 32000),
+    # and two untagged papers it compares with pdftotext
+    "reading-order": [
+        "p17.pdf",
+        "fw9--2024.pdf",
+        "f1040--2024.pdf",
+        "NIST.CSWP.29.pdf",
+        "NIST.SP.800-63-3.pdf",
+        "NIST.SP.800-63b.pdf",
+        "NIST.FIPS.203.pdf",
+        "PDF32000_2008.pdf",
+        "1706.03762v7",
+        "1512.03385v1",
+    ],
 }
 
 

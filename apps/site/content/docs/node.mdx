@@ -27,15 +27,22 @@ Document.fromBuffer(buffer, password?)
 | `pageCount` | `number` | Number of pages |
 | `isEncrypted` | `boolean` | `true` when the file was encrypted and opened with the password |
 | `wasRecovered` | `boolean` | `true` when the file was damaged and prasasti rebuilt its structure |
+| `isTagged` | `boolean` | `true` when the file is a tagged PDF whose tags prasasti can read |
 
 | Method | Returns | What it does |
 |---|---|---|
 | `metadata()` | `Record<string, string>` | PDF document info (`Title`, `Author`, ...), or `{ Encoding }` for a text file |
-| `extractText(threads?)` | `string[]` | The text of every page, in reading order |
-| `text(threads?)` | `string` | Every page joined by a form feed (`\f`) |
-| `pageText(index)` | `string` | The text of one page, counting from 0 |
+| `extractText(threads?, order?)` | `string[]` | The text of every page, in reading order |
+| `text(threads?, order?)` | `string` | Every page joined by a form feed (`\f`) |
+| `pageText(index, order?)` | `string` | The text of one page, counting from 0 |
 
 `threads` defaults to 1. Pass `0` to use every core.
+
+`order` picks how a page is put in [reading order](/docs/reading-order#tagged-pdfs): `"auto"` (the default) follows the tags of a tagged PDF on pages where they can be trusted and the position of the text elsewhere, `"geometry"` uses the position of the text only, and `"tags"` follows the tags on every page that has them. Any other value throws.
+
+```js
+doc.extractText(1, "geometry")  // the output of versions before tag order
+```
 
 ## Functions
 
@@ -47,7 +54,7 @@ const pages = pageCount("report.pdf")    // number
 console.log(version())                   // "0.1.1"
 ```
 
-`extractText(path, password?, threads?)` and `pageCount(path, password?)` open the file, do one thing and close it.
+`extractText(path, password?, threads?, order?)` and `pageCount(path, password?)` open the file, do one thing and close it.
 
 ## From a fetch or an upload
 
@@ -59,7 +66,7 @@ console.log(doc.text())
 
 ## Errors
 
-Every call that can fail throws an `Error` whose message says why: `io error: ...` when the file can't be read, `encrypted: ...` for a wrong password, `parse error: ...` for a file that can't be read as a document, `unsupported: ...` for an unknown format, and `page N out of range` from `pageText`.
+Every call that can fail throws an `Error` whose message says why: `io error: ...` when the file can't be read, `encrypted: ...` for a wrong password, `parse error: ...` for a file that can't be read as a document, `unsupported: ...` for an unknown format, and `page N out of range` from `pageText`, and `unknown order ...` for an `order` that isn't one of the three.
 
 ## Platforms
 

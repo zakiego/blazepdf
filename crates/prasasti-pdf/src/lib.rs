@@ -29,6 +29,8 @@ pub mod layout;
 pub mod lex;
 pub mod object;
 pub mod parser;
+pub mod structure;
+pub mod tagged;
 pub mod text;
 #[allow(clippy::all)]
 mod tables;
@@ -40,34 +42,178 @@ pub use object::{Dict, ObjRef, Object, Stream};
 /// Library version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-fn extract_page(doc: &Document, page: &PageInfo) -> String {
+/// How the text of a page is put in reading order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Order {
+    /// The order of the structure tree on a page of a tagged file whose tags
+    /// cover its text and agree with where and in what order the text is
+    /// drawn; [`Order::Geometry`] on every other page.
+    #[default]
+    Auto,
+    /// Rebuilt from where the text sits on the page. The structure tree is
+    /// never read.
+    Geometry,
+    /// The order of the structure tree on every page that has tagged text,
+    /// whatever it looks like (`/MarkInfo` is ignored too); geometry on the rest.
+    Tags,
+}
+
+impl Order {
+    /// `"auto"`, `"geometry"` or `"tags"`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Order::Auto => "auto",
+            Order::Geometry => "geometry",
+            Order::Tags => "tags",
+        }
+    }
+}
+
+impl std::fmt::Display for Order {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// An order name that is not `auto`, `geometry` or `tags`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnknownOrder(pub String);
+
+impl std::fmt::Display for UnknownOrder {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "unknown order {:?} (expected auto, geometry or tags)", self.0)
+    }
+}
+
+impl std::error::Error for UnknownOrder {}
+
+impl std::str::FromStr for Order {
+    type Err = UnknownOrder;
+
+    fn from_str(s: &str) -> std::result::Result<Order, UnknownOrder> {
+        match s {
+            "auto" => Ok(Order::Auto),
+            "geometry" => Ok(Order::Geometry),
+            "tags" => Ok(Order::Tags),
+            other => Err(UnknownOrder(other.to_string())),
+        }
+    }
+}
+
+/// Options for text extraction.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextOptions {
+    pub order: Order,
+}
+
+impl TextOptions {
+    /// The default options with `order`.
+    pub fn with_order(order: Order) -> TextOptions {
+        TextOptions { order }
+    }
+}
+
+fn extract_page(doc: &Document, index: usize, opts: &TextOptions) -> String {
+    match page_runs(doc, index) {
+        Some(runs) => finish_page(doc, index, runs, opts),
+        None => String::new(),
+    }
+}
+
+/// The runs of a page; `None` when reading it panicked.
+fn page_runs(doc: &Document, index: usize) -> Option<text::PageRuns> {
+    let run = std::panic::AssertUnwindSafe(|| text::page_runs(doc, &doc.pages()[index]));
+    std::panic::catch_unwind(run).ok()
+}
+
+/// The text of a page from its runs, in the order `opts` asks for.
+fn finish_page(doc: &Document, index: usize, mut runs: text::PageRuns, opts: &TextOptions) -> String {
     let run = std::panic::AssertUnwindSafe(|| {
-        let runs = text::page_runs(doc, page);
-        layout::layout(&runs)
+        let tree = match opts.order {
+            Order::Geometry => None,
+            Order::Auto => doc.structure(),
+            Order::Tags => doc.struct_tree(),
+        };
+        match tree.and_then(|t| t.pages.get(index)).filter(|l| !l.is_empty()) {
+            Some(leaves) => match tagged::page_text(&mut runs, leaves, opts.order == Order::Auto) {
+                Some(text) => text,
+                None => layout::layout(&runs),
+            },
+            None => layout::layout(&runs),
+        }
     });
     std::panic::catch_unwind(run).unwrap_or_default()
 }
 
+/// Pages whose runs are read while the structure tree is walked, at most:
+/// their runs are held until the tree is there.
+#[cfg(feature = "parallel")]
+const OVERLAP_PAGES: usize = 1024;
+
+/// The order of `page_text`, `extract_text` and `extract_text_parallel`:
+/// tag order on pages whose tags can be trusted, positions elsewhere.
+const DEFAULT_ORDER: Order = Order::Auto;
+
 impl Document {
     /// Text of one page (0-based), in reading order.
     pub fn page_text(&self, index: usize) -> Result<String> {
-        let page = self.pages().get(index).ok_or(Error::PageOutOfRange(index))?;
-        Ok(extract_page(self, page))
+        self.page_text_with(index, &TextOptions::with_order(DEFAULT_ORDER))
+    }
+
+    /// Text of one page (0-based), with options.
+    pub fn page_text_with(&self, index: usize, opts: &TextOptions) -> Result<String> {
+        if index >= self.pages().len() {
+            return Err(Error::PageOutOfRange(index));
+        }
+        Ok(extract_page(self, index, opts))
     }
 
     /// Text of every page, in reading order. Pages that fail to parse come
     /// back empty rather than failing the whole document.
     pub fn extract_text(&self) -> Vec<String> {
-        self.pages().iter().map(|p| extract_page(self, p)).collect()
+        self.extract_text_with(&TextOptions::with_order(DEFAULT_ORDER))
+    }
+
+    /// Text of every page, with options.
+    pub fn extract_text_with(&self, opts: &TextOptions) -> Vec<String> {
+        (0..self.pages().len()).map(|i| extract_page(self, i, opts)).collect()
     }
 
     /// Like [`Document::extract_text`], on several threads. `threads == 0`
     /// uses every core.
     #[cfg(feature = "parallel")]
     pub fn extract_text_parallel(&self, threads: usize) -> Vec<String> {
+        self.extract_text_parallel_with(threads, &TextOptions::with_order(DEFAULT_ORDER))
+    }
+
+    /// Like [`Document::extract_text_with`], on several threads. `threads == 0`
+    /// uses every core.
+    #[cfg(feature = "parallel")]
+    pub fn extract_text_parallel_with(&self, threads: usize, opts: &TextOptions) -> Vec<String> {
         use rayon::prelude::*;
-        let pages = self.pages();
-        let run = || pages.par_iter().map(|p| extract_page(self, p)).collect::<Vec<String>>();
+        let n = self.pages().len();
+        let tagged = opts.order != Order::Geometry && self.catalog().is_some_and(|c| c.get(b"StructTreeRoot").is_some());
+        let run = || {
+            if !tagged {
+                return (0..n).into_par_iter().map(|i| extract_page(self, i, opts)).collect::<Vec<String>>();
+            }
+            // The tree walk is one thread's work, and every page waits for it:
+            // read the runs of the first pages on the other threads meanwhile.
+            let m = n.min(OVERLAP_PAGES);
+            let ((), runs) = rayon::join(
+                || {
+                    self.struct_tree();
+                },
+                || (0..m).into_par_iter().map(|i| page_runs(self, i)).collect::<Vec<_>>(),
+            );
+            let first = runs.into_par_iter().enumerate().map(|(i, r)| match r {
+                Some(r) => finish_page(self, i, r, opts),
+                None => String::new(),
+            });
+            let rest = (m..n).into_par_iter().map(|i| extract_page(self, i, opts));
+            first.chain(rest).collect::<Vec<String>>()
+        };
         if threads == 0 {
             return run();
         }
@@ -102,11 +248,16 @@ mod tests {
     /// pages: (content stream, page dictionary entries, resource entries).
     /// `extra` objects are numbered from `4 + 2 * pages.len()`.
     fn make_pdf_ext(pages: &[(&str, &str, &str)], extra: &[String]) -> Vec<u8> {
+        make_pdf_cat("", pages, extra)
+    }
+
+    /// Like `make_pdf_ext`, with extra catalog entries.
+    pub(crate) fn make_pdf_cat(catalog: &str, pages: &[(&str, &str, &str)], extra: &[String]) -> Vec<u8> {
         let mut out = b"%PDF-1.7\n".to_vec();
         let n = pages.len();
         // 1: catalog, 2: pages, 3: font, then page/content pairs, then `extra`
         let mut objs: Vec<String> = vec![
-            "<< /Type /Catalog /Pages 2 0 R >>".into(),
+            format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"),
             format!("<< /Type /Pages /Count {} /Kids [{}] >>", n, (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect::<Vec<_>>().join(" ")),
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".into(),
         ];
@@ -412,5 +563,826 @@ mod tests {
         }
         c.push_str("BT /F1 10 Tf 72 500 Td (after restore) Tj ET BT /F1 10 Tf 72 450 Td (last line) Tj ET");
         assert_eq!(page_text(&c), "after restore\nlast line\ndeep text");
+    }
+
+    // ---- marked content (PageRuns::marks) ----
+
+    use crate::text::{ARTIFACT, NO_TAG};
+
+    fn runs_of(content: &str, resources: &str, extra: &[String]) -> text::PageRuns {
+        let doc = Document::from_bytes(make_pdf_ext(&[(content, "", resources)], extra)).unwrap();
+        text::page_runs(&doc, &doc.pages()[0])
+    }
+
+    /// (text from the mark to the next one, mcid, scope) per mark.
+    fn marked(p: &text::PageRuns) -> Vec<(String, u32, u32)> {
+        let m = &p.marks;
+        (0..m.len())
+            .map(|i| {
+                let end = m.get(i + 1).map_or(p.text.len(), |n| n.at as usize);
+                (p.text[m[i].at as usize..end].to_string(), m[i].mcid, m[i].scope)
+            })
+            .collect()
+    }
+
+    fn line(y: u32, t: &str) -> String {
+        format!("BT /F1 10 Tf 72 {y} Td ({t}) Tj ET")
+    }
+
+    #[test]
+    fn marks_inline_mcid() {
+        let c = format!("/P <</MCID 3>> BDC {} EMC {}", line(700, "tagged"), line(680, "plain"));
+        let p = runs_of(&c, "", &[]);
+        assert_eq!(marked(&p), vec![("tagged".into(), 3, 0), ("plain".into(), NO_TAG, 0)]);
+        assert_eq!((p.marks[0].x, p.marks[0].y), (72.0, 700.0));
+    }
+
+    #[test]
+    fn marks_named_property_list() {
+        let c = format!("/P /MC0 BDC {} EMC /P /MC1 BDC {} EMC", line(700, "first"), line(680, "second"));
+        let p = runs_of(&c, "/Properties << /MC0 << /MCID 5 >> /MC1 6 0 R >>", &["<< /MCID 9 >>".into()]);
+        assert_eq!(marked(&p), vec![("first".into(), 5, 0), ("second".into(), 9, 0)]);
+    }
+
+    #[test]
+    fn marks_artifacts() {
+        let c = format!(
+            "/Artifact BMC {} EMC /Artifact <</Type /Pagination /Subtype /Footer>> BDC {} EMC {}",
+            line(760, "header"),
+            line(40, "footer"),
+            line(700, "body")
+        );
+        let p = runs_of(&c, "", &[]);
+        assert_eq!(marked(&p), vec![("headerfooter".into(), ARTIFACT, 0), ("body".into(), NO_TAG, 0)]);
+    }
+
+    #[test]
+    fn marks_nested_sequences_innermost_wins() {
+        let c = format!(
+            "/Artifact BMC /P <</MCID 1>> BDC {} EMC EMC /P <</MCID 2>> BDC /Artifact BMC {} EMC /Span BMC {} EMC {} EMC",
+            line(700, "a"),
+            line(680, "b"),
+            line(660, "c"),
+            line(640, "d")
+        );
+        let p = runs_of(&c, "", &[]);
+        assert_eq!(marked(&p), vec![("a".into(), 1, 0), ("b".into(), ARTIFACT, 0), ("cd".into(), 2, 0)]);
+    }
+
+    #[test]
+    fn marks_unbalanced_emc_is_ignored() {
+        let c = format!("EMC EMC /P <</MCID 4>> BDC {} EMC EMC {}", line(700, "in"), line(680, "out"));
+        let p = runs_of(&c, "", &[]);
+        assert_eq!(marked(&p), vec![("in".into(), 4, 0), ("out".into(), NO_TAG, 0)]);
+    }
+
+    #[test]
+    fn marks_sequence_left_open_in_a_form_is_closed_after_it() {
+        // the form opens MCID 1 and never closes it, then EMCs more than it opened
+        let c = format!("/P <</MCID 7>> BDC /Fm1 Do {} EMC {}", line(680, "page"), line(660, "after"));
+        let f = form_xobject(&format!("EMC /P <</MCID 1>> BDC {}", line(700, "form")), "/StructParents 3");
+        let p = runs_of(&c, "/XObject << /Fm1 6 0 R >>", &[f]);
+        // painted inside MCID 7, the form's text is 7's, its own MCID 1 aside
+        assert_eq!(marked(&p), vec![("formpage".into(), 7, 0), ("after".into(), NO_TAG, 0)]);
+    }
+
+    #[test]
+    fn marks_form_inside_an_mcid_belongs_to_it() {
+        let c = "/P <</MCID 2>> BDC /Fm1 Do EMC";
+        let f = form_xobject(&line(700, "form text"), "");
+        let p = runs_of(c, "/XObject << /Fm1 6 0 R >>", &[f]);
+        assert_eq!(marked(&p), vec![("form text".into(), 2, 0)]);
+    }
+
+    #[test]
+    fn marks_form_inside_an_mcid_keeps_it_over_its_own_mcids() {
+        // review-2-1 finding 9: the form's MCID 1 is not the page's MCID 1
+        let c = format!("/P <</MCID 0>> BDC {} /Fm1 Do EMC", line(700, "page"));
+        let f = form_xobject(&format!("/Span <</MCID 1>> BDC {} EMC /Artifact BMC {} EMC", line(680, "form"), line(660, "decor")), "");
+        let p = runs_of(&c, "/XObject << /Fm1 6 0 R >>", &[f]);
+        assert_eq!(marked(&p), vec![("pageform".into(), 0, 0), ("decor".into(), ARTIFACT, 0)]);
+        // inside an artifact, the form's MCIDs stay artifacts
+        let c = "/Artifact BMC /Fm1 Do EMC";
+        let f = form_xobject(&format!("/Span <</MCID 1>> BDC {} EMC", line(680, "form")), "");
+        let p = runs_of(c, "/XObject << /Fm1 6 0 R >>", &[f]);
+        assert_eq!(marked(&p), vec![("form".into(), ARTIFACT, 0)]);
+    }
+
+    #[test]
+    fn marks_form_with_its_own_mcids_has_its_own_scope() {
+        let c = format!("/P <</MCID 0>> BDC {} EMC /Fm1 Do", line(700, "page"));
+        let f = form_xobject(&format!("/P <</MCID 0>> BDC {} EMC {}", line(680, "form"), line(660, "loose")), "/StructParents 1");
+        let p = runs_of(&c, "/XObject << /Fm1 6 0 R >>", &[f]);
+        assert_eq!(marked(&p), vec![("page".into(), 0, 0), ("form".into(), 0, 6), ("loose".into(), NO_TAG, 0)]);
+    }
+
+    #[test]
+    fn marks_two_sequences_merged_into_one_run() {
+        let c = "BT /F1 10 Tf 72 700 Td /Span <</MCID 0>> BDC (Hello ) Tj EMC /Span <</MCID 1>> BDC (world) Tj EMC ET";
+        let p = runs_of(c, "", &[]);
+        assert_eq!(p.runs.len(), 1);
+        assert_eq!(marked(&p), vec![("Hello ".into(), 0, 0), ("world".into(), 1, 0)]);
+        // Helvetica "Hello ": H .722, e .556, l .222, l .222, o .556, space .278 = 2.556 em
+        assert!((p.marks[1].x - (72.0 + 25.56)).abs() < 0.01, "{}", p.marks[1].x);
+        assert_eq!(p.marks[1].y, 700.0);
+    }
+
+    // ---- reading order from the structure tree ----
+
+    const TAG_CAT: &str = "/MarkInfo << /Marked true >> /StructTreeRoot 6 0 R";
+
+    /// (auto, geometry, tags) of a one-page file. `extra` starts at object 6,
+    /// the root of the tree.
+    fn orders(catalog: &str, content: &str, resources: &str, extra: &[String]) -> (String, String, String) {
+        let d = Document::from_bytes(make_pdf_cat(catalog, &[(content, "", resources)], extra)).unwrap();
+        let t = |o| d.page_text_with(0, &TextOptions::with_order(o)).unwrap();
+        let geometry = t(Order::Geometry);
+        assert_eq!(d.page_text(0).unwrap(), t(Order::Auto), "the default is auto");
+        assert_eq!(d.extract_text()[0], t(Order::Auto));
+        let all = d.extract_text_with(&TextOptions::with_order(Order::Auto));
+        assert_eq!(all[0], t(Order::Auto));
+        // the parallel path walks the tree while it reads the pages
+        #[cfg(feature = "parallel")]
+        for o in [Order::Auto, Order::Geometry, Order::Tags] {
+            assert_eq!(d.extract_text_parallel_with(2, &TextOptions::with_order(o))[0], t(o));
+        }
+        (t(Order::Auto), geometry, t(Order::Tags))
+    }
+
+    /// A tree root whose kids are block elements on page 4: (role, MCIDs).
+    fn tree(blocks: &[(&str, Vec<u32>)]) -> String {
+        let kids: Vec<String> = blocks.iter().map(|(s, m)| format!("<< /S /{s} /Pg 4 0 R /K [{}] >>", m.iter().map(u32::to_string).collect::<Vec<_>>().join(" "))).collect();
+        format!("<< /Type /StructTreeRoot /K [{}] >>", kids.join(" "))
+    }
+
+    /// One line of 10pt text in sequence `mcid`.
+    fn tl(mcid: u32, x: f32, y: f32, t: &str) -> String {
+        format!("/P <</MCID {mcid}>> BDC BT /F1 10 Tf 1 0 0 1 {x} {y} Tm ({t}) Tj ET EMC ")
+    }
+
+    /// Two columns 9pt apart, `rows` lines each, drawn row by row: left
+    /// lines are MCIDs 0.., right ones `rows`.. . Geometry reads them as rows.
+    fn two_columns(rows: u32) -> (String, Vec<String>, Vec<String>) {
+        let mut c = String::new();
+        let (mut left, mut right) = (Vec::new(), Vec::new());
+        for i in 0..rows {
+            let y = 700.0 - 12.0 * i as f32;
+            let (l, r) = (format!("L{i}xxxxxxxx"), format!("R{i}yyyyyyyy"));
+            c.push_str(&tl(i, 72.0, y, &l));
+            c.push_str(&tl(rows + i, 132.0, y, &r));
+            left.push(l);
+            right.push(r);
+        }
+        (c, left, right)
+    }
+
+    #[test]
+    fn tags_two_columns_drawn_row_by_row() {
+        let (c, left, right) = two_columns(5);
+        let t = tree(&[("P", (0..5).collect()), ("P", (5..10).collect())]);
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[t]);
+        let want = [left.clone(), right.clone()].concat().join("\n");
+        assert_eq!(tags, want);
+        assert_eq!(auto, want);
+        assert!(geometry.starts_with(&format!("{} {}", left[0], right[0])), "{geometry}");
+    }
+
+    #[test]
+    fn tags_one_paragraph_over_two_columns() {
+        let (c, left, right) = two_columns(5);
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[tree(&[("P", (0..10).collect())])]);
+        let want = [left, right].concat().join("\n");
+        assert_eq!((auto.as_str(), tags.as_str()), (want.as_str(), want.as_str()));
+        assert_ne!(geometry, want);
+    }
+
+    #[test]
+    fn tags_link_hoisted_before_its_paragraph() {
+        // Word: the link comes first in the tags, last on the page
+        let c = format!("{}{}", tl(0, 72.0, 700.0, "OMB Circular A-130, available at:"), tl(1, 250.0, 700.0, "https://x.gov/a.pdf"));
+        let t = "<< /Type /StructTreeRoot /K << /S /P /Pg 4 0 R /K [<< /S /Link /K 1 >> 0] >> >>".to_string();
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[t]);
+        assert_eq!(geometry, "OMB Circular A-130, available at: https://x.gov/a.pdf");
+        assert_eq!(auto, geometry);
+        assert_eq!(tags, "https://x.gov/a.pdf\nOMB Circular A-130, available at:");
+    }
+
+    #[test]
+    fn tags_shuffled_one_block_per_line() {
+        let c: String = (0..8).map(|i| tl(i, 72.0, 700.0 - 12.0 * i as f32, &format!("line {i} text"))).collect();
+        let shuffled = [3, 0, 6, 1, 7, 2, 5, 4];
+        let t = tree(&shuffled.iter().map(|&i| ("P", vec![i])).collect::<Vec<_>>());
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[t]);
+        assert_eq!(geometry, (0..8).map(|i| format!("line {i} text")).collect::<Vec<_>>().join("\n"));
+        assert_eq!(auto, geometry);
+        assert_eq!(tags, shuffled.iter().map(|i| format!("line {i} text")).collect::<Vec<_>>().join("\n"));
+    }
+
+    #[test]
+    fn tags_accent_drawn_after_its_letter() {
+        // an accent over the start of the first left line, drawn and tagged
+        // right after it: up and to the left, but the drawing agrees
+        let (mut c, left, right) = two_columns(5);
+        c.push_str(&tl(10, 74.0, 703.0, "^"));
+        let t = tree(&[("P", [0, 10, 1, 2, 3, 4].to_vec()), ("P", (5..10).collect())]);
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[t]);
+        assert_eq!(auto, tags);
+        assert_ne!(auto, geometry);
+        assert!(tags.starts_with(&left[0]) && tags.ends_with(&right[4]), "{tags}");
+    }
+
+    #[test]
+    fn tags_superscript_in_its_own_sequence_stays_on_the_line() {
+        let c = "BT /F1 10 Tf 72 700 Td /Span <</MCID 0>> BDC (E = mc) Tj EMC 4 Ts /F1 7 Tf /Span <</MCID 1>> BDC (2) Tj EMC 0 Ts /F1 10 Tf /Span <</MCID 2>> BDC ( is famous) Tj EMC ET";
+        let (auto, geometry, tags) = orders(TAG_CAT, c, "", &[tree(&[("P", vec![0, 1, 2])])]);
+        assert_eq!(geometry, "E = mc2 is famous");
+        assert_eq!((auto.as_str(), tags.as_str()), ("E = mc2 is famous", "E = mc2 is famous"));
+    }
+
+    #[test]
+    fn tags_header_and_footer_artifacts_go_first_and_last() {
+        let (body, left, right) = two_columns(3);
+        let c = format!("/Artifact BMC BT /F1 9 Tf 1 0 0 1 72 40 Tm (Page 1 of 9) Tj ET EMC {body} /Artifact BMC BT /F1 9 Tf 1 0 0 1 72 760 Tm (Annual Report) Tj ET EMC");
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[tree(&[("P", (0..3).collect()), ("P", (3..6).collect())])]);
+        let want = format!("Annual Report\n{}\nPage 1 of 9", [left, right].concat().join("\n"));
+        assert_eq!((auto.as_str(), tags.as_str()), (want.as_str(), want.as_str()));
+        assert!(geometry.starts_with("Annual Report\n") && geometry.ends_with("\nPage 1 of 9"));
+    }
+
+    #[test]
+    fn tags_untagged_text_over_one_percent_falls_back() {
+        // 200 tagged letters
+        let (c, left, right) = two_columns(10);
+        let t = tree(&[("P", (0..10).collect()), ("P", (10..20).collect())]);
+        let columns = [left, right].concat().join("\n");
+        // 5 letters outside the tree: 2.5%
+        let (auto, geometry, tags) = orders(TAG_CAT, &format!("{c} BT /F1 10 Tf 72 500 Td (abcde) Tj ET"), "", std::slice::from_ref(&t));
+        assert_eq!(auto, geometry);
+        assert_eq!(tags, format!("{columns}\nabcde"));
+        // 1 letter: 0.5%, read in tag order with the loose text after the body
+        let (auto, geometry, tags) = orders(TAG_CAT, &format!("{c} BT /F1 10 Tf 72 500 Td (a) Tj ET"), "", &[t]);
+        assert_eq!(auto, format!("{columns}\na"));
+        assert_eq!(tags, auto);
+        assert_ne!(geometry, auto);
+    }
+
+    #[test]
+    fn tags_tree_without_leaves_on_the_page() {
+        let (c, ..) = two_columns(3);
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &["<< /Type /StructTreeRoot /K << /S /P /Pg 4 0 R >> >>".into()]);
+        assert_eq!((auto.as_str(), tags.as_str()), (geometry.as_str(), geometry.as_str()));
+    }
+
+    #[test]
+    fn tags_table_rows_are_one_line_each() {
+        let c = format!("{}{}{}{}", tl(0, 72.0, 700.0, "A1"), tl(1, 200.0, 700.0, "B1"), tl(2, 72.0, 688.0, "A2"), tl(3, 200.0, 688.0, "B2"));
+        let row = |a: u32, b: u32| format!("<< /S /TR /K [<< /S /TD /K {a} >> << /S /TD /K {b} >>] >>");
+        let t = format!("<< /Type /StructTreeRoot /K << /S /Table /Pg 4 0 R /K [{} {}] >> >>", row(0, 1), row(2, 3));
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[t]);
+        assert_eq!(geometry, "A1 B1\nA2 B2");
+        assert_eq!((auto.as_str(), tags.as_str()), ("A1 B1\nA2 B2", "A1 B1\nA2 B2"));
+    }
+
+    #[test]
+    fn tags_form_xobject_with_its_own_sequences() {
+        let c = format!("{} /Fm1 Do", tl(0, 72.0, 600.0, "page line"));
+        let f = form_xobject(&format!("{}{}", tl(0, 72.0, 700.0, "form a"), tl(1, 72.0, 680.0, "form b")), "/StructParents 1");
+        let mcr = |m: u32| format!("<< /S /P /Pg 4 0 R /K << /Type /MCR /Stm 7 0 R /MCID {m} >> >>");
+        let t = format!("<< /Type /StructTreeRoot /K [<< /S /P /Pg 4 0 R /K 0 >> {} {}] >>", mcr(0), mcr(1));
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "/XObject << /Fm1 7 0 R >>", &[t, f]);
+        assert_eq!(geometry, "form a\nform b\npage line");
+        assert_eq!((auto.as_str(), tags.as_str()), ("page line\nform a\nform b", "page line\nform a\nform b"));
+    }
+
+    #[test]
+    fn tags_suspects_true_is_not_trusted() {
+        let (c, left, right) = two_columns(5);
+        let t = tree(&[("P", (0..5).collect()), ("P", (5..10).collect())]);
+        let (auto, geometry, tags) = orders("/MarkInfo << /Marked true /Suspects true >> /StructTreeRoot 6 0 R", &c, "", &[t]);
+        assert_eq!(auto, geometry);
+        assert_eq!(tags, [left, right].concat().join("\n"));
+    }
+
+    #[test]
+    fn tags_untagged_file_reads_the_same_in_every_order() {
+        let c = body(72.0, 700.0, "B", 4);
+        let (auto, geometry, tags) = orders("", &c, "", &[]);
+        assert_eq!((auto.as_str(), tags.as_str()), (geometry.as_str(), geometry.as_str()));
+    }
+
+    #[test]
+    fn tags_form_painted_inside_an_mcid_stays_with_it() {
+        // review-2-1 finding 9 (form_in_mcid.pdf): tree order 0, 2, 1
+        let f = form_xobject(&format!("/Span <</MCID 1>> BDC {} EMC", line(680, "text of the form in the first block")), "");
+        let c = format!(
+            "{}/P <</MCID 0>> BDC /Fm1 Do EMC {}{}",
+            tl(0, 72.0, 700.0, "First block starts here"),
+            tl(2, 72.0, 660.0, "Second block of the page"),
+            tl(1, 72.0, 640.0, "Third block of the page")
+        );
+        let t = tree(&[("P", vec![0]), ("P", vec![2]), ("P", vec![1])]);
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "/XObject << /Fm1 7 0 R >>", &[t, f]);
+        let want = "First block starts here\ntext of the form in the first block\nSecond block of the page\nThird block of the page";
+        assert_eq!(geometry, want);
+        assert_eq!((auto.as_str(), tags.as_str()), (want, want));
+    }
+
+    /// Lines of one or two characters: what a word cut into pieces looks like.
+    fn short_lines(s: &str) -> usize {
+        s.lines().filter(|l| (1..=2).contains(&l.trim().chars().count())).count()
+    }
+
+    // review-2-1 finding 1: text that isn't upright, in tag order
+
+    #[test]
+    fn tags_turned_lines_one_block_each() {
+        let c: String = ["rotated first line", "rotated second line", "rotated third line"]
+            .iter()
+            .enumerate()
+            .map(|(i, t)| format!("/P <</MCID {i}>> BDC BT /F1 10 Tf 0 1 -1 0 {} 72 Tm ({t}) Tj ET EMC\n", 100 + 14 * i))
+            .collect();
+        let d = Document::from_bytes(make_pdf_cat(TAG_CAT, &[(&c, "/Rotate 90", "")], &[tree(&[("P", vec![0]), ("P", vec![1]), ("P", vec![2])])])).unwrap();
+        let t = |o| d.page_text_with(0, &TextOptions::with_order(o)).unwrap();
+        assert_eq!(t(Order::Geometry).lines().count(), 3, "{}", t(Order::Geometry));
+        assert_eq!(t(Order::Auto), t(Order::Geometry));
+        assert_eq!(t(Order::Tags).lines().count(), 3, "{}", t(Order::Tags));
+    }
+
+    #[test]
+    fn tags_turned_kerned_lines_stay_whole() {
+        let c = "/P <</MCID 0>> BDC BT /F1 10 Tf 0 1 -1 0 100 72 Tm [(rota) -80 (ted fi) 60 (rst li) -90 (ne)] TJ ET EMC\n\
+                 /P <</MCID 1>> BDC BT /F1 10 Tf 0 1 -1 0 114 72 Tm [(sec) -80 (ond li) 70 (ne)] TJ ET EMC\n";
+        let d = Document::from_bytes(make_pdf_cat(TAG_CAT, &[(c, "/Rotate 90", "")], &[tree(&[("P", vec![0]), ("P", vec![1])])])).unwrap();
+        let t = |o| d.page_text_with(0, &TextOptions::with_order(o)).unwrap();
+        let geometry = t(Order::Geometry);
+        assert_eq!(geometry.lines().count(), 2, "{geometry}");
+        assert_eq!(t(Order::Auto), geometry);
+        assert_eq!(t(Order::Tags), geometry);
+    }
+
+    #[test]
+    fn tags_turned_heads_in_an_upright_page() {
+        // a table whose column heads run up the page (NIST SP 800-63B, Table 10-1)
+        let mut c = String::new();
+        let heads = ["Memorized secrets", "Look-up Secrets", "Out of Band"];
+        for (i, h) in heads.iter().enumerate() {
+            c.push_str(&format!("/TH <</MCID {i}>> BDC BT /F1 10 Tf 0 1 -1 0 {} 600 Tm [({}) -60 ({})] TJ ET EMC\n", 200 + 40 * i, &h[..4], &h[4..]));
+        }
+        let mut body = Vec::new();
+        for i in 0..20u32 {
+            let t = format!("Body line {i} of the page with enough letters to count");
+            c.push_str(&tl(3 + i, 72.0, 560.0 - 12.0 * i as f32, &t));
+            body.push(t);
+        }
+        let t = tree(&[("TH", vec![0]), ("TH", vec![1]), ("TH", vec![2]), ("P", (3..23).collect())]);
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[t]);
+        for h in heads {
+            assert!(geometry.contains(h), "{geometry}");
+            assert!(auto.contains(h), "{auto}");
+            assert!(tags.contains(h), "{tags}");
+        }
+        assert_eq!(short_lines(&auto), 0, "{auto}");
+        assert_eq!(short_lines(&tags), 0, "{tags}");
+    }
+
+    #[test]
+    fn tags_vertical_font_kerned_line_stays_whole() {
+        // Identity-V: two vertical lines, each drawn with a kerned TJ array in a
+        // form (the page's resources can only name F1), right line first
+        let font = "<< /Type /Font /Subtype /Type0 /BaseFont /Vert /Encoding /Identity-V /DescendantFonts [7 0 R] /ToUnicode 8 0 R >>";
+        let cid = "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Vert /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 >>";
+        let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /U def 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfrange <0041> <005A> <0041> endbfrange endcmap CMapName currentdict /CMap defineresource pop end end";
+        let cmap = format!("<< /Length {} >>\nstream\n{cmap}\nendstream", cmap.len());
+        let form = |c: &str| format!("<< /Type /XObject /Subtype /Form /BBox [0 0 612 792] /Resources << /Font << /F2 9 0 R >> >> /Length {} >>\nstream\n{c}\nendstream", c.len());
+        let f0 = form("BT /F2 10 Tf 1 0 0 1 300 700 Tm [<00410042> 50 <00430044> -40 <0045>] TJ ET");
+        let f1 = form("BT /F2 10 Tf 1 0 0 1 280 700 Tm [<0046> 30 <00470048>] TJ ET");
+        let c = "/P <</MCID 0>> BDC /Fm0 Do EMC /P <</MCID 1>> BDC /Fm1 Do EMC";
+        let t = tree(&[("P", vec![0]), ("P", vec![1])]);
+        let (auto, geometry, tags) = orders(TAG_CAT, c, "/XObject << /Fm0 10 0 R /Fm1 11 0 R >>", &[t, cid.into(), cmap, font.into(), f0, f1]);
+        assert!(geometry.contains("ABCDE") && geometry.contains("FGH"), "{geometry}");
+        for s in [&auto, &tags] {
+            assert!(s.contains("ABCDE") && s.contains("FGH"), "{s}");
+            assert_eq!(short_lines(s), 0, "{s}");
+        }
+    }
+
+    // review-2-1 finding 2: drawing order inside a block followed blind
+
+    #[test]
+    fn tags_one_sequence_drawn_shuffled() {
+        let order = [3, 0, 6, 1, 7, 2, 5, 4];
+        let body: String = order.iter().map(|i| format!("BT /F1 10 Tf 1 0 0 1 72 {} Tm (line {i} text) Tj ET\n", 700 - 12 * i)).collect();
+        let c = format!("/P <</MCID 0>> BDC\n{body}EMC\n");
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[tree(&[("P", vec![0])])]);
+        assert_eq!(geometry, (0..8).map(|i| format!("line {i} text")).collect::<Vec<_>>().join("\n"));
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_one_block_drawn_shuffled() {
+        let order = [3u32, 0, 6, 1, 7, 2, 5, 4];
+        let c: String = order.iter().enumerate().map(|(k, &i)| tl(k as u32, 72.0, 700.0 - 12.0 * i as f32, &format!("line {i} text"))).collect();
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[tree(&[("P", (0..8).collect())])]);
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_one_sequence_two_columns_drawn_row_by_row() {
+        let mut c = "/Sect <</MCID 0>> BDC\n".to_string();
+        for i in 0..12 {
+            let y = 700 - 12 * i;
+            c.push_str(&format!("BT /F1 10 Tf 1 0 0 1 72 {y} Tm (Left column line {i} of the text) Tj ET BT /F1 10 Tf 1 0 0 1 330 {y} Tm (Right column line {i} of the text) Tj ET\n"));
+        }
+        c.push_str("EMC\n");
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[tree(&[("P", vec![0])])]);
+        assert!(geometry.starts_with("Left column line 0 of the text\nLeft column line 1"), "{geometry}");
+        // a known limit (review-2-3 finding 2): a gap along a line doesn't
+        // flag a block, so the drawing order is kept, row by row. No page of
+        // the corpus has this shape; code with a comment on each line does.
+        assert!(auto.starts_with("Left column line 0 of the text Right column line 0 of the text\n"), "{auto}");
+        assert_eq!(auto, tags);
+    }
+
+    #[test]
+    fn tags_row_drawn_right_first() {
+        let mut c = String::new();
+        for i in 0..6u32 {
+            let y = 700.0 - 14.0 * i as f32;
+            c.push_str(&format!("/P <</MCID {i}>> BDC BT /F1 10 Tf 1 0 0 1 400 {y} Tm (100.00) Tj ET BT /F1 10 Tf 1 0 0 1 72 {y} Tm (Item number {i}) Tj ET EMC\n"));
+        }
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[tree(&(0..6).map(|i| ("P", vec![i])).collect::<Vec<_>>())]);
+        assert!(geometry.starts_with("Item number 0 100.00\n"), "{geometry}");
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_words_drawn_right_to_left() {
+        let mut c = String::new();
+        for i in 0..3 {
+            let y = 700 - 14 * i;
+            c.push_str(&format!("/P <</MCID {i}>> BDC BT /F1 10 Tf 1 0 0 1 300 {y} Tm (w{i}a) Tj 1 0 0 1 250 {y} Tm (w{i}b) Tj 1 0 0 1 200 {y} Tm (w{i}c) Tj ET EMC\n"));
+        }
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[tree(&[("P", vec![0]), ("P", vec![1]), ("P", vec![2])])]);
+        assert_eq!(geometry.lines().count(), 3, "{geometry}");
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_spans_drawn_right_to_left() {
+        let mut c = String::new();
+        let mut t = Vec::new();
+        for i in 0..3u32 {
+            let y = 700 - 14 * i;
+            for (k, x) in [300, 250, 200].iter().enumerate() {
+                let m = 3 * i + k as u32;
+                c.push_str(&format!("/Span <</MCID {m}>> BDC BT /F1 10 Tf 1 0 0 1 {x} {y} Tm (w{i}{k}) Tj ET EMC\n"));
+            }
+            t.push(("P", vec![3 * i, 3 * i + 1, 3 * i + 2]));
+        }
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[tree(&t)]);
+        assert_eq!(geometry.lines().count(), 3, "{geometry}");
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_formula_drawn_by_font_keeps_its_line() {
+        // the letters of a line, then its accents and signs: drawn by font, not in reading order
+        let mut c = String::new();
+        let mut want = Vec::new();
+        for i in 0..4u32 {
+            let y = 700.0 - 14.0 * i as f32;
+            c.push_str(&format!("/P <</MCID {i}>> BDC BT /F1 10 Tf 1 0 0 1 72 {y} Tm (let l) Tj 1 0 0 1 110 {y} Tm (Lum) Tj ET BT /F1 10 Tf 1 0 0 1 98 {y} Tm (=) Tj 1 0 0 1 128 {y} Tm (\\(C\\)) Tj ET EMC\n"));
+            want.push("let l = Lum(C)");
+        }
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[tree(&(0..4).map(|i| ("P", vec![i])).collect::<Vec<_>>())]);
+        assert_eq!(geometry, want.join("\n"));
+        assert_eq!(auto, geometry);
+    }
+
+    // review-2-2 finding 1: a flagged block is read as geometry reads the whole page
+
+    /// Full-width paragraphs around an algorithm of `n` rows, each a numbered
+    /// statement at x=90 and a comment, drawn row by row. The comments start
+    /// at x=330 or, `ragged`, where their statement ends plus a gutter, so no
+    /// gap runs down the block (FIPS 203). With `one_block` the rows are one
+    /// P (MCID 1), else one P per row.
+    fn algorithm(n: u32, one_block: bool, ragged: bool) -> (String, String, Vec<String>) {
+        let para = |mcid: u32, y: f32, stem: &str| -> String {
+            let lines: String = (0..4).map(|i| format!("BT /F1 10 Tf 1 0 0 1 72 {} Tm ({stem} line {i} runs across the whole width of the page and goes on and on until it reaches the right margin) Tj ET\n", y - 12.0 * i as f32)).collect();
+            format!("/P <</MCID {mcid}>> BDC\n{lines}EMC\n")
+        };
+        let mut c = para(0, 720.0, "Intro");
+        let mut rows = Vec::new();
+        let mut kids = vec![("P", vec![0])];
+        if one_block {
+            c.push_str("/P <</MCID 1>> BDC\n");
+            kids.push(("P", vec![1]));
+        }
+        for i in 0..n {
+            let y = 650.0 - 13.0 * i as f32;
+            // ragged: short and long statements in turn, each comment set off
+            // from its own statement by more than the gutter, so the long
+            // statements run past where the short ones' comments start
+            let (s, x, k) = if !ragged {
+                (format!("{}: value{i} = compute alpha{i} beta{i}", i + 1), 330, format!("> comment about step {} of the algorithm", i + 1))
+            } else if i % 2 == 0 {
+                (format!("{}: v{i} = f(a{i})", i + 1), 260, format!("> comment about step {}", i + 1))
+            } else {
+                (format!("{}: v{i} = compute the long expression alpha{i} plus beta{i}", i + 1), 450, format!("> note {}", i + 1))
+            };
+            let row = format!("BT /F1 10 Tf 1 0 0 1 90 {y} Tm ({s}) Tj ET BT /F1 10 Tf 1 0 0 1 {x} {y} Tm ({k}) Tj ET\n");
+            if one_block {
+                c.push_str(&row);
+            } else {
+                c.push_str(&format!("/P <</MCID {}>> BDC\n{row}EMC\n", 1 + i));
+                kids.push(("P", vec![1 + i]));
+            }
+            rows.push(format!("{s} {k}"));
+        }
+        if one_block {
+            c.push_str("EMC\n");
+        }
+        let last = if one_block { 2 } else { 1 + n };
+        c.push_str(&para(last, 650.0 - 13.0 * n as f32 - 20.0, "Outro"));
+        kids.push(("P", vec![last]));
+        (c, tree(&kids), rows)
+    }
+
+    #[test]
+    fn tags_algorithm_in_one_block_keeps_each_comment_on_its_row() {
+        // laid out alone the block looked like two columns (statements, then
+        // comments) where the page reads rows
+        let (c, t, rows) = algorithm(10, true, true);
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[t]);
+        for r in &rows {
+            assert!(geometry.contains(&format!("{r}\n")), "{geometry}");
+            assert!(auto.contains(&format!("{r}\n")), "{auto}");
+        }
+    }
+
+    #[test]
+    fn tags_algorithm_rows_flagged_together_keep_their_comments() {
+        // FIPS 203 p. 38, steps 17 to 19: a few rows tagged as one block, whose
+        // comments line up by chance (a gutter flags the block), among rows
+        // whose statements cross that gutter. Laid out alone, the block was
+        // two columns; the page around it reads rows.
+        let mut c = String::new();
+        let mut kids = Vec::new();
+        let mut rows = Vec::new();
+        for i in 0..10u32 {
+            let y = 700.0 - 13.0 * i as f32;
+            let (s, x, k) = if (5..8).contains(&i) {
+                (format!("{}: w{i} = SamplePoly(PRF(s{i}, N))", i + 1), 330, format!("> run the transform {} times, one per coordinate", i + 1))
+            } else if i < 4 && i % 2 == 0 {
+                (format!("{}: v{i} = f(a{i})", i + 1), 260, format!("> comment about step {}", i + 1))
+            } else {
+                (format!("{}: v{i} = compute the long expression alpha{i} plus beta{i}", i + 1), 450, format!("> note {}", i + 1))
+            };
+            let row = format!("BT /F1 10 Tf 1 0 0 1 90 {y} Tm ({s}) Tj ET BT /F1 10 Tf 1 0 0 1 {x} {y} Tm ({k}) Tj ET\n");
+            let mcid = if i < 5 { i } else if i < 8 { 5 } else { i - 2 };
+            c.push_str(&format!("/P <</MCID {mcid}>> BDC\n{row}EMC\n"));
+            if kids.last().is_none_or(|(_, m): &(&str, Vec<u32>)| m[0] != mcid) {
+                kids.push(("P", vec![mcid]));
+            }
+            rows.push(format!("{s} {k}"));
+        }
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[tree(&kids)]);
+        for r in &rows {
+            assert!(geometry.contains(r.as_str()), "{geometry}");
+            assert!(auto.contains(r.as_str()), "{auto}");
+        }
+    }
+
+    #[test]
+    fn tags_artifact_line_up_the_margin_stays_whole() {
+        // review-2-2 finding 3 (SP 800-63-3 p. 40): a notice printed up the
+        // left margin, as an artifact, on a page whose body starts low. Its
+        // pieces were split at the top body baseline, half before the body.
+        // two runs up the page: the first starts below the top body line, the second above it
+        let note = "/Artifact BMC BT /F1 8 Tf 0 1 -1 0 30 300 Tm (This publication is available free of charge from:) Tj 0 1 -1 0 30 492 Tm (https://doi.org/10.6028/NIST.SP.800-63-3) Tj ET EMC\n";
+        let body: String = (0..6).map(|i| tl(i, 72.0, 480.0 - 12.0 * i as f32, &format!("Body line {i} of the page"))).collect();
+        let c = format!("{note}{body}");
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[tree(&[("P", (0..6).collect())])]);
+        let whole = "This publication is available free of charge from: https://doi.org/10.6028/NIST.SP.800-63-3";
+        assert!(geometry.contains(whole), "{geometry}");
+        assert!(auto.contains(whole), "{auto}");
+        assert!(tags.contains(whole), "{tags}");
+        assert!(auto.starts_with("Body line 0"), "{auto}");
+    }
+
+    // review-2-2 finding 4: a block that sits inside a printed line of a block after it
+
+    #[test]
+    fn tags_block_inside_the_line_of_the_next_block() {
+        // FIPS 203 p. 38: "∈ B384" tagged before "Output: encryption key ek ."
+        let c = format!(
+            "{}{}{}{}",
+            tl(0, 72.0, 720.0, "Algorithm 13 generates a key pair from the seed"),
+            tl(1, 200.0, 700.0, "in B384k"),
+            tl(2, 72.0, 700.0, "Output: encryption key ek"),
+            tl(2, 250.0, 700.0, ".")
+        );
+        let t = format!("<< /Type /StructTreeRoot /K [{}] >>", ["<< /S /P /Pg 4 0 R /K 0 >>", "<< /S /Formula /Pg 4 0 R /K 1 >>", "<< /S /P /Pg 4 0 R /K 2 >>"].join(" "));
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[t]);
+        assert_eq!(geometry, "Algorithm 13 generates a key pair from the seed\nOutput: encryption key ek in B384k .");
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_long_line_of_blocks_going_back_is_not_quadratic() {
+        // review-2-3 finding 4 (back_N.pdf): blocks of one word on one
+        // baseline, each starting 30 points left of the one before, all joined
+        // into one group. Looking for the start of the line again for every
+        // block was quadratic: 128,000 blocks took 8 s in a release build.
+        let n = 80_000u32;
+        let c: String = (0..n).map(|i| tl(i, 1_000_000.0 - 30.0 * i as f32, 700.0, "abcdefgh")).collect();
+        let t = tree(&(0..n).map(|i| ("P", vec![i])).collect::<Vec<_>>());
+        let d = Document::from_bytes(make_pdf_cat(TAG_CAT, &[(&c, "", "")], &[t])).unwrap();
+        d.struct_tree();
+        let started = std::time::Instant::now();
+        let auto = d.page_text_with(0, &TextOptions::with_order(Order::Auto)).unwrap();
+        let took = started.elapsed();
+        assert_eq!(auto.matches("abcdefgh").count(), n as usize);
+        // linear here is under a second unoptimized, quadratic about half a minute
+        assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+    }
+
+    #[test]
+    fn tags_link_two_blocks_ahead_of_its_sentence() {
+        // CSWP 29 p. 11: "Fig. 3" tagged before a paragraph and the sentence it sits in
+        let mut c = tl(0, 166.0, 600.0, "Fig. 3");
+        let mut kids = vec!["<< /S /Link /Pg 4 0 R /K 0 >>".to_string()];
+        let mut want = Vec::new();
+        for i in 0..4u32 {
+            let l = format!("Paragraph line {i} above the sentence with the figure");
+            c.push_str(&tl(1, 72.0, 660.0 - 12.0 * i as f32, &l));
+            want.push(l);
+        }
+        kids.push("<< /S /P /Pg 4 0 R /K 1 >>".into());
+        c.push_str(&tl(2, 72.0, 600.0, "The steps shown in"));
+        c.push_str(&tl(2, 196.0, 600.0, "and summarized below illustrate the flow"));
+        kids.push("<< /S /P /Pg 4 0 R /K 2 >>".into());
+        want.push("The steps shown in Fig. 3 and summarized below illustrate the flow".into());
+        let t = format!("<< /Type /StructTreeRoot /K [{}] >>", kids.join(" "));
+        let (auto, geometry, _) = orders(TAG_CAT, &c, "", &[t]);
+        assert_eq!(geometry, want.join("\n"));
+        assert_eq!(auto, geometry);
+    }
+
+    #[test]
+    fn tags_table_number_left_of_its_title_stays() {
+        // a block wholly left of the next block's line is a reading of its own
+        let c = format!("{}{}{}", tl(0, 72.0, 700.0, "Table 1-2."), tl(1, 140.0, 700.0, "Who must file a return"), tl(2, 72.0, 680.0, "Body text under the table title"));
+        let (auto, _, tags) = orders(TAG_CAT, &c, "", &[tree(&[("Caption", vec![1]), ("Lbl", vec![0]), ("P", vec![2])])]);
+        assert_eq!(auto, tags);
+    }
+
+    /// A page of a corpus file in two orders, after
+    /// `uv run --project bench bench/fetch.py --set reading-order`.
+    fn corpus_page(name: &str, page: usize) -> (String, String) {
+        let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/corpus/download").join(name);
+        let d = Document::open(&f).expect("bench/corpus/download");
+        let t = |o| d.page_text_with(page - 1, &TextOptions::with_order(o)).unwrap();
+        (t(Order::Auto), t(Order::Geometry))
+    }
+
+    #[test]
+    #[ignore = "needs bench/corpus/download"]
+    fn corpus_fips203_comments_stay_on_their_rows() {
+        // review-2-2 finding 1: lines that start with the comment sign are a
+        // comment torn off its statement (geometry has none on these pages)
+        for page in [32, 35, 36, 38, 39] {
+            let (auto, geometry) = corpus_page("NIST.FIPS.203.pdf", page);
+            let torn = |s: &str| s.lines().filter(|l| l.trim_start().starts_with('\u{25b7}')).count();
+            assert_eq!(torn(&auto), torn(&geometry), "p. {page}:\n{auto}");
+        }
+        let (auto, _) = corpus_page("NIST.FIPS.203.pdf", 38);
+        assert!(auto.contains("18: 𝐭̂ ← 𝐀̂ ∘ 𝐬̂ +𝐞̂ ▷ noisy linear system in NTT domain"), "{auto}");
+    }
+
+    #[test]
+    #[ignore = "needs bench/corpus/download"]
+    fn corpus_pdf32000_code_comments_stay_on_their_lines() {
+        // review-2-3 finding 2: a line that starts with the comment sign is a
+        // comment torn off its code line; the tags keep them on their lines
+        let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench/corpus/download/PDF32000_2008.pdf");
+        let d = Document::open(&f).expect("bench/corpus/download");
+        let torn = |s: &str| s.lines().filter(|l| l.trim_start().starts_with('%')).count();
+        for page in [186, 188, 580] {
+            let t = |o| d.page_text_with(page - 1, &TextOptions::with_order(o)).unwrap();
+            let (auto, tags) = (t(Order::Auto), t(Order::Tags));
+            assert!(torn(&auto) <= torn(&tags), "p. {page}:\n{auto}");
+        }
+        // p. 598 draws the statements of a block, then its comments: the
+        // block is out of drawing order and read as the whole page reads it,
+        // statements then comments (a known limit), as geometry does
+        let t = |o| d.page_text_with(597, &TextOptions::with_order(o)).unwrap();
+        assert!(torn(&t(Order::Auto)) <= torn(&t(Order::Geometry)));
+        let auto = d.page_text_with(579, &TextOptions::with_order(Order::Auto)).unwrap();
+        assert!(auto.contains("/ParentTree 400 0 R % Number tree for parent elements"), "{auto}");
+    }
+
+    #[test]
+    #[ignore = "needs bench/corpus/download"]
+    fn corpus_sp800_63_3_margin_notice_stays_whole() {
+        // review-2-2 finding 3: cut after "N", "https://doi" and "from" before
+        for page in [40, 43, 45] {
+            let (auto, geometry) = corpus_page("NIST.SP.800-63-3.pdf", page);
+            let notice = "This publication is available free of charge from: https://doi.org/10.6028/NIST.SP.800-63-3";
+            assert!(geometry.contains(notice), "p. {page}:\n{geometry}");
+            assert!(auto.contains(notice), "p. {page}:\n{auto}");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs bench/corpus/download"]
+    fn corpus_blocks_inside_a_line_of_a_later_block() {
+        // review-2-2 finding 4
+        let (auto, _) = corpus_page("NIST.CSWP.29.pdf", 11);
+        assert!(auto.contains("The steps shown in Fig. 3 and summarized below"), "{auto}");
+        let (auto, _) = corpus_page("NIST.FIPS.203.pdf", 38);
+        assert!(auto.contains("Output: decryption key dkPKE ∈ 𝔹384𝑘 ."), "{auto}");
+        let (auto, _) = corpus_page("NIST.FIPS.203.pdf", 40);
+        assert!(auto.contains("Input: decryption key dkPKE ∈ 𝔹384𝑘 ."), "{auto}");
+    }
+
+    #[test]
+    fn tags_algorithm_in_one_block_keeps_its_rows() {
+        // algo_block_10.pdf: comments in a straight column. Geometry reads two
+        // columns (statements, then comments); the tags and auto read rows
+        // (review-2-3 finding 2).
+        let (c, t, rows) = algorithm(10, true, false);
+        let (auto, geometry, tags) = orders(TAG_CAT, &c, "", &[t]);
+        assert!(!geometry.contains(&format!("{}\n", rows[0])), "{geometry}");
+        for r in &rows {
+            assert!(auto.contains(&format!("{r}\n")), "{auto}");
+        }
+        assert_eq!(auto, tags);
+    }
+
+    #[test]
+    fn tags_algorithm_one_block_per_row() {
+        for ragged in [false, true] {
+            let (c, t, rows) = algorithm(10, false, ragged);
+            let (auto, _, tags) = orders(TAG_CAT, &c, "", &[t]);
+            for s in [&auto, &tags] {
+                for r in &rows {
+                    assert!(s.contains(&format!("{r}\n")), "{s}");
+                }
+            }
+        }
+    }
+
+    /// A page kept in an object stream whose index gives the object after it
+    /// offset `next` (review-2-2 finding 6, objstm_bad_next_offset.pdf). No
+    /// usable cross-reference table: the file is read by scanning.
+    fn page_in_object_stream(next: Option<usize>) -> Vec<u8> {
+        let content = b"BT /F1 12 Tf 72 700 Td (hello from a page kept in an object stream) Tj ET";
+        let page = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 5 0 R /Resources << /Font << /F1 3 0 R >> >> >>";
+        let head = format!("4 0 7 {} ", next.unwrap_or(page.len() + 1));
+        let mut body = head.clone().into_bytes();
+        body.extend_from_slice(page);
+        body.extend_from_slice(b" << /Producer (x) >>");
+        let objs: Vec<Vec<u8>> = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Count 1 /Kids [4 0 R] >>".to_vec(),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>".to_vec(),
+            [format!("<< /Length {} >>\nstream\n", content.len()).into_bytes(), content.to_vec(), b"\nendstream".to_vec()].concat(),
+            [format!("<< /Type /ObjStm /N 2 /First {} /Length {} >>\nstream\n", head.len(), body.len()).into_bytes(), body, b"\nendstream".to_vec()].concat(),
+        ];
+        let mut out = b"%PDF-1.7\n".to_vec();
+        for (n, o) in [1, 2, 3, 5, 6].iter().zip(objs) {
+            out.extend_from_slice(format!("{n} 0 obj\n").as_bytes());
+            out.extend_from_slice(&o);
+            out.extend_from_slice(b"\nendobj\n");
+        }
+        out.extend_from_slice(b"trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n999999\n%%EOF\n");
+        out
+    }
+
+    #[test]
+    fn object_stream_with_a_too_small_next_offset_still_reads() {
+        for next in [None, Some(12)] {
+            let d = Document::from_bytes(page_in_object_stream(next)).unwrap();
+            for o in [Order::Auto, Order::Geometry, Order::Tags] {
+                assert_eq!(d.page_text_with(0, &TextOptions::with_order(o)).unwrap(), "hello from a page kept in an object stream", "{next:?} {o:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn order_names_round_trip() {
+        for o in [Order::Auto, Order::Geometry, Order::Tags] {
+            assert_eq!(o.name().parse::<Order>(), Ok(o));
+        }
+        assert!("columns".parse::<Order>().is_err());
+        assert_eq!(TextOptions::default().order, Order::Auto);
+    }
+
+    #[test]
+    fn marks_do_not_change_the_text() {
+        let tagged = format!("/P <</MCID 0>> BDC {} EMC /Artifact BMC {} EMC", line(700, "body"), line(40, "footer"));
+        let plain = format!("{} {}", line(700, "body"), line(40, "footer"));
+        assert_eq!(page_text(&tagged), page_text(&plain));
     }
 }

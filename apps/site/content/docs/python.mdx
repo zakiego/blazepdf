@@ -29,22 +29,29 @@ Opens a document and detects its format from the content.
 | `page_count` | `int` | Number of pages. `len(doc)` gives the same number. |
 | `is_encrypted` | `bool` | `True` when the file was encrypted and opened with the password |
 | `was_recovered` | `bool` | `True` when the file was damaged and prasasti rebuilt its structure |
+| `is_tagged` | `bool` | `True` when the file is a tagged PDF whose tags prasasti can read |
 | `metadata` | `dict[str, str]` | PDF document info (`Title`, `Author`, ...). For a text file, `{"Encoding": "Utf8"}` and so on. |
 
 | Method | Returns | What it does |
 |---|---|---|
-| `extract_text(threads=1)` | `list[str]` | The text of every page, in reading order |
-| `text(threads=1)` | `str` | Every page joined by a form feed (`\f`) |
-| `page_text(index)` | `str` | The text of one page, counting from 0 |
+| `extract_text(threads=1, order="auto")` | `list[str]` | The text of every page, in reading order |
+| `text(threads=1, order="auto")` | `str` | Every page joined by a form feed (`\f`) |
+| `page_text(index, order="auto")` | `str` | The text of one page, counting from 0 |
 
 `threads=0` uses every core. Any other number uses that many threads.
+
+`order` picks how a page is put in [reading order](/docs/reading-order#tagged-pdfs): `"auto"` follows the tags of a tagged PDF on pages where they can be trusted and the position of the text elsewhere, `"geometry"` uses the position of the text only, and `"tags"` follows the tags on every page that has them.
+
+```python
+doc.extract_text(order="geometry")  # the output of versions before tag order
+```
 
 ## Functions
 
 For a quick one-off, these open the file, do one thing and close it.
 
 ```python
-text = prasasti.extract_text("report.pdf", password=None, threads=1)  # str, pages joined by \f
+text = prasasti.extract_text("report.pdf", password=None, threads=1, order="auto")  # str, pages joined by \f
 pages = prasasti.page_count("report.pdf", password=None)              # int
 print(prasasti.__version__)                                          # "0.1.1"
 ```
@@ -68,7 +75,7 @@ async def read(path):
 | Exception | When |
 |---|---|
 | `OSError` | The file can't be read |
-| `ValueError` | The file can't be parsed, the password is wrong, or the format isn't supported |
+| `ValueError` | The file can't be parsed, the password is wrong, the format isn't supported, or `order` isn't `"auto"`, `"geometry"` or `"tags"` |
 | `IndexError` | `page_text` got a page number past the last page |
 | `TypeError` | `source` is neither a path nor bytes |
 

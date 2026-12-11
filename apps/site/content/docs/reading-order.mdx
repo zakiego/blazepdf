@@ -3,12 +3,34 @@ title: Reading order
 description: How prasasti puts the text of a PDF page back in the order a person reads it.
 ---
 
-A PDF doesn't store text in reading order. It stores drawing commands: put these letters at this spot, then those letters at that spot. The order of the commands is whatever the program that made the file chose. prasasti ignores that order and rebuilds it from where the text sits on the page.
+A PDF doesn't store text in reading order. It stores drawing commands: put these letters at this spot, then those letters at that spot. The order of the commands is whatever the program that made the file chose. prasasti ignores that order and rebuilds it from where the text sits on the page, unless the file is tagged and its tags can be trusted.
 
 ```python
 doc = prasasti.Document("two-column-paper.pdf")
 print(doc.page_text(0))   # the left column, then the right
 ```
+
+## Tagged PDFs
+
+Some files also store the order their author meant. A tagged PDF has a structure tree: a list of headings, paragraphs, list items and table cells in reading order, each pointing at the text it holds on the page. Accessible documents, such as many government forms and reports, are tagged.
+
+On a tagged file prasasti checks the tags of each page before it uses them. It follows them when they cover the text of the page and don't contradict where, and in what order, the text is drawn. On any other page it falls back to the position of the text, as below. The choice is made page by page, so one bad page doesn't cost the rest of the file its tags.
+
+Text the tags leave out, such as a running header, a footer or a page number marked as page furniture, doesn't land inside a paragraph. What sits above the tagged text comes first, the rest comes last.
+
+You choose with `order`:
+
+| `order` | What it does |
+|---|---|
+| `auto` | The default. The tags on pages where they can be trusted, the position of the text elsewhere. |
+| `geometry` | The position of the text only. The tags are never read. |
+| `tags` | The tags on every page that has them, whatever they look like. |
+
+```python
+doc.page_text(0, order="geometry")
+```
+
+The same option is on the [command line](/docs/cli) (`--order`), in [Node.js](/docs/node) and in [Rust](/docs/rust#reading-order). `is_tagged` tells you whether a file has tags prasasti can read.
 
 ## Lines
 
@@ -50,6 +72,23 @@ The text layer of a scanned page is rarely straight. When the text is drawn at a
 
 ## Limits
 
+Tags are followed only as far as they can be checked:
+
+- Tags that put two blocks in the wrong order once or twice on a page, such as a right column tagged before the left one, pass the check, since a figure or a table placed where the text mentions it looks the same.
+- Replacement text stored with the tags, for a formula or an abbreviation, isn't used, and neither is the description of a figure. The text drawn on the page is.
+- Inside a block, the order the text is drawn in is checked too. A block whose text is turned or vertical, drawn right to left, or drawn out of order, such as a formula drawn one font at a time, is read by position, and so is a printed line the tags cut in two with the second part first. The blocks around it still follow the tags.
+- A block drawn out of order is read the way the whole page reads by position. Code drawn as all its statements, then all its comments, comes out that way too: the statements, then the comments.
+- A wide gap along a line doesn't count against the tags, since code with a comment on each line and the cells of a row are drawn that way. So two columns drawn row by row inside one tagged sequence come out row by row, across both columns.
+- The order between blocks of turned or vertical text isn't checked, so wrong tags there are followed.
+- A block tagged before the line it is printed in, such as a link or a formula, is read with that line when the line is within the next three blocks. One tagged further ahead still comes out before its line.
+
+Where the tags are followed, some pages read worse than by position, because the tags say so:
+
+- A table cell of several lines is read cell by cell, so the lines of one row no longer share a line of the output.
+- A footnote, a figure or a table title comes out where the tags put it, which can be in the middle of the sentence that cites it, or after the table it belongs to.
+- An algorithm whose step numbers are tagged apart from the steps comes out as all the numbers, then all the steps.
+- Accents of a formula tagged apart from its letters can come out on a line of their own under it.
+
 Some layouts can't be told apart from the position of the text alone, so they don't come out the way a person would read them.
 
 - A footer split into a left piece and a right piece under two columns: each piece comes out after the column above it.
@@ -80,4 +119,6 @@ Some layouts can't be told apart from the position of the text alone, so they do
 
 ## How well it works
 
-On the six test files of the [benchmark](/docs/benchmarks) (plain prose, Unicode, two columns, tables, words without spaces and shuffled lines) prasasti still gets every word in the right order. The layouts under Limits are measured too, on 17 families of generated pages and four real tagged files: see [reading order on the benchmark page](/docs/benchmarks#reading-order).
+On the six test files of the [benchmark](/docs/benchmarks) (plain prose, Unicode, two columns, tables, words without spaces and shuffled lines) prasasti still gets every word in the right order. The layouts under Limits are measured too, on 17 families of generated pages: see [reading order on the benchmark page](/docs/benchmarks#reading-order).
+
+Seven real tagged files are scored too, both by position and following the tags where they can be trusted. On four of them the record of the right order is the tags themselves, so a mistake there comes from a page the check read by position or from text outside the tags: those rows guard the check. On the other three the record is how the page draws its text, and there the scores count blocks out of order or broken apart, not how each line looks. So a word split over several lines, or an accent written away from its letter, isn't a mistake in those scores. Each file therefore also counts lines of one or two characters, accents with no letter before them, and printed lines torn apart where the tags keep them whole. Following the tags, the seven files have 20 pages with a mistake, against 157 by position. Inside a formula the record follows the drawing order, which isn't always the printed order, so the score of a math-heavy file such as NIST FIPS 203 says little about its formulas.
