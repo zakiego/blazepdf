@@ -1947,8 +1947,10 @@ fn repeated_band(segs: &[Seg], sorted: &[usize], from: usize, to: usize, cut: f3
                 && ((p.x0 - q.x0).abs() <= em || (p.x1 - q.x1).abs() <= em)
         })
     };
-    // the shape first: most bands have nothing like them next to them
-    if !((from >= n && same(&sorted[from - n..from])) || (to + n <= sorted.len() && same(&sorted[to..to + n]))) {
+    // the shape first: most bands have nothing like them next to them. Also
+    // the band two entries away, for a list whose entries alternate
+    let near = |k: usize| (from >= k * n && same(&sorted[from - k * n..from - (k - 1) * n])) || (to + k * n <= sorted.len() && same(&sorted[to + (k - 1) * n..to + k * n]));
+    if !(near(1) || near(2)) {
         return false;
     }
     let med = median(band.iter().map(|&i| segs[i].size).collect()).max(1.0);
@@ -3191,6 +3193,30 @@ mod tests {
             want.push(format!("{b} {tiny}\n{small} {num}"));
         }
         assert_eq!(layout(&page_of(&parts)), want.join("\n"));
+    }
+
+    /// Review-5-2 finding 2: the same list with every other entry set apart,
+    /// its number starting 100 points in or its large word at 14pt. Each
+    /// entry has the shape of the one two entries away, so the whole list
+    /// still reads one way, as with no alternation.
+    #[test]
+    fn a_list_of_alternating_mixed_size_entries_reads_one_way() {
+        for alt_size in [false, true] {
+            let mut parts = Vec::new();
+            let mut want = Vec::new();
+            for k in 0..50 {
+                let y = 8900.0 - 44.0 * k as f32;
+                let (b, small, tiny, num) = (format!("B{k}"), format!("small{k} aaaa bbbb cccc dddd"), format!("tiny{k} aaaa bb"), format!("{}", 2000 + k));
+                let odd = k % 2 == 1;
+                let big = if alt_size && odd { 14.0 } else { 18.0 };
+                let number = if !alt_size && odd { one(&num, 1100.0, y - 14.0, 20.0) } else { ending_at(&num, 1200.0, y - 14.0, 20.0) };
+                parts.extend([one(&b, 40.0, y, big), one(&small, 40.0, y - 12.0, 7.0), ending_at(&tiny, 1200.0, y + 4.0, 7.0), number]);
+                // a 14pt word sits under the 7pt line over it, so its entry
+                // reads that line first
+                want.push(if alt_size && odd { format!("{tiny}\n{b}\n{small} {num}") } else { format!("{b} {tiny}\n{small} {num}") });
+            }
+            assert_eq!(layout(&page_of(&parts)), want.join("\n"), "alt_size {alt_size}");
+        }
     }
 
     /// Two signature blocks on shared baselines with a small footer row right
