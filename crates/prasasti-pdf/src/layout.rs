@@ -1444,7 +1444,7 @@ fn xy_cut(cx: &Cx, page: &[usize], idx: Vec<usize>, leaves: &mut Vec<Vec<usize>>
     }
     let mut wall = None;
     if let Some(cut) = vertical_cut_walled(cx, &idx, bans, 2, &mut wall, 2) {
-        if let Some((top, bottom)) = spanning_piece(cx, page, &idx, bans) {
+        if let Some((top, bottom)) = spanning_piece(cx, page, &idx, cut, bans) {
             xy_cut(cx, page, top, leaves, bans, depth + 1);
             xy_cut(cx, page, bottom, leaves, bans, depth + 1);
             return;
@@ -1485,7 +1485,16 @@ fn xy_cut(cx: &Cx, page: &[usize], idx: Vec<usize>, leaves: &mut Vec<Vec<usize>>
 /// centred segments are left out first (a title over the authors hides the
 /// gutter the authors cross). Gutters are probed on a copy of `bans`, since
 /// a probe that bans a gap would change later cuts where no line is found.
-fn spanning_piece(cx: &Cx, page: &[usize], idx: &[usize], bans: &[Ban]) -> Option<(Vec<usize>, Vec<usize>)> {
+///
+/// The last band is also taken out when it is a row in pieces under the
+/// columns (a form number and a page number), which crosses no gutter: one
+/// line of two segments or more, the leftmost starting within 1 em of the
+/// region's left edge and left of `cut`, the rightmost ending within 1 em
+/// of its right edge and right of `cut`, and not starting where the text
+/// over it starts (the last line of a column starts at the column's edge, a
+/// piece set flush right does not), 2.5 em or more under the rest, which
+/// still has a valid gutter.
+fn spanning_piece(cx: &Cx, page: &[usize], idx: &[usize], cut: f32, bans: &[Ban]) -> Option<(Vec<usize>, Vec<usize>)> {
     let segs = cx.segs;
     let mut sorted: Vec<usize> = idx.to_vec();
     sorted.sort_by(|&a, &b| segs[b].y.total_cmp(&segs[a].y));
@@ -1514,7 +1523,7 @@ fn spanning_piece(cx: &Cx, page: &[usize], idx: &[usize], bans: &[Ban]) -> Optio
         let (piece, rest) = if at_top { (&sorted[..first], &sorted[first..]) } else { (&sorted[last..], &sorted[..last]) };
         // the cheap tests first: lines, segments, distance, placement
         let n = lines_of(piece);
-        if n > 2 || piece.len() != n || rest.len() < 4 {
+        if n > 2 || rest.len() < 4 {
             continue;
         }
         let apart = if at_top {
@@ -1522,9 +1531,24 @@ fn spanning_piece(cx: &Cx, page: &[usize], idx: &[usize], bans: &[Ban]) -> Optio
         } else {
             rest.iter().fold(f32::MAX, |m, &i| m.min(segs[i].y)) - piece.iter().fold(f32::MIN, |m, &i| m.max(segs[i].y))
         };
-        if apart < 2.0 * med || !piece.iter().all(|&i| centred(i) || (!at_top && (segs[i].x0 - rx0).abs() <= med)) {
-            continue;
-        }
+        // the rightmost piece of a row in pieces
+        let row = if piece.len() == n {
+            if apart < 2.0 * med || !piece.iter().all(|&i| centred(i) || (!at_top && (segs[i].x0 - rx0).abs() <= med)) {
+                continue;
+            }
+            None
+        } else {
+            if at_top || n != 1 || apart < 2.5 * med {
+                continue;
+            }
+            let a = piece.iter().copied().min_by(|&p, &q| segs[p].x0.total_cmp(&segs[q].x0))?;
+            let b = piece.iter().copied().max_by(|&p, &q| segs[p].x0.total_cmp(&segs[q].x0))?;
+            let (a, b) = (&segs[a], &segs[b]);
+            if a.x1 > cut || b.x0 < cut || (a.x0 - rx0).abs() > med || (rx1 - b.x1).abs() > med {
+                continue;
+            }
+            Some(b)
+        };
         let mut body = rest;
         if at_top {
             for &e in edges.iter().skip(1).take(4) {
@@ -1533,6 +1557,12 @@ fn spanning_piece(cx: &Cx, page: &[usize], idx: &[usize], bans: &[Ban]) -> Optio
                     break;
                 }
                 body = &sorted[e..];
+            }
+        }
+        if let Some(b) = row {
+            let edge = body.iter().filter(|&&i| segs[i].x1 > b.x0 && segs[i].x0 < b.x1).fold(f32::MAX, |m, &i| m.min(segs[i].x0));
+            if (b.x0 - edge).abs() <= med {
+                continue;
             }
         }
         // then the gutters, the widest first, each side only when needed
@@ -1550,7 +1580,7 @@ fn spanning_piece(cx: &Cx, page: &[usize], idx: &[usize], bans: &[Ban]) -> Optio
         let Some(c1) = gutter(body) else {
             continue;
         };
-        let across = crosses(c1) || {
+        let across = row.is_some() || crosses(c1) || {
             let (l, r): (Vec<usize>, Vec<usize>) = body.iter().partition(|&&i| segs[i].x1 <= c1);
             gutter(&l).is_some_and(crosses) || gutter(&r).is_some_and(crosses)
         };
@@ -2745,6 +2775,46 @@ mod tests {
         parts.extend(cols.iter().cloned());
         let want: Vec<String> = [title, line].into_iter().chain(cols.iter().map(|c| texts(c))).collect();
         assert_eq!(layout(&page_of(&parts)), want.join("\n"));
+    }
+
+    /// Two columns over a last row of three pieces set apart under them:
+    /// `left` at the left edge, `middle` under the left column, and `right`
+    /// ending at `right_end`, `gap` points under the columns.
+    fn columns_over_a_row(row: &[(&str, f32)], gap: f32) -> PageRuns {
+        let mut parts = vec![column("L", 50.0, 700.0, 10), column("R", 320.0, 700.0, 10)];
+        parts.extend(row.iter().map(|&(t, x)| one(t, x, 700.0 - 12.0 * 9.0 - gap, 10.0)));
+        page_of(&parts)
+    }
+
+    /// The right edge of the columns of [`columns_over_a_row`].
+    const ROW_RIGHT: f32 = 320.0 + 42.0 * 5.0;
+
+    /// A footer in three pieces under two columns (a form number at the
+    /// left edge, a title under the left column, a page number set flush
+    /// right), 3 em under them: one last line.
+    #[test]
+    fn footer_in_three_pieces_under_two_columns_is_one_last_line() {
+        let page = "Page 5 of 12";
+        let p = columns_over_a_row(&[("Form 1234", 50.0), ("Chapter 3 Dependents", 150.0), (page, ROW_RIGHT - 5.0 * page.len() as f32)], 30.0);
+        assert_eq!(layout(&p), format!("{}\n{}\nForm 1234 Chapter 3 Dependents {page}", col_text("L", 10), col_text("R", 10)));
+    }
+
+    /// A last line of each column set apart under it, the right one starting
+    /// at its column's left edge: each stays the last line of its column.
+    #[test]
+    fn last_line_of_the_right_column_set_flush_left_stays() {
+        let (l, r) = (words("LX", 1, 42), words("RX", 1, 42));
+        let p = columns_over_a_row(&[(&l, 50.0), (&r, 320.0)], 30.0);
+        assert_eq!(layout(&p), format!("{}\n{l}\n{}\n{r}", col_text("L", 10), col_text("R", 10)));
+    }
+
+    /// A piece at the left edge and a right-aligned piece directly under the
+    /// columns (2 em, under 2.5): each stays the last line of its column.
+    #[test]
+    fn right_aligned_last_line_close_under_the_right_column_stays() {
+        let page = "Page 5 of 12";
+        let p = columns_over_a_row(&[("Form 1234", 50.0), (page, ROW_RIGHT - 5.0 * page.len() as f32)], 20.0);
+        assert_eq!(layout(&p), format!("{}\nForm 1234\n{}\n{page}", col_text("L", 10), col_text("R", 10)));
     }
 
     /// A resume: a large name flush left over a tagline, entries with a date
