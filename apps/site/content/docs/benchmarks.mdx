@@ -33,7 +33,7 @@ The test files and the scoring come from [pdf-bench](https://pdf-bench.zakiego.c
 
 ## Reading order
 
-Each layout family is 20,000 generated pages, and the generator writes down the order a reader expects for each one. A page counts as wrong when any two pieces that belong together come out apart, when any text is missing or printed twice, or when two rows of a table, a form or a list, two cards, or a heading and the text under it run together on one line. Letters, invoices, bank statements, forms, government forms and contracts also draw lines on part of their pages, the way such documents do: a rule under a letterhead, a line under each row, the borders of a table or a box. Other pages of the same families draw none, and columns, papers, newsletters, CVs and slides draw lines that must change nothing, so a reader is only paid for lines that are there. The second column reads the same pages top to bottom, left to right, which is the floor any reader should beat. GitHub Actions, Linux x86_64 ([CI run 48715592516](https://github.com/zakiego/prasasti/actions/runs/48715592516)), both columns from that run.
+Each layout family is 20,000 generated pages, and the generator writes down the order a reader expects for each one. A page counts as wrong when any two pieces that belong together come out apart, when any text is missing or printed twice, or when two rows of a table, a form or a list, two cards, or a heading and the text under it run together on one line. Letters, invoices, bank statements, forms, government forms and contracts also draw lines on part of their pages, the way such documents do: a rule under a letterhead, a line under each row, the borders of a table or a box. Other pages of the same families draw none, and columns, papers, newsletters, CVs and slides draw lines that must change nothing, so a reader is only paid for lines that are there. The second column reads the same pages top to bottom, left to right, which is the floor any reader should beat. GitHub Actions, Linux x86_64 ([CI run 48836366895](https://github.com/zakiego/prasasti/actions/runs/48836366895)), both columns from that run.
 
 Seven families also draw the pages around each page, because prasasti compares a page with up to two pages either side of it to find its running headers and footers: prose in columns, newsletters, slides, contracts, invoices, bank statements and papers. Each page gets a document style, and the expected order of the page itself doesn't change:
 
@@ -48,19 +48,19 @@ The body text of the pages around a page is filler on its grid that never repeat
 
 | Layout | What the page looks like | Pages with a mistake | Read top to bottom |
 |---|---|---|---|
-| Prose in columns | Two or three columns with a caption, heading, equation, list or footnote in one of them | 10.0% | 100% |
+| Prose in columns | Two or three columns with a caption, heading, equation, list or footnote in one of them | 5.6% | 100% |
 | Cards | Columns of short cards, one to four lines each | 13.3% | 100% |
 | Skewed scan | The text layer of a scan tilted up to three degrees, one or two columns | 8.2% | 94.4% |
 | CV with a sidebar | Dated entries beside a sidebar at the left or right | 42.3% | 100% |
 | Letter | Two letterhead blocks side by side over a body and a table of items | 23.5% | 100% |
 | Form | Pairs of a label and a value, one or two to a row, or a label over each value | 75.5% | 0% |
-| Newsletter | Two or three columns, a headline across them, pull quotes, a sidebar, a footer | 68.9% | 100% |
+| Newsletter | Two or three columns, a headline across them, pull quotes, a sidebar, a footer | 63.6% | 100% |
 | Paper | First page: title, a grid of author blocks, an abstract, one or two columns | 30.3% | 93.4% |
-| Slides | Bullets, two columns, text beside a figure, three cards | 30.9% | 80.1% |
+| Slides | Bullets, two columns, text beside a figure, three cards | 28.7% | 80.1% |
 | Receipt | Items with prices at the right edge, totals, a centred header and footer | 0% | 0% |
-| Invoice | A name line, letterhead blocks that don't line up, billing and shipping blocks, a table | 34.0% | 94.2% |
-| Contract | Numbered clauses, two columns or line numbers, definitions, signature blocks | 21.7% | 50.1% |
-| Bank statement | Letterhead, an address beside an account summary, a table of transactions | 51.2% | 98.0% |
+| Invoice | A name line, letterhead blocks that don't line up, billing and shipping blocks, a table | 32.9% | 94.2% |
+| Contract | Numbered clauses, two columns or line numbers, definitions, signature blocks | 20.5% | 50.1% |
+| Bank statement | Letterhead, an address beside an account summary, a table of transactions | 51.1% | 98.0% |
 | Government form | Boxes with a small label over each value, check boxes, numbered lines, instructions | 100% | 100% |
 | Poster | Three or four columns of headed boxes under a centred title | 70.2% | 100% |
 | Resume | A name banner, dated entries, a sidebar at the right off the main grid | 20.0% | 100% |
@@ -74,12 +74,12 @@ Read by position (`order="geometry"`):
 
 | File | Pages | Pages with a mistake | Blocks | Broken blocks | Torn cells | Order breaks | Repeated blocks |
 |---|---|---|---|---|---|---|---|
-| IRS Publication 17 (2025) | 142 | 101 | 8,145 | 424 | 44 | 227 | 0 |
+| IRS Publication 17 (2025) | 142 | 91 | 8,145 | 390 | 44 | 227 | 0 |
 | IRS Form W-9 (2024) | 6 | 4 | 229 | 18 | 4 | 8 | 0 |
 | IRS Form 1040 (2024) | 2 | 2 | 122 | 20 | 0 | 16 | 0 |
 | NIST CSWP 29 | 32 | 6 | 344 | 5 | 12 | 5 | 0 |
 | NIST SP 800-63-3 | 76 | 1 | 799 | 1 | 2 | 0 | 0 |
-| NIST SP 800-63B | 80 | 12 | 973 | 28 | 51 | 0 | 0 |
+| NIST SP 800-63B | 80 | 12 | 973 | 26 | 51 | 0 | 0 |
 | NIST FIPS 203 | 56 | 26 | 763 | 101 | 4 | 5 | 0 |
 
 Following the tags where they can be trusted (`order="auto"`, the default):
@@ -91,23 +91,23 @@ Following the tags where they can be trusted (`order="auto"`, the default):
 | IRS Form 1040 (2024) | 2 | 0 | 122 | 0 | 0 | 0 | 0 |
 | NIST CSWP 29 | 32 | 0 | 344 | 0 | 0 | 0 | 0 |
 | NIST SP 800-63-3 | 76 | 0 | 799 | 0 | 0 | 0 | 0 |
-| NIST SP 800-63B | 80 | 3 | 973 | 9 | 19 | 0 | 0 |
+| NIST SP 800-63B | 80 | 3 | 973 | 8 | 19 | 0 | 0 |
 | NIST FIPS 203 | 56 | 14 | 763 | 52 | 0 | 0 | 0 |
 
-Short lines (lines of 1 or 2 characters), loose accents and torn rows, by position and following the tags where they can be trusted:
+Short lines (lines of 1 or 2 characters), loose accents, torn rows and headers and footers out of place, by position and following the tags where they can be trusted:
 
-| File | Short lines, position | Short lines, tags | Loose accents, position | Loose accents, tags | Torn rows, position | Torn rows, tags |
-|---|---|---|---|---|---|---|
-| IRS Publication 17 (2025) | 168 | 137 | 0 | 0 | 9 | 0 |
-| IRS Form W-9 (2024) | 4 | 8 | 0 | 0 | 8 | 0 |
-| IRS Form 1040 (2024) | 0 | 0 | 0 | 0 | 0 | 0 |
-| NIST CSWP 29 | 30 | 31 | 0 | 0 | 0 | 0 |
-| NIST SP 800-63-3 | 69 | 70 | 0 | 0 | 0 | 0 |
-| NIST SP 800-63B | 78 | 78 | 0 | 0 | 0 | 0 |
-| NIST FIPS 203 | 96 | 83 | 83 | 103 | 0 | 0 |
-| PDF 32000-1:2008 (756 pages) | 861 | 825 | 0 | 0 | 114 | 10 |
+| File | Short lines, position | Short lines, tags | Loose accents, position | Loose accents, tags | Torn rows, position | Torn rows, tags | Headers and footers out of place, position | Headers and footers out of place, tags |
+|---|---|---|---|---|---|---|---|---|
+| IRS Publication 17 (2025) | 111 | 137 | 0 | 0 | 9 | 0 | 0 | 0 |
+| IRS Form W-9 (2024) | 4 | 8 | 0 | 0 | 3 | 0 | 0 | 0 |
+| IRS Form 1040 (2024) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| NIST CSWP 29 | 30 | 31 | 0 | 0 | 0 | 0 | 0 | 0 |
+| NIST SP 800-63-3 | 69 | 70 | 0 | 0 | 0 | 0 | 0 | 0 |
+| NIST SP 800-63B | 78 | 78 | 0 | 0 | 0 | 0 | 0 | 0 |
+| NIST FIPS 203 | 96 | 83 | 83 | 103 | 0 | 0 | 0 | 0 |
+| PDF 32000-1:2008 (756 pages) | 861 | 825 | 0 | 0 | 104 | 10 | 7 | 0 |
 
-Across the seven scored files that's 20 pages with a mistake when following the tags, against 152 by position. PDF 32000 has no record of its order to score blocks against, so it only has the line counts, and its torn rows are judged against `order="tags"`.
+Across the seven scored files that's 20 pages with a mistake when following the tags, against 142 by position. PDF 32000 has no record of its order to score blocks against, so it only has the line counts, and its torn rows are judged against `order="tags"`.
 
 The check is what keeps the wrong tags out. Following the tags on every page (`order="tags"`) gives NIST SP 800-63-3 10 pages with a mistake and 25 broken blocks, and NIST SP 800-63B 31 pages and 42 broken blocks. On the other five scored files it gives 0 pages with a mistake, except NIST FIPS 203 with 2 pages and 3 broken blocks.
 
