@@ -3310,7 +3310,10 @@ mod tests {
         let text = among(&pages);
         let took = t.elapsed();
         assert!(text.iter().all(|t| !t.is_empty()));
-        assert!(took < std::time::Duration::from_secs(4), "wide row among its neighbours took {took:?}");
+        // about 1.3 s in a debug build on an M4 and 4 s on the Windows CI
+        // runner; the cubic version this guards against takes 3.7 s in a
+        // release build, many times that in debug
+        assert!(took < std::time::Duration::from_secs(12), "wide row among its neighbours took {took:?}");
     }
 
     /// One run across the whole line (a rule of underscores, leader dots) does
