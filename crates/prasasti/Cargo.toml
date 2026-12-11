@@ -18,5 +18,5 @@ txt = ["dep:prasasti-txt"]
 parallel = ["prasasti-pdf?/parallel"]
 
 [dependencies]
-prasasti-pdf = { path = "../prasasti-pdf", version = "0.1.0", optional = true }
-prasasti-txt = { path = "../prasasti-txt", version = "0.1.0", optional = true }
+prasasti-pdf = { path = "../prasasti-pdf", version = "0.1.1", optional = true }
+prasasti-txt = { path = "../prasasti-txt", version = "0.1.1", optional = true }
