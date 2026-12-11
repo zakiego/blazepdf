@@ -446,13 +446,16 @@ fn column_at(e: &Edge, rows: &[EdgeRow], k: usize, x0: f32, x1: f32) -> Option<(
     // the pitch: the smallest gap between a row further in and the next row
     // under it with a piece across one of its pieces. A heading or a
     // paragraph gap at the head of the column doesn't double it, nor does a
-    // column set with blank lines between its first lines
+    // column set with blank lines between its first lines. A gap counts only
+    // between two rows that each hold a piece at least twice as wide as the
+    // gap: a footnote mark or a superscript over its line is no line
+    let widest = |ps: &[EdgePiece]| ps.iter().map(|p| p.x1 - p.x0).fold(0.0f32, f32::max);
     let mut pitch = (y1 - r2.y).abs();
     for (a, ra) in rows.iter().enumerate().skip(k + 1) {
         let pa = e.pieces(ra);
         if let Some(rb) = rows[a + 1..].iter().find(|rb| e.pieces(rb).iter().any(|q| pa.iter().any(|p| p.x0 < q.x1 && q.x0 < p.x1))) {
             let g = (ra.y - rb.y).abs();
-            if g > 0.0 {
+            if g > 0.0 && widest(pa) >= 2.0 * g && widest(e.pieces(rb)) >= 2.0 * g {
                 pitch = pitch.min(g);
             }
         }
@@ -1375,6 +1378,35 @@ mod tests {
         });
         assert_eq!(furniture_of(&ps, 0), (vec![], vec![]));
         assert_eq!(furniture_of(&ps, 1), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_footnote_mark_near_the_edge_does_not_set_the_pitch() {
+        // a 6 point mark 4 points over a line of the right column, five lines
+        // from its end: its gap to that line isn't a line pitch, so the note
+        // one line under the left column stays body
+        let ps = pages(6, |i| {
+            let mut v = columns(i, 30);
+            v.push(("Continued on the next page".into(), 72.0, 700.0 - 12.0 * 30.0, 10.0));
+            v.push(("2".into(), 340.0, 700.0 - 12.0 * 25.0 + 4.0, 6.0));
+            v.push(((i + 1).to_string(), 300.0, 40.0, 9.0));
+            v
+        });
+        for at in 0..6 {
+            assert_eq!(furniture_of(&ps, at), (vec![], s(&[&(at + 1).to_string()])), "page {at}");
+        }
+        // the top side: the right column starts a line higher with the same
+        // line on every page, and a mark sits in the left column's 4th line
+        let ps = pages(6, |i| {
+            let mut v = columns(i, 30);
+            v.push(("Running header".into(), 72.0, 760.0, 9.0));
+            v.push(("Table 3 (continued)".into(), 320.0, 712.0, 10.0));
+            v.push(("2".into(), 100.0, 700.0 - 12.0 * 3.0 + 4.0, 6.0));
+            v
+        });
+        for at in 0..6 {
+            assert_eq!(furniture_of(&ps, at).0, s(&["Running header"]), "page {at}");
+        }
     }
 
     #[test]
