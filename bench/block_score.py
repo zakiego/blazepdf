@@ -278,3 +278,102 @@ def worse_page(geometry: tuple, auto: tuple) -> bool:
 def worse_pages(geometry: list[tuple], auto: list[tuple]) -> list[int]:
     """The pages (1-based) where `auto` is worse than `geometry` (worse_page)."""
     return [i + 1 for i, (g, a) in enumerate(zip(geometry, auto)) if worse_page(g, a)]
+
+
+# Running headers and footers (furniture): the pieces of a page that are
+# /Artifact marked content and printed above or below all of its other text
+# (target/release/printed-rows --pieces). A piece under 4 characters only
+# matches a whole word of a line.
+SHORT_PIECE = 4
+
+
+def nospace(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def parse_pieces(page: str) -> list[tuple[int, bool, str]]:
+    """(row, artifact, text) of each printed piece of a page; row -1 is a
+    turned run."""
+    out = []
+    for line in page.split("\n"):
+        parts = line.split("\t", 2)
+        if len(parts) == 3 and nospace(parts[2]):
+            out.append((int(parts[0]), parts[1] == "1", parts[2]))
+    return out
+
+
+def cover(line: str, words: list[str]) -> tuple[int, bool]:
+    """Fewest characters of `line` (white space dropped) not covered by
+    `words`, and whether any word was used. A word under SHORT_PIECE
+    characters only matches whole tokens of the line."""
+    toks = line.split()
+    s = "".join(toks)
+    edge = {0}
+    n = 0
+    for t in toks:
+        n += len(t)
+        edge.add(n)
+    best = [0] * (len(s) + 1)
+    used = [False] * (len(s) + 1)
+    for i in range(1, len(s) + 1):
+        best[i] = best[i - 1] + 1
+        used[i] = used[i - 1]
+        for w in words:
+            j = i - len(w)
+            if j < 0 or s[j:i] != w:
+                continue
+            if len(w) < SHORT_PIECE and not (i in edge and j in edge):
+                continue
+            if best[j] < best[i] or (best[j] == best[i] and not used[i]):
+                best[i] = best[j]
+                used[i] = True
+    return best[-1], used[-1]
+
+
+def furniture_out(pieces: str, out_text: str) -> int:
+    """Artifact pieces of a page printed above or below all of its other
+    upright text that the output has body text on the wrong side of: a header
+    piece after body text, a footer piece before it, or either glued to a line
+    of body text. Turned text is neither body nor furniture here: it follows
+    the footer by design. An artifact inside the body (a table title marked as
+    one) is not furniture and counts nothing."""
+    ps = parse_pieces(pieces)
+    furn = [(r, t) for r, a, t in ps if a and r >= 0]
+    body_rows = [r for r, a, t in ps if not a and r >= 0]
+    if not furn or not body_rows:
+        return 0
+    top_row, bottom_row = min(body_rows), max(body_rows)
+    words = sorted({nospace(t) for _, t in furn}, key=len, reverse=True)
+    # a turned run is often a piece per glyph: a line made only of the
+    # characters of the page's turned runs is turned text
+    turned = Counter("".join(nospace(t) for r, _, t in ps if r < 0))
+    lines = [l for l in out_text.split("\n") if nospace(l)]
+    kinds, body = [], []
+    for line in lines:
+        here = nospace(line)
+        rest, hit = cover(line, [w for w in words if w in here])
+        if rest and turned and Counter(here) <= turned:
+            kinds.append("T")
+            body.append(0)
+            continue
+        kinds.append("F" if hit and not rest else ("M" if hit else "B"))
+        body.append(rest)
+    n = 0
+    for row, t in furn:
+        where = "top" if row < top_row else ("bottom" if row > bottom_row else "inside")
+        if where == "inside":
+            continue
+        f = nospace(t)
+        if len(f) >= SHORT_PIECE:
+            at = [i for i, l in enumerate(lines) if f in nospace(l)]
+        else:
+            at = [i for i, l in enumerate(lines) if f in l.split() and kinds[i] in "FM"]
+        if not at:
+            continue
+        # a header at its first line of furniture, a footer at its last
+        order = at if where == "top" else at[::-1]
+        pick = next((i for i in order if kinds[i] == "F"), order[0])
+        before, after = sum(body[:pick]), sum(body[pick + 1 :])
+        if kinds[pick] == "M" or (where == "top" and before) or (where == "bottom" and after):
+            n += 1
+    return n

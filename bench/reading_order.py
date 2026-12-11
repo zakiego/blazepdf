@@ -157,6 +157,14 @@ other, or a header beside the body are never one run in the tags, so reading
 them apart tears nothing. torn_rows ratchets like the rest; printed-rows.rs is
 part of the tagged scorer's hash.
 
+furniture_out counts the running headers and footers out of place, on every
+tagged row and PDF 32000: pieces of /Artifact text printed above or below all
+of a page's other upright text (printed-rows --pieces) with body text on the
+wrong side of them in the output, or glued to a line of it. The block scores
+skip artifact text, so without it a footer sent back between two columns of a
+file with short paragraphs would move no number. Turned text after the footer
+is not body text here. It ratchets like broken.
+
 Not ratcheted: each file's pages where auto is worse than geometry (more block
 errors, or as many and more short lines, detached marks or torn rows), under
 "informational"/"worse-pages". The count moves when geometry gets better on a
@@ -192,7 +200,7 @@ from pathlib import Path
 from rapidfuzz.distance import Levenshtein
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from block_score import bare, file_score, line_shape, page_measures, row_pairs, torn_cells, torn_rows, worse_page, worse_pages  # noqa: E402,F401
+from block_score import bare, file_score, furniture_out, line_shape, page_measures, row_pairs, torn_cells, torn_rows, worse_page, worse_pages  # noqa: E402,F401
 from compare import ACCURACY, DOCS, content_f1, order_score, tokens  # noqa: E402
 from tagged_truth import INSIDE, NotTagged, digest, page_blocks, read, truth  # noqa: E402,F401
 
@@ -214,7 +222,7 @@ PLATFORM_ROW = "scan-skew"
 # no truth, and see what the block scores can't (a word cut into one piece
 # per line, an accent away from its letter).
 LINE_SHAPE = ("short_lines", "detached_marks")
-LOWER_IS_BETTER = {"bad_pages", "breaks", "missing", "broken", "order_breaks", "repeated", "torn_cells", *LINE_SHAPE, "torn_rows"}
+LOWER_IS_BETTER = {"bad_pages", "breaks", "missing", "broken", "order_breaks", "repeated", "torn_cells", *LINE_SHAPE, "torn_rows", "furniture_out"}
 HIGHER_IS_BETTER = {"order", "content"}
 # What a tagged row is measured on. It depends on the truth alone, so it moves
 # only when the truth or the scorer changes, and a move counts as worse.
@@ -234,7 +242,7 @@ TRUTH_DIGITS = 16
 SCORERS = {"families": ("families",), "tagged": ("tagged-geometry", "tagged-auto")}
 # The sections of tagged rows, and the order each one reads the files in.
 TAGGED_SECTIONS = {"tagged-geometry": "geometry", "tagged-auto": "auto"}
-TAGGED_METRICS = ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated", "torn_cells", *LINE_SHAPE, "torn_rows", "reversed_bad_pages", "reversed_order_breaks", "truth")
+TAGGED_METRICS = ("pages", "blocks", "bad_pages", "broken", "order_breaks", "repeated", "torn_cells", *LINE_SHAPE, "torn_rows", "furniture_out", "reversed_bad_pages", "reversed_order_breaks", "truth")
 BLOCK_SCORE = BENCH / "block_score.py"
 # The printed rows torn_rows is counted on, and the source of the binary that
 # writes them (part of the tagged scorer).
@@ -397,11 +405,12 @@ def reversed_texts(pages: list[dict]) -> list[str]:
     return ["\n".join(reversed(p["blocks"])) for p in pages]
 
 
-def printed_rows(pdf: Path) -> list[str]:
-    """The printed rows of each page (target/release/printed-rows)."""
+def printed_rows(pdf: Path, *flags: str) -> list[str]:
+    """The printed rows of each page (target/release/printed-rows), or with
+    --pieces its printed pieces and which are artifacts."""
     if not ROWS_BIN.exists():
         raise Stop(f"missing {ROWS_BIN.relative_to(ROOT)}: build reading-order-bench or drop --no-build")
-    p = subprocess.run([str(ROWS_BIN), str(pdf)], capture_output=True)
+    p = subprocess.run([str(ROWS_BIN), *flags, str(pdf)], capture_output=True)
     if p.returncode != 0:
         raise Stop(f"printed-rows {pdf} failed: {p.stderr.decode(errors='replace').strip()[:300]}")
     return p.stdout.decode("utf-8", errors="replace").split("\f")
@@ -413,6 +422,7 @@ def shaped(pdf: Path, t: dict | None) -> tuple[dict, list[int]]:
     truth the tag reading torn rows are judged against is `--order tags`.
     Also the pages where auto is worse than geometry (block_score.worse_page)."""
     printed = printed_rows(pdf)
+    pieces = printed_rows(pdf, "--pieces")
     tags = prasasti_text(pdf, order="tags") if t is None else None
     rows, per = {}, {}
     for section, order in TAGGED_SECTIONS.items():
@@ -431,6 +441,7 @@ def shaped(pdf: Path, t: dict | None) -> tuple[dict, list[int]]:
                 if errors:
                     row.setdefault("page_errors", {})[str(i + 1)] = errors
         row["torn_rows"] = sum(m[3] for m in per[section])
+        row["furniture_out"] = sum(furniture_out(pieces[i] if i < len(pieces) else "", text) for i, text in enumerate(texts))
         rows[section] = row
     return rows, worse_pages(per["tagged-geometry"], per["tagged-auto"])
 
