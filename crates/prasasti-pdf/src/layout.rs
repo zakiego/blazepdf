@@ -185,8 +185,13 @@ impl Cx<'_> {
     /// line). Two or more shared baselines must have one, and they must be
     /// half the lines of the longer side or more: a worksheet beside a
     /// column of prose, or the strokes of a drawing beside one, have a few.
-    /// `span` is the region's (top, bottom) baseline; `lines` keeps the
-    /// region's lines from gap to gap.
+    /// A shared baseline doesn't count when the text at each edge of the gap
+    /// has a rule of its own under it (two fields, the two halves of a ruled
+    /// table, two ruled columns), and a rule as far from the gap as the end
+    /// of a rule across it at its height doesn't count (the row's rule of
+    /// the other half). Nor do any when the side without rules is a column
+    /// of prose. `span` is the region's (top, bottom) baseline; `lines`
+    /// keeps the region's lines from gap to gap.
     #[inline]
     fn entry_lines(&self, lines: &mut RegionLines, idx: &[usize], (cur, a): (f32, f32), med: f32, span: (f32, f32)) -> bool {
         // most gaps have no such rule at their height (most pages have no
@@ -226,15 +231,52 @@ impl Cx<'_> {
         if shared.len() < 2 || 2 * shared.len().min(n) < nl.max(nr) {
             return false;
         }
-        let mut with = 0;
+        let mid = (cur + a) / 2.0;
+        let long = |h: &Rule| h.x1 - h.x0 >= 3.0 * med;
+        // a rule at the gap: ending in it or at most 3 em before it, or
+        // starting in it or at most an em after it
+        let at_left = |h: &Rule| h.x1 < a && h.x1 >= cur - 3.0 * med;
+        let at_right = |h: &Rule| h.x0 > cur && h.x0 <= a + med;
+        let (mut with, mut on_left, mut on_right) = (0, false, false);
         for (k, &y) in shared.iter().enumerate() {
             // down to the next shared baseline, at most 3.9 em
             let floor = shared.get(k + 1).map_or(y - 3.9 * med, |&next| (next + 0.8 * med).max(y - 3.9 * med));
-            if self.rules.h_at(floor.min(y - 0.05 * med), y).iter().any(|h| entry_rule(h, cur, a, med) && h.y0 >= span.1 - med && h.y0 <= span.0) {
-                with += 1;
+            let band = self.rules.h_at(floor.min(y - 0.05 * med), y);
+            // a rule of its own under the text at each edge of the gap
+            let left = band.iter().any(|h| long(h) && h.x0 < cur - med && at_left(h));
+            let right = band.iter().any(|h| long(h) && h.x1 > a + med && at_right(h));
+            if left && right {
+                continue;
+            }
+            // a rule away from the gap at the height of a rule across it
+            let level = |h: &Rule| band.iter().any(|c| c.x0 < cur - med && c.x1 > a + med && (c.y0 - h.y0).abs() <= 0.5 * med);
+            let mut hit = false;
+            for h in band.iter().filter(|h| entry_rule(h, cur, a, med) && h.y0 >= span.1 - med && h.y0 <= span.0 && (at_left(h) || at_right(h) || !level(h))) {
+                on_left |= h.x1 <= mid;
+                on_right |= h.x0 >= mid;
+                hit = true;
+            }
+            with += usize::from(hit);
+        }
+        if with < 2 || 2 * with < nl.max(nr) {
+            return false;
+        }
+        // rules on one side only: a column of prose on the other (median
+        // segment 15 em or wider, half its segments or more running its full
+        // width) is not a form's labels
+        if on_left != on_right {
+            let side: Vec<usize> = idx.iter().copied().filter(|&i| if on_right { self.segs[i].x1 <= mid } else { self.segs[i].x0 >= mid }).collect();
+            if side.len() >= 4 {
+                let (x0, x1) = side.iter().fold((f32::MAX, f32::MIN), |(p, q), &i| (p.min(self.segs[i].x0), q.max(self.segs[i].x1)));
+                let slack = 0.2 * (x1 - x0);
+                let full = side.iter().filter(|&&i| self.segs[i].x0 <= x0 + slack && self.segs[i].x1 >= x1 - slack).count();
+                let w = median(side.iter().map(|&i| self.segs[i].x1 - self.segs[i].x0).collect());
+                if w >= 15.0 * med && 2 * full >= side.len() {
+                    return false;
+                }
             }
         }
-        with >= 2 && 2 * with >= nl.max(nr)
+        true
     }
 
     /// The rules that wall the gutter from `cur` to `a`: horizontal rules
@@ -4066,6 +4108,130 @@ mod rule_tests {
         let right: Vec<&str> = right.iter().map(String::as_str).collect();
         let (items, want, _) = prose_beside(&right);
         let rules: Vec<Rule> = (0..26).map(|k| h(325.0, 540.0, 703.0 - 6.0 * k as f32)).collect();
+        assert_eq!(layout(&with(&items, &[])), want);
+        assert_eq!(layout(&with(&items, &rules)), want);
+    }
+
+    /// Review-5-1 finding 1: a table of a name and a code a row, set in two
+    /// halves side by side, a header row over each half and a rule under
+    /// each row of each half. Each half has its own rule under the text at
+    /// each edge of the gutter, and the names and codes of a half have their
+    /// own rule across their gap: no line to write on. Half by half.
+    #[test]
+    fn a_ruled_table_in_two_halves_reads_half_by_half() {
+        // 9pt text, 5.4 a character (Courier)
+        let mut p = PageRuns::default();
+        let mut put = |s: &str, x: f32, y: f32, right: bool| {
+            let w = s.chars().count() as f32 * 5.4;
+            let x0 = if right { x - w } else { x };
+            let start = p.text.len() as u32;
+            p.text.push_str(s);
+            p.runs.push(Run { start, end: p.text.len() as u32, x0, y0: y, x1: x0 + w, y1: y, size: 9.0, space: 2.25 });
+        };
+        let pitch = 14.0;
+        let mut rules = Vec::new();
+        let mut want = vec!["Country Code Country Code".to_string()];
+        for (half, x) in [50.0f32, 320.0].into_iter().enumerate() {
+            put("Country", x, 700.0 + pitch, false);
+            put("Code", x + 230.0, 700.0 + pitch, true);
+            rules.push(h(x, x + 230.0, 700.0 + pitch - 3.0));
+            for k in 0..20 {
+                let (y, n) = (700.0 - pitch * k as f32, half * 20 + k + 1);
+                let (name, code) = (format!("N{n:02} {}", "aaaa bbbb cccc dddd"[..6 + (n * 3) % 9].trim_end()), format!("+{}", (n * 37) % 900 + 10));
+                put(&name, x, y, false);
+                put(&code, x + 230.0, y, true);
+                rules.push(h(x, x + 230.0, y - 3.0));
+                want.push(format!("{name} {code}"));
+            }
+        }
+        p.rules = merge_rules(rules, &[0.0, 0.0, 612.0, 792.0]);
+        assert_eq!(layout(&p), want.join("\n"));
+    }
+
+    /// Review-5-1 finding 1: a menu in two columns, a dish and its price a
+    /// line, a hairline under each line. Column by column.
+    #[test]
+    fn a_menu_in_two_ruled_columns_reads_column_by_column() {
+        let mut items = Vec::new();
+        let mut rules = Vec::new();
+        let mut want = Vec::new();
+        for (half, x) in [50.0f32, 320.0].into_iter().enumerate() {
+            for k in 0..18 {
+                let (y, n) = (700.0 - 16.0 * k as f32, half * 18 + k + 1);
+                let (dish, price) = (format!("Dish{n:02} {}", "aaaa bbbb cccc dddd eeee"[..10 + (n * 5) % 12].trim_end()), format!("{}.50", (n * 13) % 40 + 5));
+                items.extend([t(&dish, x, y), tr(&price, x + 240.0, y)]);
+                rules.push(h(x, x + 240.0, y - 4.0));
+                want.push(format!("{dish} {price}"));
+            }
+        }
+        assert_eq!(layout(&with(&items, &rules)), want.join("\n"));
+    }
+
+    /// Review-5-1 finding 1: boxed cards of two lines, three to a row, six
+    /// rows. Each card reads whole.
+    #[test]
+    fn boxed_cards_in_three_columns_read_card_by_card() {
+        let mut items = Vec::new();
+        let mut rules = Vec::new();
+        let mut cards = Vec::new();
+        for r in 0..6 {
+            let top = 700.0 - 50.0 * r as f32;
+            for k in 0..3 {
+                let (x, n) = (50.0 + 180.0 * k as f32, r * 3 + k + 1);
+                let card: Vec<String> = (1..=2).map(|l| format!("C{n}l{l} {}", "aaaa bbbb cccc dddd"[..12 + (n + l) % 6].trim_end())).collect();
+                for (l, s) in card.iter().enumerate() {
+                    items.push(t(s, x + 8.0, top - 12.0 * l as f32));
+                }
+                rules.extend(boxed(x, top - 20.0, x + 160.0, top + 13.0));
+                cards.push(card.join("\n"));
+            }
+        }
+        let out = layout(&with(&items, &rules));
+        for c in cards {
+            assert!(out.contains(&c), "{out}");
+        }
+    }
+
+    /// Review-5-1 finding 1: two short columns of three headings, a hairline
+    /// under each heading across its column and a line of text under it.
+    /// Column by column.
+    #[test]
+    fn headings_with_a_line_under_each_in_two_columns_read_column_by_column() {
+        let mut items = Vec::new();
+        let mut rules = Vec::new();
+        let mut want = Vec::new();
+        for (k, x) in [50.0f32, 320.0].into_iter().enumerate() {
+            let mut y = 700.0;
+            for p in 0..3 {
+                let (head, line) = (format!("Head{k}{p} aaaa"), format!("h{k}{p}l0 aaaa bbbb cccc dddd e"));
+                items.extend([t(&head, x, y), t(&line, x, y - 14.0)]);
+                rules.push(h(x, x + 230.0, y - 4.0));
+                want.extend([head, line]);
+                y -= 36.0;
+            }
+        }
+        assert_eq!(layout(&with(&items, &rules)), want.join("\n"));
+    }
+
+    /// Review-5-1 finding 1: 24 lines of prose beside a ruled table of an
+    /// item and an amount a row, on the prose's baselines, a rule under
+    /// each row: a column of prose is not a form's labels. Two columns.
+    #[test]
+    fn prose_beside_a_ruled_table_keeps_two_columns() {
+        let mut items = Vec::new();
+        let mut rules = Vec::new();
+        let mut prose = Vec::new();
+        let mut table = Vec::new();
+        for k in 0..24 {
+            let y = 700.0 - 12.0 * k as f32;
+            let p = format!("P{:02} {}", k + 1, "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii"[..36 - (k * 5) % 4].trim_end());
+            let (item, amount) = (format!("T{:02} {}", k + 1, "aaaa bbbb cccc"[..10 + (k * 3) % 5].trim_end()), format!("{}.00", (k * 37 + 11) % 900 + 100));
+            items.extend([t(&p, 50.0, y), t(&item, 330.0, y), tr(&amount, 560.0, y)]);
+            rules.push(h(330.0, 560.0, y - 3.0));
+            prose.push(p);
+            table.push(format!("{item} {amount}"));
+        }
+        let want = format!("{}\n{}", prose.join("\n"), table.join("\n"));
         assert_eq!(layout(&with(&items, &[])), want);
         assert_eq!(layout(&with(&items, &rules)), want);
     }
