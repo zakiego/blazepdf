@@ -1846,10 +1846,16 @@ fn horizontal_cut(cx: &Cx, page: &[usize], idx: &[usize], bans: &mut Vec<Ban>) -
     for (from, to) in bands {
         let band = &sorted[from..to];
         let mut wall = None;
-        let found = match vertical_cut_walled(cx, band, bans, 3, &mut wall, 1) {
-            Some(cut) => !part_of_entries(segs, &sorted, page, band, cut, 3),
-            None => vertical_cut_walled(cx, band, bans, 2, &mut wall, 1).is_some_and(|cut| !part_of_entries(segs, &sorted, page, band, cut, 2)),
+        let cut = match vertical_cut_walled(cx, band, bans, 3, &mut wall, 1) {
+            Some(cut) => (!part_of_entries(segs, &sorted, page, band, cut, 3)).then_some(cut),
+            None => vertical_cut_walled(cx, band, bans, 2, &mut wall, 1).filter(|&cut| !part_of_entries(segs, &sorted, page, band, cut, 2)),
         };
+        // one entry of a list of small blocks in mixed sizes: the list is
+        // read one way, as a whole
+        if cut.is_some_and(|c| repeated_band(segs, &sorted, from, to, c)) {
+            continue;
+        }
+        let found = cut.is_some();
         // a rule stopped the band's columns: the region is two parts at it
         if let (false, Some(ys)) = (found, wall) {
             // the first wall from the top; the parts under it are cut again
@@ -1873,6 +1879,44 @@ fn horizontal_cut(cx: &Cx, page: &[usize], idx: &[usize], bans: &mut Vec<Ban>) -
         }
     }
     None
+}
+
+/// Whether the band `sorted[from..to]` (top to bottom), cut at `cut`, is one
+/// entry of a list of small blocks in mixed sizes: a side narrower than 6 of
+/// the band's ems that mixes sizes (the blocks [`valid_columns`] measures in
+/// their own ems), with the text right over or under the band the same
+/// shape: as many segments, each on the same side of the cut, at the same
+/// size, at the same height under the top and at the same left or right
+/// edge. A header's blocks are columns; the same blocks down the page are
+/// entries.
+fn repeated_band(segs: &[Seg], sorted: &[usize], from: usize, to: usize, cut: f32) -> bool {
+    let band = &sorted[from..to];
+    let n = band.len();
+    // -1 left of the cut, 1 right of it, 0 across
+    let side = |s: &Seg| if s.x1 <= cut { -1 } else if s.x0 >= cut { 1 } else { 0 };
+    let same = |other: &[usize]| {
+        let (t0, t1) = (segs[band[0]].y, segs[other[0]].y);
+        band.iter().zip(other).all(|(&p, &q)| {
+            let (p, q) = (&segs[p], &segs[q]);
+            let em = p.size.max(1.0);
+            side(p) != 0
+                && side(p) == side(q)
+                && (p.size - q.size).abs() <= 0.1 * em
+                && ((t0 - p.y) - (t1 - q.y)).abs() <= 0.15 * em
+                && ((p.x0 - q.x0).abs() <= em || (p.x1 - q.x1).abs() <= em)
+        })
+    };
+    // the shape first: most bands have nothing like them next to them
+    if !((from >= n && same(&sorted[from - n..from])) || (to + n <= sorted.len() && same(&sorted[to..to + n]))) {
+        return false;
+    }
+    let med = median(band.iter().map(|&i| segs[i].size).collect()).max(1.0);
+    let narrow_mixed = |left: bool| {
+        let side: Vec<usize> = band.iter().copied().filter(|&i| if left { segs[i].x1 <= cut } else { segs[i].x0 >= cut }).collect();
+        let (small, large) = side.iter().fold((f32::MAX, 0.0f32), |(a, b), &i| (a.min(segs[i].size), b.max(segs[i].size)));
+        !side.is_empty() && median(side.iter().map(|&i| segs[i].x1 - segs[i].x0).collect()) < 6.0 * med && large >= 1.5 * small.max(1.0)
+    };
+    narrow_mixed(true) || narrow_mixed(false)
 }
 
 /// Where a band of columns really ends. Its last piece (the lines after its
@@ -3088,6 +3132,24 @@ mod tests {
         ]);
         let body = texts(&block("B", 40.0, 712.0, 4, 70, 10.0, 12.0));
         assert_eq!(layout(&p), format!("1040\n{fo}\n{ti}\n{tj}\n{om}\n2026\n{body}"));
+    }
+
+    /// Review-5-1 finding 3: a list of 50 entries, each an 18pt word over a
+    /// 7pt line at the left and a 7pt line over a 20pt number at the right,
+    /// the right block set a little higher. Every entry is read the same
+    /// way (as before the header-block rule, across), not the first ones
+    /// block by block and the rest across.
+    #[test]
+    fn a_list_of_mixed_size_entries_reads_one_way() {
+        let mut parts = Vec::new();
+        let mut want = Vec::new();
+        for k in 0..50 {
+            let y = 8900.0 - 44.0 * k as f32;
+            let (b, small, tiny, num) = (format!("B{k}"), format!("small{k} aaaa bbbb cccc dddd"), format!("tiny{k} aaaa bb"), format!("{}", 2000 + k));
+            parts.extend([one(&b, 40.0, y, 18.0), one(&small, 40.0, y - 12.0, 7.0), ending_at(&tiny, 1200.0, y + 4.0, 7.0), ending_at(&num, 1200.0, y - 14.0, 20.0)]);
+            want.push(format!("{b} {tiny}\n{small} {num}"));
+        }
+        assert_eq!(layout(&page_of(&parts)), want.join("\n"));
     }
 
     /// Two signature blocks on shared baselines with a small footer row right
