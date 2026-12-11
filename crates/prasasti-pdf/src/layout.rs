@@ -28,7 +28,7 @@
 //!    masthead rule, a frame) says nothing about rows. The rules of a grid
 //!    split a region inside it into its rows. Underlines are not rules.
 
-use crate::repeats::Edge;
+use crate::repeats::{furniture, Edge, Furniture};
 use crate::text::{PageRuns, Rule, Run};
 
 /// The segments of a group and the rules drawn over them.
@@ -427,9 +427,19 @@ pub fn layout(page: &PageRuns) -> String {
 
 /// [`layout`] of a page among the pages around it: `window` holds the edge
 /// lines of up to two pages either side and of the page itself, in page
-/// order, and `at` is the page's place in it. Nothing reads the window yet.
-pub fn layout_among(page: &PageRuns, _window: &[&Edge], _at: usize) -> String {
-    layout(page)
+/// order, and `at` is the page's place in it. Rows at the top or bottom that
+/// repeat on the pages around it (see [`furniture`]) are a header and a
+/// footer, and only their place changes: the page is cut as [`layout`] cuts
+/// it, the header's text comes first in the order the cut reads it, then the
+/// rest, then the footer, its pieces laid out as a block of their own (a
+/// footer in three pieces under three columns is one line). Turned text
+/// follows as in [`layout`].
+pub fn layout_among(page: &PageRuns, window: &[&Edge], at: usize) -> String {
+    let f = furniture(window, at);
+    if f.is_empty() {
+        return layout_with(page, None);
+    }
+    layout_full(page, None, Some(&f))
 }
 
 /// Where a run's text landed in the output of [`layout`]: the run's index and
@@ -448,7 +458,11 @@ pub(crate) fn layout_spans(page: &PageRuns) -> (String, Vec<Span>) {
     (out, spans)
 }
 
-fn layout_with(page: &PageRuns, mut spans: Option<&mut Vec<Span>>) -> String {
+fn layout_with(page: &PageRuns, spans: Option<&mut Vec<Span>>) -> String {
+    layout_full(page, spans, None)
+}
+
+fn layout_full(page: &PageRuns, mut spans: Option<&mut Vec<Span>>, furniture: Option<&Furniture>) -> String {
     let runs = &page.runs;
     if runs.is_empty() {
         return String::new();
@@ -505,7 +519,19 @@ fn layout_with(page: &PageRuns, mut spans: Option<&mut Vec<Span>>) -> String {
         }
         // rules are drawn upright: they say nothing about a turned group
         let rules: &[Rule] = if upright { &page.rules } else { &[] };
-        layout_group(page, rules, items, &mut out, spans.as_deref_mut());
+        match furniture.filter(|_| upright) {
+            Some(f) => {
+                let bottom: Vec<Item> = items.iter().copied().filter(|it| f.bottom.contains(&(it.run as u32))).collect();
+                layout_part(page, rules, items, &mut out, spans.as_deref_mut(), Some(f));
+                if !bottom.is_empty() {
+                    if !out.is_empty() && !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    layout_group(page, &[], bottom, &mut out, spans.as_deref_mut());
+                }
+            }
+            None => layout_group(page, rules, items, &mut out, spans.as_deref_mut()),
+        }
     }
     while out.ends_with('\n') {
         out.pop();
@@ -571,7 +597,14 @@ fn median(mut v: Vec<f32>) -> f32 {
     v[mid]
 }
 
-fn layout_group(page: &PageRuns, rules: &[Rule], mut items: Vec<Item>, out: &mut String, mut spans: Option<&mut Vec<Span>>) {
+fn layout_group(page: &PageRuns, rules: &[Rule], items: Vec<Item>, out: &mut String, spans: Option<&mut Vec<Span>>) {
+    layout_part(page, rules, items, out, spans, None);
+}
+
+/// [`layout_group`]; with `furniture`, the group is still cut whole, but its
+/// header runs come out first, in the order the cut reads them, then the
+/// rest, and its footer runs are left out.
+fn layout_part(page: &PageRuns, rules: &[Rule], mut items: Vec<Item>, out: &mut String, mut spans: Option<&mut Vec<Span>>, furniture: Option<&Furniture>) {
     let runs = &page.runs;
     // 1. lines
     for it in &mut items {
@@ -641,9 +674,36 @@ fn layout_group(page: &PageRuns, rules: &[Rule], mut items: Vec<Item>, out: &mut
     xy_cut(&cx, &page_order, all, &mut leaves, &mut bans, 0);
 
     // 4. emit
-    let mut first_leaf = true;
-    for mut leaf in leaves {
+    for leaf in &mut leaves {
         leaf.sort_by(|&p, &q| segs[p].line.cmp(&segs[q].line).then(segs[p].x0.total_cmp(&segs[q].x0)));
+    }
+    let Some(f) = furniture else {
+        emit_leaves(page, &items, &order, &segs, leaves, out, spans, None);
+        return;
+    };
+    let top = |k: usize| f.top.contains(&(items[k].run as u32));
+    let bottom = |k: usize| f.bottom.contains(&(items[k].run as u32));
+    emit_leaves(page, &items, &order, &segs, leaves.clone(), out, spans.as_deref_mut(), Some(&top));
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    emit_leaves(page, &items, &order, &segs, leaves, out, spans, Some(&|k| !top(k) && !bottom(k)));
+}
+
+/// Write the leaves' segments (each sorted by line, then left to right) line
+/// by line; with `keep`, only the items it takes, and a leaf with nothing kept
+/// writes nothing.
+#[allow(clippy::too_many_arguments)]
+fn emit_leaves(page: &PageRuns, items: &[Item], order: &[usize], segs: &[Seg], leaves: Vec<Vec<usize>>, out: &mut String, mut spans: Option<&mut Vec<Span>>, keep: Option<&dyn Fn(usize) -> bool>) {
+    let mut first_leaf = true;
+    let mut kept: Vec<usize> = Vec::new();
+    for mut leaf in leaves {
+        if let Some(keep) = keep {
+            leaf.retain(|&si| order[segs[si].a..segs[si].b].iter().any(|&k| keep(k)));
+            if leaf.is_empty() {
+                continue;
+            }
+        }
         if !first_leaf {
             out.push('\n');
         }
@@ -659,7 +719,14 @@ fn layout_group(page: &PageRuns, rules: &[Rule], mut items: Vec<Item>, out: &mut
                 }
             }
             prev_line = s.line;
-            emit_segment(page, &items, &order[s.a..s.b], out, spans.as_deref_mut());
+            match keep {
+                Some(keep) => {
+                    kept.clear();
+                    kept.extend(order[s.a..s.b].iter().copied().filter(|&k| keep(k)));
+                    emit_segment(page, items, &kept, out, spans.as_deref_mut());
+                }
+                None => emit_segment(page, items, &order[s.a..s.b], out, spans.as_deref_mut()),
+            }
         }
     }
 }
@@ -1693,6 +1760,85 @@ mod tests {
         let w = t.chars().count() as f32 * size * 0.5;
         let (s, c) = deg.to_radians().sin_cos();
         push(p, t, x, y, x + w * c, y + w * s, size);
+    }
+
+    /// Pages laid out among each other: each page's text with its window.
+    fn among(pages: &[PageRuns]) -> Vec<String> {
+        let edges: Vec<Edge> = pages.iter().map(|p| crate::repeats::edge(p, 612.0)).collect();
+        (0..pages.len())
+            .map(|i| {
+                let lo = i.saturating_sub(2);
+                let hi = (i + 2).min(pages.len() - 1);
+                let window: Vec<&Edge> = edges[lo..=hi].iter().collect();
+                layout_among(&pages[i], &window, i - lo)
+            })
+            .collect()
+    }
+
+    /// Three columns of short lines that differ from page to page, under a
+    /// footer in three pieces on one baseline: page 30 of IRS Publication 17.
+    fn three_columns(i: usize) -> PageRuns {
+        let tag = (b'a' + i as u8) as char;
+        let mut parts = Vec::new();
+        for (c, x) in [72.0, 250.0, 430.0].into_iter().enumerate() {
+            parts.push((0..30).map(|k| (format!("{tag}{c}x{k} aaaa bbbb cccc"), x, 700.0 - 12.0 * k as f32, 9.0)).collect::<Vec<_>>());
+        }
+        parts.push(one(&(26 + i).to_string(), 72.0, 40.0, 9.0));
+        parts.push(one("Chapter 3 Dependents", 250.0, 40.0, 9.0));
+        parts.push(one("Publication 17 (2025)", 430.0, 40.0, 9.0));
+        page_of(&parts)
+    }
+
+    #[test]
+    fn a_footer_in_three_pieces_under_three_columns() {
+        let pages: Vec<PageRuns> = (0..5).map(three_columns).collect();
+        // alone, the pieces of the footer go with the columns above them
+        let alone = layout(&pages[2]);
+        let lines: Vec<&str> = alone.lines().collect();
+        let at = lines.iter().position(|l| *l == "28").expect("the page number is a line of its own");
+        assert!(at < lines.len() - 2, "{alone}");
+        // among its neighbours the footer is the last line, and the columns
+        // are read as before
+        for (i, text) in among(&pages).iter().enumerate() {
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines.last().copied(), Some(format!("{} Chapter 3 Dependents Publication 17 (2025)", 26 + i).as_str()));
+            let tag = (b'a' + i as u8) as char;
+            let body: Vec<&str> = lines[..lines.len() - 1].to_vec();
+            let want: Vec<String> = (0..3).flat_map(|c| (0..30).map(move |k| format!("{tag}{c}x{k} aaaa bbbb cccc"))).collect();
+            assert_eq!(body, want);
+        }
+    }
+
+    #[test]
+    fn a_page_whose_furniture_is_all_its_text() {
+        let pages: Vec<PageRuns> = (0..5).map(|_| page_of(&[one("Intentionally left blank", 200.0, 400.0, 10.0), one("Annual report", 200.0, 380.0, 10.0)])).collect();
+        for text in among(&pages) {
+            assert_eq!(text, layout(&pages[0]));
+        }
+    }
+
+    #[test]
+    fn a_turned_margin_line_stays_last() {
+        let pages: Vec<PageRuns> = (0..5)
+            .map(|i| {
+                let mut p = three_columns(i);
+                turned(&mut p, "Draft for comment", 30.0, 300.0, 9.0, 90.0);
+                p
+            })
+            .collect();
+        for (i, text) in among(&pages).iter().enumerate() {
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines[lines.len() - 1], "Draft for comment");
+            assert_eq!(lines[lines.len() - 2], format!("{} Chapter 3 Dependents Publication 17 (2025)", 26 + i));
+        }
+    }
+
+    #[test]
+    fn no_furniture_is_the_page_alone() {
+        let pages: Vec<PageRuns> = (0..5).map(|i| page_of(&[column(&format!("p{}l", (b'a' + i as u8) as char), 72.0, 700.0, 20)])).collect();
+        for (i, text) in among(&pages).iter().enumerate() {
+            assert_eq!(text, &layout(&pages[i]));
+        }
     }
 
     /// `n` lines of 10pt body text, 12pt apart: "{tag}1 aaaa aaaa ...", 200pt wide.

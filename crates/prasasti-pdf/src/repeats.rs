@@ -8,12 +8,14 @@
 //! document don't depend on the order its pages are read in.
 
 use crate::layout::direction;
-use crate::text::{PageRuns, Run};
+use crate::text::PageRuns;
 
-/// Rows kept from the top of a page.
-pub const TOP_ROWS: usize = 5;
-/// Rows kept from the bottom of a page.
-pub const BOTTOM_ROWS: usize = 4;
+/// Rows kept from the top of a page. A header is at most 4 rows deep, but a
+/// page compared with it may have other lines between the rows of a block
+/// that repeats, and the block must be seen whole to be judged too deep.
+pub const TOP_ROWS: usize = 12;
+/// Rows kept from the bottom of a page; a footer is at most 3 rows deep.
+pub const BOTTOM_ROWS: usize = 10;
 /// Two runs closer than this many points to one baseline share a row, at
 /// least; a tenth of the font size when that is more.
 const SAME_ROW: f32 = 0.5;
@@ -54,6 +56,10 @@ pub struct EdgePiece {
     /// FNV-1a hash of the piece's text, lowercased, without white space, with
     /// digits folded (see [`Kind`]).
     pub shape: u64,
+    /// For a page number written in roman letters, the hash of those letters:
+    /// a word such as "mix" or "cd" that reads as a roman numeral but repeats
+    /// unchanged on the pages around it still repeats as text.
+    pub word: Option<u64>,
     /// Indices of the piece's runs in the page's runs.
     pub runs: Vec<u32>,
 }
@@ -100,55 +106,248 @@ pub fn edge(page: &PageRuns, width: f32) -> Edge {
     let blank = |i: usize| page.text.get(runs[i].start as usize..runs[i].end as usize).is_none_or(|t| t.trim().is_empty());
     lines.retain(|&(_, a, b)| !idx[a..b].iter().all(|&i| blank(i)));
     let n = lines.len();
-    let row = |k: usize| {
+    let mut buf = Scratch::default();
+    let mut row = |k: usize| {
         let (y, a, b) = lines[k];
-        EdgeRow { y, pieces: pieces(page, &idx[a..b]) }
+        EdgeRow { y, pieces: pieces(page, &idx[a..b], &mut buf) }
     };
-    Edge {
-        top: (0..n.min(TOP_ROWS)).map(row).collect(),
-        bottom: (0..n.min(BOTTOM_ROWS)).map(|k| row(n - 1 - k)).collect(),
-        rows: n as u32,
-        width,
-    }
+    let top = (0..n.min(TOP_ROWS)).map(&mut row).collect();
+    let bottom = (0..n.min(BOTTOM_ROWS)).map(|k| row(n - 1 - k)).collect();
+    Edge { top, bottom, rows: n as u32, width }
+}
+
+/// Buffers reused across the rows of a page.
+#[derive(Default)]
+struct Scratch {
+    line: Vec<usize>,
+    text: String,
 }
 
 /// The pieces of one row, left to right: cut where two runs are an em apart.
-fn pieces(page: &PageRuns, line: &[usize]) -> Vec<EdgePiece> {
+fn pieces(page: &PageRuns, line: &[usize], buf: &mut Scratch) -> Vec<EdgePiece> {
     let runs = &page.runs;
-    let mut line = line.to_vec();
-    line.sort_by(|&a, &b| runs[a].x0.total_cmp(&runs[b].x0));
-    let mut groups: Vec<Vec<usize>> = Vec::new();
-    let mut prev: Option<&Run> = None;
-    for &i in &line {
-        let r = &runs[i];
-        match (prev, groups.last_mut()) {
-            (Some(q), Some(g)) if r.x0 - q.x1 < GAP_EM * q.size.abs().max(r.size.abs()) => g.push(i),
-            _ => groups.push(vec![i]),
+    let sorted = &mut buf.line;
+    sorted.clear();
+    sorted.extend_from_slice(line);
+    sorted.sort_by(|&a, &b| runs[a].x0.total_cmp(&runs[b].x0));
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < sorted.len() {
+        let mut end = start + 1;
+        while end < sorted.len() {
+            let (q, r) = (&runs[sorted[end - 1]], &runs[sorted[end]]);
+            if r.x0 - q.x1 >= GAP_EM * q.size.abs().max(r.size.abs()) {
+                break;
+            }
+            end += 1;
         }
-        prev = Some(r);
+        let g = &sorted[start..end];
+        start = end;
+        let s = &mut buf.text;
+        s.clear();
+        for &i in g {
+            let r = &runs[i];
+            let t = page.text.get(r.start as usize..r.end as usize).unwrap_or("");
+            s.extend(t.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase));
+        }
+        if s.is_empty() {
+            continue;
+        }
+        let (kind, shape) = shape_of(s);
+        let word = match kind {
+            Kind::Number(_) if s.chars().any(char::is_alphabetic) => Some(fnv(s.as_bytes())),
+            _ => None,
+        };
+        out.push(EdgePiece {
+            x0: g.iter().map(|&i| runs[i].x0.min(runs[i].x1)).fold(f32::INFINITY, f32::min),
+            x1: g.iter().map(|&i| runs[i].x0.max(runs[i].x1)).fold(f32::NEG_INFINITY, f32::max),
+            kind,
+            shape,
+            word,
+            runs: g.iter().map(|&i| i as u32).collect(),
+        });
     }
-    groups
-        .into_iter()
-        .filter_map(|g| {
-            let mut s = String::new();
-            for &i in &g {
-                let r = &runs[i];
-                let t = page.text.get(r.start as usize..r.end as usize).unwrap_or("");
-                s.extend(t.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase));
+    out
+}
+
+/// Two matching pieces have baselines, and one of their left edges, right
+/// edges or centres, at most this many points apart.
+const NEAR: f32 = 1.5;
+/// A piece mirrored about the page centre (odd and even pages) matches when
+/// its left edge is this close to the page width minus the other's right edge.
+const MIRROR: f32 = 2.5;
+/// Deepest header, in rows. A repeating block deeper than this at the top is a
+/// letterhead, a table header or a form, not a header.
+const DEEP_TOP: usize = 4;
+/// Deepest footer, in rows.
+const DEEP_BOTTOM: usize = 3;
+
+/// The runs of a page's header and footer rows: indices into its runs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Furniture {
+    /// Runs of the rows at the top that repeat on the pages around it.
+    pub top: Vec<u32>,
+    /// Runs of the rows at the bottom that repeat on the pages around it.
+    pub bottom: Vec<u32>,
+}
+
+impl Furniture {
+    /// No header and no footer.
+    pub fn is_empty(&self) -> bool {
+        self.top.is_empty() && self.bottom.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Top,
+    Bottom,
+}
+
+fn side_rows(e: &Edge, side: Side) -> &[EdgeRow] {
+    match side {
+        Side::Top => &e.top,
+        Side::Bottom => &e.bottom,
+    }
+}
+
+/// Whether piece `a` on a page of width `width` with baseline `ay` is the same
+/// furniture as piece `b` with baseline `by` on a page `d` pages after it.
+fn matches(a: &EdgePiece, ay: f32, b: &EdgePiece, by: f32, d: i32, width: f32) -> bool {
+    let same = match (a.kind, b.kind) {
+        // a page number counts up with the pages; a roman word that doesn't
+        // count ("mix") repeats as it is
+        (Kind::Number(x), Kind::Number(y)) => a.shape == b.shape && (y - x == d || (a.word.is_some() && a.word == b.word)),
+        (Kind::Text, Kind::Text) | (Kind::Exact, Kind::Exact) => a.shape == b.shape,
+        _ => false,
+    };
+    if !same || (ay - by).abs() > NEAR {
+        return false;
+    }
+    let centre = |p: &EdgePiece| 0.5 * (p.x0 + p.x1);
+    (a.x0 - b.x0).abs() <= NEAR || (a.x1 - b.x1).abs() <= NEAR || (centre(a) - centre(b)).abs() <= NEAR || (a.x0 - (width - b.x1)).abs() <= MIRROR
+}
+
+/// Rule 1 for row `row` of page `p` of the window: for each of its pieces,
+/// whether the same piece is on at least `need` other pages.
+fn by_text(window: &[&Edge], p: usize, row: &EdgeRow, side: Side, need: usize) -> Vec<bool> {
+    let width = window[p].width;
+    row.pieces
+        .iter()
+        .map(|q| {
+            let mut hits = 0;
+            for (j, other) in window.iter().enumerate() {
+                if j == p {
+                    continue;
+                }
+                let d = j as i32 - p as i32;
+                let found = side_rows(other, side).iter().filter(|r| (r.y - row.y).abs() <= NEAR).any(|r| r.pieces.iter().any(|o| matches(q, row.y, o, r.y, d, width)));
+                if found {
+                    hits += 1;
+                    if hits >= need {
+                        return true;
+                    }
+                }
             }
-            if s.is_empty() {
-                return None;
-            }
-            let (kind, shape) = shape_of(&s);
-            Some(EdgePiece {
-                x0: g.iter().map(|&i| runs[i].x0.min(runs[i].x1)).fold(f32::INFINITY, f32::min),
-                x1: g.iter().map(|&i| runs[i].x0.max(runs[i].x1)).fold(f32::NEG_INFINITY, f32::max),
-                kind,
-                shape: fnv(shape.as_bytes()),
-                runs: g.into_iter().map(|i| i as u32).collect(),
-            })
+            false
         })
         .collect()
+}
+
+/// How many rows of `side` peel as furniture, from the edge inwards.
+fn peel(window: &[&Edge], at: usize, side: Side, need: usize) -> usize {
+    let e = window[at];
+    let rows = side_rows(e, side);
+    let deep = match side {
+        Side::Top => DEEP_TOP,
+        Side::Bottom => DEEP_BOTTOM,
+    };
+    let mut peeled = 0;
+    for row in rows {
+        let mut rep = by_text(window, at, row, side, need);
+        if !rep.iter().any(|&r| r) {
+            break;
+        }
+        // slot-mate: a piece beside a repeated one that changes from page to
+        // page (a chapter title beside a page number) counts when on `need`
+        // other pages everything at its place is repeated by text. A
+        // neighbour's pieces are compared with the other pages of this
+        // window only.
+        for (m, q) in row.pieces.iter().enumerate() {
+            if rep[m] {
+                continue;
+            }
+            let mut hits = 0;
+            for (j, other) in window.iter().enumerate() {
+                if j == at {
+                    continue;
+                }
+                let mut over = 0;
+                let mut all = true;
+                for r in side_rows(other, side).iter().filter(|r| (r.y - row.y).abs() <= NEAR) {
+                    let flags = by_text(window, j, r, side, need);
+                    for (o, f) in r.pieces.iter().zip(flags) {
+                        if o.x0 < q.x1 && q.x0 < o.x1 {
+                            over += 1;
+                            all &= f;
+                        }
+                    }
+                }
+                if over > 0 && all {
+                    hits += 1;
+                }
+            }
+            if hits >= need {
+                rep[m] = true;
+            }
+        }
+        if !rep.iter().all(|&r| r) {
+            break;
+        }
+        peeled += 1;
+        // a block deeper than a header is no furniture, unless it is the
+        // whole page
+        if peeled > deep && e.rows as usize > rows.len() {
+            return 0;
+        }
+    }
+    if peeled > deep && peeled < e.rows as usize {
+        return 0;
+    }
+    peeled
+}
+
+/// The header and footer of page `at` of `window`, which holds the edge lines
+/// of the pages around it in page order (up to two either side). A row is
+/// furniture when, from the edge of the page inwards, every piece of it and of
+/// the rows before it repeats at the same place on the other pages: on two of
+/// them, or one when the window has three pages or fewer. Page numbers repeat
+/// when they count with the pages. A block deeper than four rows at the top or
+/// three at the bottom is not furniture, unless it is the whole page.
+pub fn furniture(window: &[&Edge], at: usize) -> Furniture {
+    let Some(e) = window.get(at) else {
+        return Furniture::default();
+    };
+    if window.len() < 2 || e.rows == 0 {
+        return Furniture::default();
+    }
+    let need = if window.len() <= 3 { 1 } else { 2 };
+    let top = peel(window, at, Side::Top, need);
+    let bottom = peel(window, at, Side::Bottom, need);
+    let mut f = Furniture::default();
+    let tops = &e.top[..top];
+    for row in tops {
+        f.top.extend(row.pieces.iter().flat_map(|p| p.runs.iter().copied()));
+    }
+    // on a short page the top and bottom rows are the same rows: a row peeled
+    // from both edges goes to the top
+    for row in e.bottom[..bottom].iter().rev() {
+        if tops.iter().any(|t| t.y == row.y) {
+            continue;
+        }
+        f.bottom.extend(row.pieces.iter().flat_map(|p| p.runs.iter().copied()));
+    }
+    f
 }
 
 /// Characters around a page number: "- 7 -", "[vii]", "(12)", "| 3 |", "• 4".
@@ -156,13 +355,13 @@ fn is_trim(c: char) -> bool {
     matches!(c, '-' | '\u{2013}' | '\u{2014}' | '[' | ']' | '(' | ')' | '.' | '|' | '\u{2022}' | '\u{00b7}')
 }
 
-/// The kind of a piece and the string its shape is hashed from, given its
-/// text lowercased without white space.
-fn shape_of(s: &str) -> (Kind, String) {
+/// The kind of a piece and the hash of its shape, given its text lowercased
+/// without white space.
+fn shape_of(s: &str) -> (Kind, u64) {
     let core = s.trim_matches(is_trim);
     if !core.is_empty() {
         let start = s.len() - s.trim_start_matches(is_trim).len();
-        let folded = || format!("{}#{}", &s[..start], &s[start + core.len()..]);
+        let folded = || Fnv::new().bytes(&s.as_bytes()[..start]).bytes(b"#").bytes(&s.as_bytes()[start + core.len()..]).0;
         let lettered = s.chars().any(char::is_alphabetic);
         if !lettered && core.len() <= 4 && core.bytes().all(|b| b.is_ascii_digit()) {
             if let Ok(v) = core.parse() {
@@ -174,19 +373,21 @@ fn shape_of(s: &str) -> (Kind, String) {
         }
     }
     if s.chars().any(char::is_alphabetic) {
-        let mut out = String::with_capacity(s.len());
+        // every run of digits is one '#'
+        let mut h = Fnv::new();
+        let mut last = '\0';
+        let mut utf8 = [0u8; 4];
         for c in s.chars() {
-            if c.is_ascii_digit() {
-                if !out.ends_with('#') {
-                    out.push('#');
-                }
-            } else {
-                out.push(c);
+            let c = if c.is_ascii_digit() { '#' } else { c };
+            if c == '#' && last == '#' {
+                continue;
             }
+            h = h.bytes(c.encode_utf8(&mut utf8).as_bytes());
+            last = c;
         }
-        return (Kind::Text, out);
+        return (Kind::Text, h.0);
     }
-    (Kind::Exact, s.to_string())
+    (Kind::Exact, fnv(s.as_bytes()))
 }
 
 /// The value of a lowercase roman numeral of up to [`ROMAN_MAX`] letters,
@@ -245,17 +446,31 @@ fn to_roman(mut v: i32) -> String {
 
 /// 64-bit FNV-1a: the same on every run and every platform.
 fn fnv(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in bytes {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    Fnv::new().bytes(bytes).0
+}
+
+/// FNV-1a, fed in parts.
+#[derive(Clone, Copy)]
+struct Fnv(u64);
+
+impl Fnv {
+    fn new() -> Fnv {
+        Fnv(0xcbf2_9ce4_8422_2325)
     }
-    h
+
+    fn bytes(mut self, bytes: &[u8]) -> Fnv {
+        for &b in bytes {
+            self.0 ^= b as u64;
+            self.0 = self.0.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        self
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::text::Run;
 
     /// A page from (text, x, y, size) runs, upright, about half an em per letter.
     fn page(runs: &[(&str, f32, f32, f32)]) -> PageRuns {
@@ -372,13 +587,13 @@ mod tests {
     }
 
     #[test]
-    fn a_long_page_keeps_five_rows_at_the_top_and_four_at_the_bottom() {
-        let rows: Vec<String> = (0..20).map(|i| format!("Line {i}")).collect();
+    fn a_long_page_keeps_twelve_rows_at_the_top_and_ten_at_the_bottom() {
+        let rows: Vec<String> = (0..30).map(|i| format!("Line {i}")).collect();
         let runs: Vec<(&str, f32, f32, f32)> = rows.iter().enumerate().map(|(i, t)| (t.as_str(), 72.0, 700.0 - 12.0 * i as f32, 10.0)).collect();
         let e = edge(&page(&runs), 612.0);
-        assert_eq!(e.rows, 20);
-        assert_eq!(e.top.iter().map(|r| r.y).collect::<Vec<_>>(), vec![700.0, 688.0, 676.0, 664.0, 652.0]);
-        assert_eq!(e.bottom.iter().map(|r| r.y).collect::<Vec<_>>(), vec![472.0, 484.0, 496.0, 508.0]);
+        assert_eq!(e.rows, 30);
+        assert_eq!(e.top.iter().map(|r| r.y).collect::<Vec<_>>(), (0..12).map(|i| 700.0 - 12.0 * i as f32).collect::<Vec<_>>());
+        assert_eq!(e.bottom.iter().map(|r| r.y).collect::<Vec<_>>(), (0..10).map(|i| 700.0 - 12.0 * (29 - i) as f32).collect::<Vec<_>>());
     }
 
     #[test]
@@ -387,5 +602,275 @@ mod tests {
         let e = edge(&p, 612.0);
         assert_eq!(e.rows, 1);
         assert_eq!(e.top[0].pieces.len(), 1);
+    }
+
+    /// Letters only, different for every seed: body text that never repeats.
+    fn word(seed: usize) -> String {
+        let mut v = seed * 7919 + 104_729;
+        (0..7)
+            .map(|_| {
+                let c = (b'a' + (v % 26) as u8) as char;
+                v /= 26;
+                v += 13;
+                c
+            })
+            .collect()
+    }
+
+    type Spec = Vec<(String, f32, f32, f32)>;
+
+    /// Two columns of body text, `rows` lines each, different on every page.
+    fn columns(i: usize, rows: usize) -> Spec {
+        let mut v = Vec::new();
+        for k in 0..rows {
+            let y = 700.0 - 12.0 * k as f32;
+            v.push((format!("{} {}", word(i * 1000 + k), word(i * 1000 + k + 500)), 72.0, y, 10.0));
+            v.push((format!("{} {}", word(i * 1000 + k + 200), word(i * 1000 + k + 700)), 320.0, y, 10.0));
+        }
+        v
+    }
+
+    fn pages(n: usize, f: impl Fn(usize) -> Spec) -> Vec<PageRuns> {
+        (0..n)
+            .map(|i| {
+                let spec = f(i);
+                let runs: Vec<(&str, f32, f32, f32)> = spec.iter().map(|(t, x, y, s)| (t.as_str(), *x, *y, *s)).collect();
+                page(&runs)
+            })
+            .collect()
+    }
+
+    /// The texts of the header and footer runs of page `at`.
+    fn furniture_of(ps: &[PageRuns], at: usize) -> (Vec<String>, Vec<String>) {
+        let lo = at.saturating_sub(2);
+        let hi = (at + 2).min(ps.len() - 1);
+        let edges: Vec<Edge> = ps[lo..=hi].iter().map(|p| edge(p, 612.0)).collect();
+        let window: Vec<&Edge> = edges.iter().collect();
+        let f = furniture(&window, at - lo);
+        let text = |v: &[u32]| {
+            let mut out: Vec<String> = v.iter().map(|&r| {
+                let r = &ps[at].runs[r as usize];
+                ps[at].text[r.start as usize..r.end as usize].to_string()
+            }).collect();
+            out.sort();
+            out
+        };
+        (text(&f.top), text(&f.bottom))
+    }
+
+    fn s(v: &[&str]) -> Vec<String> {
+        let mut v: Vec<String> = v.iter().map(|t| t.to_string()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn a_three_piece_footer_under_three_columns() {
+        let ps = pages(5, |i| {
+            let mut v = Spec::new();
+            for k in 0..30 {
+                let y = 700.0 - 12.0 * k as f32;
+                for (c, x) in [72.0, 250.0, 430.0].into_iter().enumerate() {
+                    v.push((word(i * 1000 + k * 3 + c), x, y, 9.0));
+                }
+            }
+            v.push(((26 + i).to_string(), 72.0, 40.0, 9.0));
+            v.push(("Chapter 3 Dependents".into(), 250.0, 40.0, 9.0));
+            v.push(("Publication 17 (2025)".into(), 450.0, 40.0, 9.0));
+            v
+        });
+        for at in 0..5 {
+            let (top, bottom) = furniture_of(&ps, at);
+            assert!(top.is_empty(), "page {at}");
+            assert_eq!(bottom, s(&[&(26 + at).to_string(), "Chapter 3 Dependents", "Publication 17 (2025)"]), "page {at}");
+        }
+    }
+
+    #[test]
+    fn a_header_over_the_right_column_only() {
+        let ps = pages(5, |i| {
+            let mut v = columns(i, 30);
+            v.push(("DIGITAL IDENTITY GUIDELINES".into(), 320.0, 750.0, 9.0));
+            v
+        });
+        let (top, bottom) = furniture_of(&ps, 2);
+        assert_eq!(top, s(&["DIGITAL IDENTITY GUIDELINES"]));
+        assert!(bottom.is_empty());
+    }
+
+    #[test]
+    fn page_numbers_mirrored_on_odd_and_even_pages() {
+        // "3" ends at the right margin on odd pages, "4" starts at the left on even ones
+        let ps = pages(5, |i| {
+            let mut v = columns(i, 30);
+            let n = (3 + i).to_string();
+            let x = if i % 2 == 0 { 540.0 - 5.0 * n.len() as f32 } else { 72.0 };
+            v.push((n, x, 40.0, 10.0));
+            v
+        });
+        for at in 0..5 {
+            let (_, bottom) = furniture_of(&ps, at);
+            assert_eq!(bottom, s(&[&(3 + at).to_string()]), "page {at}");
+        }
+    }
+
+    #[test]
+    fn roman_page_numbers_count() {
+        let numerals = ["v", "vi", "vii", "viii", "ix"];
+        let ps = pages(5, |i| {
+            let mut v = columns(i, 20);
+            v.push((numerals[i].into(), 300.0, 40.0, 10.0));
+            v
+        });
+        let (_, bottom) = furniture_of(&ps, 2);
+        assert_eq!(bottom, s(&["vii"]));
+    }
+
+    #[test]
+    fn a_roman_word_that_repeats_unchanged_is_text() {
+        // "mix" and "cd" read as roman numerals, but they don't count: they
+        // repeat as words. A lone "mix" between other words on the page
+        // around it is not furniture.
+        let ps = pages(5, |i| {
+            let mut v = columns(i, 20);
+            v.push(("MIX".into(), 72.0, 750.0, 10.0));
+            v.push(("CD".into(), 500.0, 750.0, 10.0));
+            v
+        });
+        assert_eq!(kind("mix"), Kind::Number(1009));
+        let (top, _) = furniture_of(&ps, 2);
+        assert_eq!(top, s(&["MIX", "CD"]));
+        let ps = pages(5, |i| {
+            let mut v = columns(i, 20);
+            v.push((if i == 2 { "mix".into() } else { word(i + 77) }, 72.0, 750.0, 10.0));
+            v
+        });
+        assert!(furniture_of(&ps, 2).0.is_empty());
+    }
+
+    #[test]
+    fn a_footer_whose_middle_piece_changes() {
+        let footer = |title: fn(usize) -> String| {
+            move |i: usize| {
+                let mut v = columns(i, 30);
+                v.push(((10 + i).to_string(), 72.0, 40.0, 9.0));
+                v.push((title(i), 250.0, 40.0, 9.0));
+                v.push(("Publication 17".into(), 450.0, 40.0, 9.0));
+                v
+            }
+        };
+        // page 2 has a title of its own; on the pages around it the slot
+        // holds a title that repeats, beside the number and the publication
+        let ps = pages(5, footer(|i| if i == 2 { "Filing Status".into() } else { "Chapter 3 Dependents".into() }));
+        assert_eq!(furniture_of(&ps, 2).1, s(&["12", "Filing Status", "Publication 17"]));
+        // where the chapter changes, each title still repeats on two other
+        // pages of the window
+        let ps = pages(7, footer(|i| if i <= 3 { "Chapter 3 Dependents".into() } else { "Chapter 4 Filing Status".into() }));
+        assert_eq!(furniture_of(&ps, 3).1, s(&["13", "Chapter 3 Dependents", "Publication 17"]));
+        assert_eq!(furniture_of(&ps, 4).1, s(&["14", "Chapter 4 Filing Status", "Publication 17"]));
+        // a chapter of two pages: its title is on one other page of the
+        // window, and the titles beside it on one other page each, so its
+        // footer is left where the page has it
+        let ps = pages(7, footer(|i| match i {
+            0..=2 => "Chapter 3 Dependents".into(),
+            3 | 4 => "Chapter 4 Filing Status".into(),
+            _ => "Chapter 5 Standard Deduction".into(),
+        }));
+        assert_eq!(furniture_of(&ps, 3).1, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_repeated_line_under_one_that_doesnt_is_not_furniture() {
+        let ps = pages(5, |i| {
+            let mut v = columns(i, 20);
+            v.push((word(i + 900), 72.0, 760.0, 10.0));
+            v.push(("Section heading".into(), 72.0, 740.0, 10.0));
+            v
+        });
+        assert_eq!(furniture_of(&ps, 2), (vec![], vec![]));
+    }
+
+    #[test]
+    fn seven_repeating_rows_at_the_top_are_none() {
+        let ps = pages(5, |i| {
+            let mut v = columns(i, 20);
+            for k in 0..7 {
+                v.push((format!("Letterhead line {}", word(k)), 72.0, 800.0 - 12.0 * k as f32, 10.0));
+            }
+            v
+        });
+        assert_eq!(furniture_of(&ps, 2), (vec![], vec![]));
+    }
+
+    #[test]
+    fn table_figures_with_one_digit_pattern_are_not_furniture() {
+        let ps = pages(5, |i| {
+            let mut v = columns(i, 20);
+            let a = 12_000 + 50 * i;
+            v.push((format!("{},{:03} {},{:03}", a / 1000, a % 1000, (a + 50) / 1000, (a + 50) % 1000), 72.0, 450.0, 10.0));
+            v
+        });
+        assert_eq!(furniture_of(&ps, 2), (vec![], vec![]));
+    }
+
+    #[test]
+    fn the_first_and_last_pages_and_short_files() {
+        let footer = |i: usize| {
+            move |j: usize| {
+                let mut v = columns(j + 10 * i, 20);
+                v.push(("Annual report".into(), 72.0, 40.0, 10.0));
+                v
+            }
+        };
+        // first page, two pages after it
+        let ps = pages(6, footer(0));
+        assert_eq!(furniture_of(&ps, 0).1, s(&["Annual report"]));
+        assert_eq!(furniture_of(&ps, 5).1, s(&["Annual report"]));
+        // a 2-page file: one other page is enough
+        let ps = pages(2, footer(1));
+        assert_eq!(furniture_of(&ps, 0).1, s(&["Annual report"]));
+        assert_eq!(furniture_of(&ps, 1).1, s(&["Annual report"]));
+        // a 1-page file has nothing to compare with
+        let ps = pages(1, footer(2));
+        assert_eq!(furniture_of(&ps, 0), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_page_of_one_row_goes_to_the_top() {
+        let ps = pages(5, |_| vec![("Intentionally left blank".into(), 200.0, 400.0, 10.0)]);
+        assert_eq!(furniture_of(&ps, 2), (s(&["Intentionally left blank"]), vec![]));
+    }
+
+    #[test]
+    fn a_deep_block_with_other_lines_between_its_rows_on_the_neighbours() {
+        // six rows copied at the top of every page; on the pages around the
+        // scored one, other lines fall between them, so the block reaches
+        // further down there than five rows
+        let ps = pages(5, |i| {
+            let mut v = columns(i, 20);
+            for k in 0..6 {
+                v.push((format!("Title block {}", word(k)), 72.0, 790.0 - 14.0 * k as f32, 10.0));
+                if i != 2 {
+                    v.push((word(i * 50 + k), 72.0, 783.0 - 14.0 * k as f32, 10.0));
+                }
+            }
+            v
+        });
+        assert_eq!(furniture_of(&ps, 2), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_table_header_row_beside_body_text_is_not_furniture() {
+        // the right column of pages 1 to 3 starts with the same header row,
+        // beside the first line of the left column
+        let ps = pages(5, |i| {
+            let mut v = columns(i, 20);
+            if (1..=3).contains(&i) {
+                v.push(("Term Definition".into(), 320.0, 712.0, 10.0));
+                v.push((word(i + 300), 72.0, 712.0, 10.0));
+            }
+            v
+        });
+        assert_eq!(furniture_of(&ps, 2), (vec![], vec![]));
     }
 }

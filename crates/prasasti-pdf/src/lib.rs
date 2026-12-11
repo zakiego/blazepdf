@@ -1691,6 +1691,55 @@ mod tests {
         make_pdf(&contents.iter().map(String::as_str).collect::<Vec<_>>())
     }
 
+    /// Six pages of two columns that differ from page to page, under a
+    /// running header in two pieces and over a centred page number. Pages 3
+    /// to 5 start their right column with the same table header row, beside
+    /// the first line of the left column.
+    fn six_pages_with_furniture() -> Vec<u8> {
+        let contents: Vec<String> = (1..=6)
+            .map(|n| {
+                let tag = (b'a' + n as u8) as char;
+                let head = (3..=5).contains(&n);
+                format!(
+                    "BT /F1 9 Tf 1 0 0 1 72 760 Tm (Digital Identity) Tj 1 0 0 1 420 760 Tm (Guidelines) Tj ET {}{}{}BT /F1 9 Tf 1 0 0 1 300 40 Tm ({n}) Tj ET",
+                    if head { "BT /F1 10 Tf 1 0 0 1 320 712 Tm (Term Definition) Tj ET " } else { "" },
+                    body(72.0, 712.0, &format!("p{tag}l"), 9),
+                    body(320.0, if head { 700.0 } else { 712.0 }, &format!("p{tag}r"), if head { 8 } else { 9 })
+                )
+            })
+            .collect();
+        make_pdf(&contents.iter().map(String::as_str).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn a_running_header_and_page_number_come_first_and_last() {
+        let pdf = six_pages_with_furniture();
+        let all = Document::from_bytes(pdf.clone()).unwrap().extract_text();
+        assert_eq!(Document::from_bytes(pdf.clone()).unwrap().extract_text_parallel(4), all);
+        let doc = Document::from_bytes(pdf.clone()).unwrap();
+        assert_eq!((0..6).map(|i| doc.page_text(i).unwrap()).collect::<Vec<_>>(), all);
+        for (i, text) in all.iter().enumerate() {
+            assert_eq!(&Document::from_bytes(pdf.clone()).unwrap().page_text(i).unwrap(), text);
+            let n = i + 1;
+            let tag = (b'a' + n as u8) as char;
+            let lines: Vec<&str> = text.lines().collect();
+            // the header's two pieces come first, in the order the columns
+            // are read
+            assert_eq!(lines[..2], ["Digital Identity", "Guidelines"], "page {n}:\n{text}");
+            assert_eq!(lines[lines.len() - 1], n.to_string(), "page {n}:\n{text}");
+            // the table header row stays at the top of the right column
+            let head = (3..=5).contains(&n);
+            let mut want = vec!["Digital Identity".to_string(), "Guidelines".to_string()];
+            want.extend(body_text(&format!("p{tag}l"), 9).lines().map(String::from));
+            if head {
+                want.push("Term Definition".into());
+            }
+            want.extend(body_text(&format!("p{tag}r"), if head { 8 } else { 9 }).lines().map(String::from));
+            want.push(n.to_string());
+            assert_eq!(lines, want, "page {n}");
+        }
+    }
+
     fn reads() -> usize {
         text::READS.with(|r| r.get())
     }
