@@ -16,8 +16,10 @@ use crate::repeats::Edge;
 use crate::structure::{self, StructTree};
 use crate::text::PageRuns;
 
-/// Pages read only for their edge lines whose runs a document keeps, at most.
-const AHEAD_PAGES: usize = 4;
+/// Pages read only for their edge lines whose runs a document keeps, at most:
+/// a loop needs two, and several loops or threads on one document need two
+/// each (16 pages of runs is 1 to 2 MB).
+const AHEAD_PAGES: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum XrefEntry {
@@ -581,12 +583,10 @@ impl Document {
             let edge = self.edge_of(index, runs.as_ref());
             if let Some(runs) = runs {
                 let mut ahead = self.ahead.lock().unwrap_or_else(|e| e.into_inner());
-                // drop the page furthest from this one: a loop that reaches
-                // it later reads it again, but a loop near here needs the rest
+                // drop the page read ahead longest ago: the loop that read it
+                // has most likely passed it
                 if ahead.len() >= AHEAD_PAGES {
-                    if let Some(k) = (0..ahead.len()).max_by_key(|&k| (ahead[k].0.abs_diff(index), std::cmp::Reverse(ahead[k].0))) {
-                        ahead.swap_remove(k);
-                    }
+                    ahead.remove(0);
                 }
                 ahead.push((index, runs));
             }
@@ -603,7 +603,7 @@ impl Document {
     pub(crate) fn take_ahead(&self, index: usize) -> Option<PageRuns> {
         let mut ahead = self.ahead.lock().unwrap_or_else(|e| e.into_inner());
         let k = ahead.iter().position(|(i, _)| *i == index)?;
-        Some(ahead.swap_remove(k).1)
+        Some(ahead.remove(k).1)
     }
 
     fn edge_slot(&self, index: usize) -> &OnceLock<Edge> {

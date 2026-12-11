@@ -2093,6 +2093,37 @@ mod tests {
             doc.page_text(i).unwrap();
         }
         assert_eq!(reads() - before, 3);
+
+        // two loops interleaved on one thread, pages i and 10 + i: each
+        // page is read once
+        let doc = Document::from_bytes(numbered_pages(20)).unwrap();
+        let before = reads();
+        for i in 0..10 {
+            doc.page_text(i).unwrap();
+            doc.page_text(10 + i).unwrap();
+        }
+        assert_eq!(reads() - before, 20);
+        // two threads, half the pages each, in step
+        let doc = Document::from_bytes(numbered_pages(20)).unwrap();
+        let step = std::sync::Barrier::new(2);
+        let total: usize = std::thread::scope(|sc| {
+            let loops: Vec<_> = [0, 10]
+                .into_iter()
+                .map(|from| {
+                    let (doc, step) = (&doc, &step);
+                    sc.spawn(move || {
+                        let before = reads();
+                        for i in from..from + 10 {
+                            step.wait();
+                            doc.page_text(i).unwrap();
+                        }
+                        reads() - before
+                    })
+                })
+                .collect();
+            loops.into_iter().map(|h| h.join().unwrap()).sum()
+        });
+        assert_eq!(total, 20);
     }
 
     fn edges_built() -> usize {
