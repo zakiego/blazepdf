@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/prasasti", "crates/prasasti-pdf", "crates/prasasti-txt", "crates/prasasti-cli", "crates/prasasti-python", "crates/prasasti-node"]
+members = ["crates/prasasti", "crates/prasasti-pdf", "crates/prasasti-txt", "crates/prasasti-cli", "crates/prasasti-python", "crates/prasasti-node", "bench/reading-order"]
 default-members = ["crates/prasasti", "crates/prasasti-pdf", "crates/prasasti-txt", "crates/prasasti-cli"]
 
 [workspace.package]
@@ -19,3 +19,8 @@ debug = false
 
 [profile.bench]
 inherits = "release"
+
+# The reading-order label tests score millions of made-up readings; unoptimized
+# they take minutes. Only the bench package, so the library's debug build is unchanged.
+[profile.dev.package.reading-order-bench]
+opt-level = 3
