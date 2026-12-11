@@ -38,7 +38,7 @@ It needs Rust 1.85 or later and has no C dependencies.
 | `doc.page_text_with(i, &opts)` | `Result<String>` | One page, with `TextOptions` |
 | `doc.as_pdf()` | `Option<&prasasti_pdf::Document>` | The PDF engine's own document, for its full API |
 
-A page read by position is compared with up to two pages either side of it to find its [running headers and footers](/docs/reading-order#headers-footers-and-page-numbers), so the first `page_text` of a page can read up to four neighbour pages. They are kept, so a loop over every page reads each page once. A page read before the loop, and the neighbours it read, may be read again when the loop gets to them.
+A page read by position is compared with up to two pages either side of it to find its [running headers and footers](/docs/reading-order#headers-footers-and-page-numbers), so the first `page_text` of a page can read up to four neighbour pages. They are kept, so a loop over every page reads each page once, and so do a few loops or threads on one document: up to 16 pages read ahead are kept. A page read before the loop, and the neighbours it read, may be read again when the loop gets to them. So may a page read by its tags when a page after it is read by position.
 
 Two free functions sit next to it: `prasasti::extract_text(path)` returns every page joined by a form feed, and `prasasti::detect(head)` tells you the format of a file from its first bytes without opening it.
 
