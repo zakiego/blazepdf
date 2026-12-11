@@ -601,14 +601,18 @@ pub(crate) fn median(mut v: Vec<f32>) -> f32 {
     v[mid]
 }
 
-/// A footer: each printed row one line, its runs left to right.
+/// A footer: each printed row one line, its runs left to right. When no row
+/// has two pieces an em apart and the rows fall into blocks side by side
+/// that don't overlap across and share some height (an address of two lines
+/// at the left, a page number beside it), each block is read top to bottom,
+/// the left one first.
 fn emit_rows(page: &PageRuns, mut items: Vec<Item>, out: &mut String, mut spans: Option<&mut Vec<Span>>) {
     for it in &mut items {
         it.drawn_y = it.y;
     }
     let lines = form_lines(&mut items);
     let mut order: Vec<usize> = Vec::new();
-    for (n, &(a, b)) in lines.iter().enumerate() {
+    for (n, &(a, b)) in footer_blocks(&items, &lines).into_iter().map(|k| lines[k]).collect::<Vec<_>>().iter().enumerate() {
         order.clear();
         order.extend(a..b);
         order.sort_by(|&p, &q| items[p].x0.total_cmp(&items[q].x0).then(p.cmp(&q)));
@@ -630,6 +634,51 @@ fn emit_rows(page: &PageRuns, mut items: Vec<Item>, out: &mut String, mut spans:
         }
         emit_segment(page, &items, &order, out, spans.as_deref_mut());
     }
+}
+
+/// The order of a footer's rows (see [`emit_rows`]): top to bottom, or block
+/// by block.
+fn footer_blocks(items: &[Item], lines: &[(usize, usize)]) -> Vec<usize> {
+    let top_down: Vec<usize> = (0..lines.len()).collect();
+    if lines.len() < 3 {
+        return top_down;
+    }
+    // each row's extent, when it is one piece
+    let mut extents: Vec<(f32, f32)> = Vec::with_capacity(lines.len());
+    for &(a, b) in lines {
+        let mut row: Vec<&Item> = items[a..b].iter().collect();
+        row.sort_by(|p, q| p.x0.total_cmp(&q.x0));
+        if row.windows(2).any(|w| w[1].x0 - w[0].x1 >= w[0].size.max(w[1].size)) {
+            return top_down;
+        }
+        extents.push((row.iter().map(|it| it.x0).fold(f32::INFINITY, f32::min), row.iter().map(|it| it.x1).fold(f32::NEG_INFINITY, f32::max)));
+    }
+    // blocks: rows joined while their extents overlap, left to right
+    let mut by_x: Vec<usize> = top_down.clone();
+    by_x.sort_by(|&p, &q| extents[p].0.total_cmp(&extents[q].0).then(p.cmp(&q)));
+    let mut blocks: Vec<(f32, Vec<usize>)> = Vec::new();
+    for k in by_x {
+        match blocks.last_mut() {
+            Some((x1, rows)) if extents[k].0 < *x1 => {
+                *x1 = x1.max(extents[k].1);
+                rows.push(k);
+            }
+            _ => blocks.push((extents[k].1, vec![k])),
+        }
+    }
+    // side by side: every two blocks share some height
+    let ys: Vec<(f32, f32)> = blocks.iter().map(|(_, rows)| rows.iter().map(|&k| items[lines[k].0].y).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), y| (lo.min(y), hi.max(y)))).collect();
+    let beside = ys.iter().enumerate().all(|(p, a)| ys[p + 1..].iter().all(|b| a.0 <= b.1 && b.0 <= a.1));
+    if blocks.len() < 2 || !beside {
+        return top_down;
+    }
+    blocks
+        .into_iter()
+        .flat_map(|(_, mut rows)| {
+            rows.sort_unstable();
+            rows
+        })
+        .collect()
 }
 
 fn layout_group(page: &PageRuns, rules: &[Rule], items: Vec<Item>, out: &mut String, spans: Option<&mut Vec<Span>>) {
@@ -1943,6 +1992,30 @@ mod tests {
             let lines: Vec<&str> = text.lines().collect();
             assert_eq!(lines[lines.len() - 2..], [format!("Acme Corporation Page {}", i + 1).as_str(), "Confidential Quarterly review"], "page {i}");
             assert_eq!(lines.len(), 82, "page {i}");
+        }
+    }
+
+    #[test]
+    fn a_footer_of_blocks_whose_baselines_dont_line_up_is_read_block_by_block() {
+        // "Acme Corporation" over "12 High Street, London" at the left and
+        // "Page N" at the right, set between their baselines: the address
+        // block stays together
+        let pages: Vec<PageRuns> = (0..6)
+            .map(|i| {
+                let tag = (b'a' + i as u8) as char;
+                page_of(&[
+                    column(&format!("{tag}l"), 72.0, 720.0, 40),
+                    column(&format!("{tag}r"), 320.0, 720.0, 40),
+                    one("Acme Corporation", 72.0, 48.0, 9.0),
+                    one("12 High Street, London", 72.0, 36.0, 9.0),
+                    one(&format!("Page {}", i + 1), 480.0, 42.0, 9.0),
+                ])
+            })
+            .collect();
+        for (i, text) in among(&pages).iter().enumerate() {
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines[lines.len() - 3..], ["Acme Corporation", "12 High Street, London", format!("Page {}", i + 1).as_str()], "page {i}");
+            assert_eq!(lines.len(), 83, "page {i}");
         }
     }
 
