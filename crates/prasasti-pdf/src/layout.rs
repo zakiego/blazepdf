@@ -588,7 +588,7 @@ pub(crate) fn direction(r: &Run) -> (i32, f32) {
     }
 }
 
-fn median(mut v: Vec<f32>) -> f32 {
+pub(crate) fn median(mut v: Vec<f32>) -> f32 {
     if v.is_empty() {
         return 0.0;
     }
@@ -681,13 +681,24 @@ fn layout_part(page: &PageRuns, rules: &[Rule], mut items: Vec<Item>, out: &mut 
         emit_leaves(page, &items, &order, &segs, leaves, out, spans, None);
         return;
     };
-    let top = |k: usize| f.top.contains(&(items[k].run as u32));
-    let bottom = |k: usize| f.bottom.contains(&(items[k].run as u32));
-    emit_leaves(page, &items, &order, &segs, leaves.clone(), out, spans.as_deref_mut(), Some(&top));
+    // 0 header, 1 the rest, 2 footer
+    let mut part = vec![1u8; page.runs.len()];
+    for &r in &f.top {
+        if let Some(p) = part.get_mut(r as usize) {
+            *p = 0;
+        }
+    }
+    for &r in &f.bottom {
+        if let Some(p) = part.get_mut(r as usize).filter(|p| **p == 1) {
+            *p = 2;
+        }
+    }
+    let of = |k: usize| part[items[k].run];
+    emit_leaves(page, &items, &order, &segs, leaves.clone(), out, spans.as_deref_mut(), Some(&|k| of(k) == 0));
     if !out.is_empty() && !out.ends_with('\n') {
         out.push('\n');
     }
-    emit_leaves(page, &items, &order, &segs, leaves, out, spans, Some(&|k| !top(k) && !bottom(k)));
+    emit_leaves(page, &items, &order, &segs, leaves, out, spans, Some(&|k| of(k) == 1));
 }
 
 /// Write the leaves' segments (each sorted by line, then left to right) line
