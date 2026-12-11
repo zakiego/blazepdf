@@ -775,6 +775,87 @@ class Rescored(unittest.TestCase):
         self.assertNotIn("worse_pages", self.base()["tagged-auto"]["p17.pdf"])
 
 
+class FurnitureOut(unittest.TestCase):
+    """furniture_out: running headers and footers out of place (step 4)."""
+
+    # printed-rows --pieces of a page: a header in two pieces over two
+    # columns, a footer in two pieces under them, and a turned notice
+    PIECES = "\n".join(
+        [
+            "0\t1\tDigital Identity",
+            "0\t1\tGuidelines",
+            "1\t0\tleft column first line",
+            "1\t0\tright column first line",
+            "2\t0\tleft column last line",
+            "2\t0\tright column last line",
+            "3\t1\tPublication 17",
+            "3\t1\t28",
+            "-1\t1\tDraft for comment",
+        ]
+    )
+    LEFT = ["left column first line", "left column last line"]
+    RIGHT = ["right column first line", "right column last line"]
+
+    def count(self, lines: list[str], pieces: str | None = None) -> int:
+        return ro_score.furniture_out(pieces or self.PIECES, "\n".join(lines))
+
+    def test_in_place(self):
+        self.assertEqual(self.count(["Digital Identity Guidelines", *self.LEFT, *self.RIGHT, "Publication 17 28", "Draft for comment"]), 0)
+
+    def test_a_footer_piece_between_two_columns_counts(self):
+        self.assertEqual(self.count(["Digital Identity Guidelines", *self.LEFT, "Publication 17", *self.RIGHT, "28"]), 1)
+
+    def test_the_same_piece_last_counts_nothing(self):
+        self.assertEqual(self.count(["Digital Identity Guidelines", *self.LEFT, *self.RIGHT, "Publication 17", "28"]), 0)
+
+    def test_a_header_piece_after_the_first_column_counts(self):
+        self.assertEqual(self.count(["Digital Identity", *self.LEFT, "Guidelines", *self.RIGHT, "Publication 17 28"]), 1)
+
+    def test_a_turned_margin_line_after_the_page_number_counts_nothing(self):
+        self.assertEqual(self.count(["Digital Identity Guidelines", *self.LEFT, *self.RIGHT, "Publication 17 28", "Draft for comment"]), 0)
+        # turned text that is not an artifact (a figure label) follows the footer by design too
+        pieces = self.PIECES.replace("-1\t1\tDraft for comment", "-1\t0\tAxis label")
+        self.assertEqual(self.count(["Digital Identity Guidelines", *self.LEFT, *self.RIGHT, "Publication 17 28", "Axis label"], pieces), 0)
+
+    def test_a_table_header_marked_as_an_artifact_inside_the_body_counts_nothing(self):
+        pieces = self.PIECES + "\n1\t1\tTable 108 (continued)"
+        self.assertEqual(self.count(["Digital Identity Guidelines", *self.LEFT, "Table 108 (continued)", *self.RIGHT, "Publication 17 28"], pieces), 0)
+
+    def test_a_footer_piece_glued_to_body_text_counts(self):
+        self.assertEqual(self.count(["Digital Identity Guidelines", *self.LEFT, *self.RIGHT[:1], "right column last line Publication 17", "28"]), 1)
+
+    def test_a_short_footer_piece_is_found_at_its_last_line(self):
+        # "28" also stands alone in the body: the footer is the last one
+        self.assertEqual(self.count(["Digital Identity Guidelines", "28", *self.LEFT, *self.RIGHT, "Publication 17", "28"]), 0)
+
+    def test_a_body_line_made_of_turned_letters_is_still_body(self):
+        # the NIST margin notice is turned; "factors" has only letters of it,
+        # but it isn't made of whole turned runs, so it is body text after
+        # the page number
+        pieces = "\n".join(
+            [
+                "0\t0\tAuthenticators that combine",
+                "1\t0\tfor both authentication",
+                "2\t0\tfactors",
+                "3\t1\t11",
+                "-1\t1\tThis publication is available free of charge from: https://doi.org/10.6028/NIST.SP.800-63b",
+            ]
+        )
+        notice = "This publication is available free of charge from: https://doi.org/10.6028/NIST.SP.800-63b"
+        self.assertEqual(self.count(["Authenticators that combine", "for both authentication", "11", "factors", notice], pieces), 1)
+        self.assertEqual(self.count(["Authenticators that combine", "for both authentication", "factors", "11", notice], pieces), 0)
+        # turned text drawn a glyph per run is still turned text
+        glyphs = "\n".join(f"-1\t1\t{c}" for c in "Draft")
+        self.assertEqual(self.count(["Authenticators that combine", "for both authentication", "factors", "11", "D r a f t"], pieces.split("\n-1")[0] + "\n" + glyphs), 0)
+
+    def test_a_page_without_artifacts_counts_nothing(self):
+        self.assertEqual(self.count(["anything"], "1\t0\tbody"), 0)
+
+    def test_furniture_out_ratchets(self):
+        self.assertIn("furniture_out", ro.TAGGED_METRICS)
+        self.assertIn("furniture_out", ro.LOWER_IS_BETTER)
+
+
 @unittest.skipUnless(ro.CLI.exists() and (ro.DL / "p17.pdf").exists(), "needs the release CLI and the reading-order corpus")
 class Orders(unittest.TestCase):
     """The bench reads each section in the order it names (review-1-4)."""

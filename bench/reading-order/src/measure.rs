@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use prasasti_pdf::layout::layout;
+use prasasti_pdf::layout::layout_among;
+use prasasti_pdf::repeats::{edge, Edge};
 use prasasti_pdf::text::PageRuns;
 
 use crate::families::Family;
@@ -43,9 +44,23 @@ pub struct FamilyResult {
     pub shown: String,
 }
 
-fn read(p: &Page, reader: Reader) -> Option<String> {
+fn read(f: &Family, p: &Page, reader: Reader) -> Option<String> {
     match reader {
-        Reader::Layout => catch_unwind(AssertUnwindSafe(|| layout(&p.runs))).ok(),
+        Reader::Layout => catch_unwind(AssertUnwindSafe(|| {
+            // the edge lines of the pages around it, in page order
+            let edges: Vec<Edge> = p
+                .before
+                .iter()
+                .rev()
+                .chain(std::iter::once(&p.runs))
+                .chain(&p.after)
+                .map(|r| edge(r, f.width))
+                .collect();
+            let window: Vec<&Edge> = edges.iter().collect();
+            layout_among(&p.runs, &window, p.before.len())
+        }))
+        .ok(),
+        // top to bottom reads the page alone
         Reader::Raster => Some(raster(&p.runs)),
     }
 }
@@ -91,7 +106,7 @@ pub fn run_family(f: &Family, plan: &Plan) -> FamilyResult {
         let p = f.generate(&mut rng);
         p.fingerprint(&mut buf);
         res.fingerprint.write(buf.as_bytes());
-        let out = read(&p, plan.reader);
+        let out = read(f, &p, plan.reader);
         let (s, panicked) = match &out {
             Some(o) => (score_page(&p, o), false),
             None => (all_missing(&p), true),

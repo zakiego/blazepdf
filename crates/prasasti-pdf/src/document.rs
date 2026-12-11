@@ -12,7 +12,14 @@ use crate::filters;
 use crate::lex::skip_ws;
 use crate::object::*;
 use crate::parser::Parser;
+use crate::repeats::Edge;
 use crate::structure::{self, StructTree};
+use crate::text::PageRuns;
+
+/// Pages read only for their edge lines whose runs a document keeps, at most:
+/// a loop needs two, and several loops or threads on one document need two
+/// each (16 pages of runs is 1 to 2 MB).
+const AHEAD_PAGES: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum XrefEntry {
@@ -84,6 +91,13 @@ pub struct Document {
     encrypt_ref: Option<ObjRef>,
     pages: OnceLock<Vec<PageInfo>>,
     structure: OnceLock<Option<StructTree>>,
+    /// The edge lines of each page, filled when `page_text` reads a page's
+    /// runs. A whole-document extraction holds its own and drops them as it
+    /// goes.
+    edges: OnceLock<Vec<OnceLock<Edge>>>,
+    /// Runs of pages read only for their edge lines, kept for when the page
+    /// itself is read: at most [`AHEAD_PAGES`].
+    ahead: Mutex<Vec<(usize, PageRuns)>>,
     pub(crate) fonts: Mutex<HashMap<ObjRef, Arc<crate::font::Font>>>,
     header_offset: usize,
     recovered: bool,
@@ -155,6 +169,8 @@ impl Document {
             encrypt_ref: None,
             pages: OnceLock::new(),
             structure: OnceLock::new(),
+            edges: OnceLock::new(),
+            ahead: Mutex::new(Vec::new()),
             fonts: Mutex::new(HashMap::new()),
             header_offset,
             recovered,
@@ -556,6 +572,54 @@ impl Document {
             }
         }
         self.pages().len()
+    }
+
+    /// The edge lines of page `index` (see [`crate::repeats`]). The first
+    /// time, read from the page's runs, which are kept for when the page
+    /// itself is read. A page whose runs can't be read has none.
+    pub(crate) fn edge(&self, index: usize) -> &Edge {
+        self.edge_slot(index).get_or_init(|| {
+            let runs = crate::read_runs(self, index);
+            let edge = self.edge_of(index, runs.as_ref());
+            if let Some(runs) = runs {
+                let mut ahead = self.ahead.lock().unwrap_or_else(|e| e.into_inner());
+                // drop the page read ahead longest ago: the loop that read it
+                // has most likely passed it
+                if ahead.len() >= AHEAD_PAGES {
+                    ahead.remove(0);
+                }
+                ahead.push((index, runs));
+            }
+            edge
+        })
+    }
+
+    /// Keep the edge lines of page `index` from its runs, just read.
+    pub(crate) fn fill_edge(&self, index: usize, runs: Option<&PageRuns>) {
+        self.edge_slot(index).get_or_init(|| self.edge_of(index, runs));
+    }
+
+    /// The runs of page `index` when they were read ahead for its edge lines.
+    pub(crate) fn take_ahead(&self, index: usize) -> Option<PageRuns> {
+        let mut ahead = self.ahead.lock().unwrap_or_else(|e| e.into_inner());
+        let k = ahead.iter().position(|(i, _)| *i == index)?;
+        Some(ahead.remove(k).1)
+    }
+
+    fn edge_slot(&self, index: usize) -> &OnceLock<Edge> {
+        &self.edges.get_or_init(|| (0..self.pages().len()).map(|_| OnceLock::new()).collect())[index]
+    }
+
+    pub(crate) fn edge_of(&self, index: usize, runs: Option<&PageRuns>) -> Edge {
+        let b = self.pages()[index].media_box;
+        let width = (b[2] - b[0]).abs() as f32;
+        let left = b[0].min(b[2]) as f32;
+        let empty = || Edge { width, ..Edge::default() };
+        let e = match runs {
+            Some(runs) => std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::repeats::edge(runs, width))).unwrap_or_else(|_| empty()),
+            None => empty(),
+        };
+        Edge { left, ..e }
     }
 
     /// All pages in order, with inherited attributes.

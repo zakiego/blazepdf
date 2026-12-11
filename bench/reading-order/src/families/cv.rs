@@ -63,6 +63,8 @@ pub fn generate(rng: &mut Rng) -> Page {
         truths: vec![t],
         cluster: String::new(),
         desc: cv.desc,
+        before: Vec::new(),
+        after: Vec::new(),
     }
 }
 

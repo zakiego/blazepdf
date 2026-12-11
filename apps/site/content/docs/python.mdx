@@ -40,6 +40,8 @@ Opens a document and detects its format from the content.
 
 `threads=0` uses every core. Any other number uses that many threads.
 
+A page read by position is compared with up to two pages either side of it to find its [running headers and footers](/docs/reading-order#headers-footers-and-page-numbers), so the first `page_text` of a page can read up to four neighbour pages. They are kept, so a loop over every page reads each page once, and so do a few loops or threads on one document: up to 16 pages read ahead are kept. A page read before the loop, and the neighbours it read, may be read again when the loop gets to them. So may a page read by its tags when a page after it is read by position.
+
 `order` picks how a page is put in [reading order](/docs/reading-order#tagged-pdfs): `"auto"` follows the tags of a tagged PDF on pages where they can be trusted and the position of the text elsewhere, `"geometry"` uses the position of the text only, and `"tags"` follows the tags on every page that has them.
 
 ```python

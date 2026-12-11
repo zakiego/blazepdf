@@ -779,10 +779,31 @@ fn write_piece(
 /// `None` (read it by position) when no leaf has text on the page, or, with
 /// `gate`, when the tags can't be trusted.
 pub fn page_text(page: &mut PageRuns, leaves: &[Leaf], gate: bool) -> Option<String> {
+    let plan = plan(page, leaves, gate)?;
+    Some(plan.emit(page))
+}
+
+/// A page to read in the order of its tags: [`page_text`] decided, not yet
+/// written.
+pub(crate) struct Plan {
+    pieces: Vec<Piece>,
+    o: Ordered,
+    gate: bool,
+}
+
+/// Whether [`page_text`] reads the page by its tags, without touching it.
+pub(crate) fn plan(page: &PageRuns, leaves: &[Leaf], gate: bool) -> Option<Plan> {
     let pieces = pieces(page);
     let o = order(&pieces, leaves);
     if o.stats.tagged == 0 || (gate && !trusted(&o.stats)) {
         return None;
     }
-    Some(emit(page, &pieces, &o, gate))
+    Some(Plan { pieces, o, gate })
+}
+
+impl Plan {
+    /// The text of the page the plan was made from.
+    pub(crate) fn emit(&self, page: &mut PageRuns) -> String {
+        emit(page, &self.pieces, &self.o, self.gate)
+    }
 }

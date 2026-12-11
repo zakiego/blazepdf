@@ -28,6 +28,7 @@
 //!    masthead rule, a frame) says nothing about rows. The rules of a grid
 //!    split a region inside it into its rows. Underlines are not rules.
 
+use crate::repeats::{furniture, Edge, Furniture};
 use crate::text::{PageRuns, Rule, Run};
 
 /// The segments of a group and the rules drawn over them.
@@ -424,6 +425,24 @@ pub fn layout(page: &PageRuns) -> String {
     layout_with(page, None)
 }
 
+/// [`layout`] of a page among the pages around it: `window` holds the edge
+/// lines of up to two pages either side and of the page itself, in page
+/// order, and `at` is the page's place in it. Rows at the top or bottom that
+/// repeat on the pages around it (see [`furniture`]) are a header and a
+/// footer, and only their place changes: the page is cut as [`layout`] cuts
+/// it, the header's text comes first in the order the cut reads it, then the
+/// rest, then the footer, each of its printed rows one line with its pieces
+/// left to right (a footer in three pieces under three columns is one line).
+/// White space on a header or footer row is left out. Turned text follows as
+/// in [`layout`].
+pub fn layout_among(page: &PageRuns, window: &[&Edge], at: usize) -> String {
+    let f = furniture(window, at);
+    if f.is_empty() {
+        return layout_with(page, None);
+    }
+    layout_full(page, None, Some(&f))
+}
+
 /// Where a run's text landed in the output of [`layout`]: the run's index and
 /// the byte range of its text. Runs dropped as a duplicate have none.
 #[derive(Clone, Copy, Debug)]
@@ -440,7 +459,11 @@ pub(crate) fn layout_spans(page: &PageRuns) -> (String, Vec<Span>) {
     (out, spans)
 }
 
-fn layout_with(page: &PageRuns, mut spans: Option<&mut Vec<Span>>) -> String {
+fn layout_with(page: &PageRuns, spans: Option<&mut Vec<Span>>) -> String {
+    layout_full(page, spans, None)
+}
+
+fn layout_full(page: &PageRuns, mut spans: Option<&mut Vec<Span>>, furniture: Option<&Furniture>) -> String {
     let runs = &page.runs;
     if runs.is_empty() {
         return String::new();
@@ -497,7 +520,22 @@ fn layout_with(page: &PageRuns, mut spans: Option<&mut Vec<Span>>) -> String {
         }
         // rules are drawn upright: they say nothing about a turned group
         let rules: &[Rule] = if upright { &page.rules } else { &[] };
-        layout_group(page, rules, items, &mut out, spans.as_deref_mut());
+        match furniture.filter(|_| upright) {
+            Some(f) => {
+                // white space around a furniture piece moves with it and is
+                // left out: it would only pad the row's line. A space between
+                // two words of a piece is the piece's own and stays
+                let bottom: Vec<Item> = items.iter().copied().filter(|it| f.bottom.contains(&(it.run as u32)) && !f.blank.contains(&(it.run as u32))).collect();
+                layout_part(page, rules, items, &mut out, spans.as_deref_mut(), Some(f));
+                if !bottom.is_empty() {
+                    if !out.is_empty() && !out.ends_with('\n') {
+                        out.push('\n');
+                    }
+                    emit_rows(page, bottom, &mut out, spans.as_deref_mut());
+                }
+            }
+            None => layout_group(page, rules, items, &mut out, spans.as_deref_mut()),
+        }
     }
     while out.ends_with('\n') {
         out.pop();
@@ -554,7 +592,7 @@ pub(crate) fn direction(r: &Run) -> (i32, f32) {
     }
 }
 
-fn median(mut v: Vec<f32>) -> f32 {
+pub(crate) fn median(mut v: Vec<f32>) -> f32 {
     if v.is_empty() {
         return 0.0;
     }
@@ -563,7 +601,94 @@ fn median(mut v: Vec<f32>) -> f32 {
     v[mid]
 }
 
-fn layout_group(page: &PageRuns, rules: &[Rule], mut items: Vec<Item>, out: &mut String, mut spans: Option<&mut Vec<Span>>) {
+/// A footer: each printed row one line, its runs left to right. When no row
+/// has two pieces an em apart and the rows fall into blocks side by side
+/// that don't overlap across and share some height (an address of two lines
+/// at the left, a page number beside it), each block is read top to bottom,
+/// the left one first.
+fn emit_rows(page: &PageRuns, mut items: Vec<Item>, out: &mut String, mut spans: Option<&mut Vec<Span>>) {
+    for it in &mut items {
+        it.drawn_y = it.y;
+    }
+    let lines = form_lines(&mut items);
+    let mut order: Vec<usize> = Vec::new();
+    for (n, &(a, b)) in footer_blocks(&items, &lines).into_iter().map(|k| lines[k]).collect::<Vec<_>>().iter().enumerate() {
+        order.clear();
+        order.extend(a..b);
+        order.sort_by(|&p, &q| items[p].x0.total_cmp(&items[q].x0).then(p.cmp(&q)));
+        // drop exact duplicates (text drawn twice for a bold effect)
+        let mut last: Option<usize> = None;
+        order.retain(|&k| {
+            let it = &items[k];
+            let twice = last.is_some_and(|l| {
+                let l = &items[l];
+                (it.x0 - l.x0).abs() < 0.05 * it.size && (it.drawn_y - l.drawn_y).abs() < 0.05 * it.size && run_text(page, &page.runs[it.run]) == run_text(page, &page.runs[l.run])
+            });
+            if !twice {
+                last = Some(k);
+            }
+            !twice
+        });
+        if n > 0 {
+            out.push('\n');
+        }
+        emit_segment(page, &items, &order, out, spans.as_deref_mut());
+    }
+}
+
+/// The order of a footer's rows (see [`emit_rows`]): top to bottom, or block
+/// by block.
+fn footer_blocks(items: &[Item], lines: &[(usize, usize)]) -> Vec<usize> {
+    let top_down: Vec<usize> = (0..lines.len()).collect();
+    if lines.len() < 3 {
+        return top_down;
+    }
+    // each row's extent, when it is one piece
+    let mut extents: Vec<(f32, f32)> = Vec::with_capacity(lines.len());
+    for &(a, b) in lines {
+        let mut row: Vec<&Item> = items[a..b].iter().collect();
+        row.sort_by(|p, q| p.x0.total_cmp(&q.x0));
+        if row.windows(2).any(|w| w[1].x0 - w[0].x1 >= w[0].size.max(w[1].size)) {
+            return top_down;
+        }
+        extents.push((row.iter().map(|it| it.x0).fold(f32::INFINITY, f32::min), row.iter().map(|it| it.x1).fold(f32::NEG_INFINITY, f32::max)));
+    }
+    // blocks: rows joined while their extents overlap, left to right
+    let mut by_x: Vec<usize> = top_down.clone();
+    by_x.sort_by(|&p, &q| extents[p].0.total_cmp(&extents[q].0).then(p.cmp(&q)));
+    let mut blocks: Vec<(f32, Vec<usize>)> = Vec::new();
+    for k in by_x {
+        match blocks.last_mut() {
+            Some((x1, rows)) if extents[k].0 < *x1 => {
+                *x1 = x1.max(extents[k].1);
+                rows.push(k);
+            }
+            _ => blocks.push((extents[k].1, vec![k])),
+        }
+    }
+    // side by side: every two blocks share some height
+    let ys: Vec<(f32, f32)> = blocks.iter().map(|(_, rows)| rows.iter().map(|&k| items[lines[k].0].y).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), y| (lo.min(y), hi.max(y)))).collect();
+    let beside = ys.iter().enumerate().all(|(p, a)| ys[p + 1..].iter().all(|b| a.0 <= b.1 && b.0 <= a.1));
+    if blocks.len() < 2 || !beside {
+        return top_down;
+    }
+    blocks
+        .into_iter()
+        .flat_map(|(_, mut rows)| {
+            rows.sort_unstable();
+            rows
+        })
+        .collect()
+}
+
+fn layout_group(page: &PageRuns, rules: &[Rule], items: Vec<Item>, out: &mut String, spans: Option<&mut Vec<Span>>) {
+    layout_part(page, rules, items, out, spans, None);
+}
+
+/// [`layout_group`]; with `furniture`, the group is still cut whole, but its
+/// header runs come out first, in the order the cut reads them, then the
+/// rest, and its footer runs are left out.
+fn layout_part(page: &PageRuns, rules: &[Rule], mut items: Vec<Item>, out: &mut String, mut spans: Option<&mut Vec<Span>>, furniture: Option<&Furniture>) {
     let runs = &page.runs;
     // 1. lines
     for it in &mut items {
@@ -633,9 +758,52 @@ fn layout_group(page: &PageRuns, rules: &[Rule], mut items: Vec<Item>, out: &mut
     xy_cut(&cx, &page_order, all, &mut leaves, &mut bans, 0);
 
     // 4. emit
-    let mut first_leaf = true;
-    for mut leaf in leaves {
+    for leaf in &mut leaves {
         leaf.sort_by(|&p, &q| segs[p].line.cmp(&segs[q].line).then(segs[p].x0.total_cmp(&segs[q].x0)));
+    }
+    let Some(f) = furniture else {
+        emit_leaves(page, &items, &order, &segs, leaves, out, spans, None);
+        return;
+    };
+    // 0 header, 1 the rest, 2 footer, 3 white space of either, left out
+    let mut part = vec![1u8; page.runs.len()];
+    for &r in &f.top {
+        if let Some(p) = part.get_mut(r as usize) {
+            *p = 0;
+        }
+    }
+    for &r in &f.bottom {
+        if let Some(p) = part.get_mut(r as usize).filter(|p| **p == 1) {
+            *p = 2;
+        }
+    }
+    for &r in &f.blank {
+        if let Some(p) = part.get_mut(r as usize) {
+            *p = 3;
+        }
+    }
+    let of = |k: usize| part[items[k].run];
+    emit_leaves(page, &items, &order, &segs, leaves.clone(), out, spans.as_deref_mut(), Some(&|k| of(k) == 0));
+    if !out.is_empty() && !out.ends_with('\n') {
+        out.push('\n');
+    }
+    emit_leaves(page, &items, &order, &segs, leaves, out, spans, Some(&|k| of(k) == 1));
+}
+
+/// Write the leaves' segments (each sorted by line, then left to right) line
+/// by line; with `keep`, only the items it takes, and a leaf with nothing kept
+/// writes nothing.
+#[allow(clippy::too_many_arguments)]
+fn emit_leaves(page: &PageRuns, items: &[Item], order: &[usize], segs: &[Seg], leaves: Vec<Vec<usize>>, out: &mut String, mut spans: Option<&mut Vec<Span>>, keep: Option<&dyn Fn(usize) -> bool>) {
+    let mut first_leaf = true;
+    let mut kept: Vec<usize> = Vec::new();
+    for mut leaf in leaves {
+        if let Some(keep) = keep {
+            leaf.retain(|&si| order[segs[si].a..segs[si].b].iter().any(|&k| keep(k)));
+            if leaf.is_empty() {
+                continue;
+            }
+        }
         if !first_leaf {
             out.push('\n');
         }
@@ -651,7 +819,14 @@ fn layout_group(page: &PageRuns, rules: &[Rule], mut items: Vec<Item>, out: &mut
                 }
             }
             prev_line = s.line;
-            emit_segment(page, &items, &order[s.a..s.b], out, spans.as_deref_mut());
+            match keep {
+                Some(keep) => {
+                    kept.clear();
+                    kept.extend(order[s.a..s.b].iter().copied().filter(|&k| keep(k)));
+                    emit_segment(page, items, &kept, out, spans.as_deref_mut());
+                }
+                None => emit_segment(page, items, &order[s.a..s.b], out, spans.as_deref_mut()),
+            }
         }
     }
 }
@@ -1685,6 +1860,195 @@ mod tests {
         let w = t.chars().count() as f32 * size * 0.5;
         let (s, c) = deg.to_radians().sin_cos();
         push(p, t, x, y, x + w * c, y + w * s, size);
+    }
+
+    /// Pages laid out among each other: each page's text with its window.
+    fn among(pages: &[PageRuns]) -> Vec<String> {
+        let edges: Vec<Edge> = pages.iter().map(|p| crate::repeats::edge(p, 612.0)).collect();
+        (0..pages.len())
+            .map(|i| {
+                let lo = i.saturating_sub(2);
+                let hi = (i + 2).min(pages.len() - 1);
+                let window: Vec<&Edge> = edges[lo..=hi].iter().collect();
+                layout_among(&pages[i], &window, i - lo)
+            })
+            .collect()
+    }
+
+    /// Three columns of short lines that differ from page to page, under a
+    /// footer in three pieces on one baseline: page 30 of IRS Publication 17.
+    fn three_columns(i: usize) -> PageRuns {
+        let tag = (b'a' + i as u8) as char;
+        let mut parts = Vec::new();
+        for (c, x) in [72.0, 250.0, 430.0].into_iter().enumerate() {
+            parts.push((0..30).map(|k| (format!("{tag}{c}x{k} aaaa bbbb cccc"), x, 700.0 - 12.0 * k as f32, 9.0)).collect::<Vec<_>>());
+        }
+        parts.push(one(&(26 + i).to_string(), 72.0, 40.0, 9.0));
+        parts.push(one("Chapter 3 Dependents", 250.0, 40.0, 9.0));
+        parts.push(one("Publication 17 (2025)", 430.0, 40.0, 9.0));
+        page_of(&parts)
+    }
+
+    #[test]
+    fn a_footer_in_three_pieces_under_three_columns() {
+        let pages: Vec<PageRuns> = (0..5).map(three_columns).collect();
+        // alone, the pieces of the footer go with the columns above them
+        let alone = layout(&pages[2]);
+        let lines: Vec<&str> = alone.lines().collect();
+        let at = lines.iter().position(|l| *l == "28").expect("the page number is a line of its own");
+        assert!(at < lines.len() - 2, "{alone}");
+        // among its neighbours the footer is the last line, and the columns
+        // are read as before
+        for (i, text) in among(&pages).iter().enumerate() {
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines.last().copied(), Some(format!("{} Chapter 3 Dependents Publication 17 (2025)", 26 + i).as_str()));
+            let tag = (b'a' + i as u8) as char;
+            let body: Vec<&str> = lines[..lines.len() - 1].to_vec();
+            let want: Vec<String> = (0..3).flat_map(|c| (0..30).map(move |k| format!("{tag}{c}x{k} aaaa bbbb cccc"))).collect();
+            assert_eq!(body, want);
+        }
+    }
+
+    #[test]
+    fn a_blank_run_on_a_footer_row_moves_with_it() {
+        // a footer "1", a run of spaces more than an em away, "Quarterly
+        // review", under two columns: the blank run leaves with the row and
+        // no line of white space is left between the columns
+        let pages: Vec<PageRuns> = (0..5)
+            .map(|i| {
+                let tag = (b'a' + i as u8) as char;
+                page_of(&[
+                    column(&format!("{tag}l"), 72.0, 700.0, 20),
+                    column(&format!("{tag}r"), 320.0, 700.0, 20),
+                    one(&(1 + i).to_string(), 72.0, 40.0, 10.0),
+                    one("     ", 200.0, 40.0, 10.0),
+                    one("Quarterly review", 450.0, 40.0, 10.0),
+                ])
+            })
+            .collect();
+        for (i, text) in among(&pages).iter().enumerate() {
+            let lines: Vec<&str> = text.lines().collect();
+            assert!(lines.iter().all(|l| !l.trim().is_empty()), "page {i}: {text}");
+            assert!(lines.last().is_some_and(|l| l.starts_with(&(1 + i).to_string()) && l.ends_with("Quarterly review")), "page {i}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_space_run_inside_a_header_or_footer_stays() {
+        // every word its own run and every space its own run, narrower than
+        // the gap the layout puts a space in (a tight line): the spaces are
+        // part of the piece and stay, or the words would be glued
+        let words = |ws: &[&str], x: f32, y: f32| -> Vec<(String, f32, f32, f32)> {
+            let mut out = Vec::new();
+            let mut x = x;
+            for (k, w) in ws.iter().enumerate() {
+                out.push((w.to_string(), x, y, 9.0));
+                x += 4.5 * w.chars().count() as f32;
+                if k + 1 < ws.len() {
+                    out.push((" ".to_string(), x, y, 2.0));
+                    x += 1.0;
+                }
+            }
+            out
+        };
+        let pages: Vec<PageRuns> = (0..6)
+            .map(|i| {
+                let tag = (b'a' + i as u8) as char;
+                page_of(&[
+                    words(&["The", "Annual", "Report"], 72.0, 750.0),
+                    words(&["Quarterly", "review"], 420.0, 750.0),
+                    column(&format!("{tag}l"), 72.0, 720.0, 40),
+                    column(&format!("{tag}r"), 320.0, 720.0, 40),
+                    words(&["Page", "ten"], 72.0, 40.0),
+                    words(&["The", "Annual", "Report"], 420.0, 40.0),
+                ])
+            })
+            .collect();
+        for (i, text) in among(&pages).iter().enumerate() {
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines[..2], ["The Annual Report", "Quarterly review"], "page {i}: {text}");
+            assert_eq!(lines.last().copied(), Some("Page ten The Annual Report"), "page {i}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_footer_of_two_rows_is_read_row_by_row() {
+        // "Acme Corporation ... Page N" over "Confidential ... Quarterly
+        // review", under two columns: one line per printed row
+        let pages: Vec<PageRuns> = (0..6)
+            .map(|i| {
+                let tag = (b'a' + i as u8) as char;
+                page_of(&[
+                    column(&format!("{tag}l"), 72.0, 700.0, 40),
+                    column(&format!("{tag}r"), 320.0, 700.0, 40),
+                    one("Acme Corporation", 72.0, 52.0, 9.0),
+                    one(&format!("Page {}", i + 1), 480.0, 52.0, 9.0),
+                    one("Confidential", 72.0, 40.0, 9.0),
+                    one("Quarterly review", 480.0, 40.0, 9.0),
+                ])
+            })
+            .collect();
+        for (i, text) in among(&pages).iter().enumerate() {
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines[lines.len() - 2..], [format!("Acme Corporation Page {}", i + 1).as_str(), "Confidential Quarterly review"], "page {i}");
+            assert_eq!(lines.len(), 82, "page {i}");
+        }
+    }
+
+    #[test]
+    fn a_footer_of_blocks_whose_baselines_dont_line_up_is_read_block_by_block() {
+        // "Acme Corporation" over "12 High Street, London" at the left and
+        // "Page N" at the right, set between their baselines: the address
+        // block stays together
+        let pages: Vec<PageRuns> = (0..6)
+            .map(|i| {
+                let tag = (b'a' + i as u8) as char;
+                page_of(&[
+                    column(&format!("{tag}l"), 72.0, 720.0, 40),
+                    column(&format!("{tag}r"), 320.0, 720.0, 40),
+                    one("Acme Corporation", 72.0, 48.0, 9.0),
+                    one("12 High Street, London", 72.0, 36.0, 9.0),
+                    one(&format!("Page {}", i + 1), 480.0, 42.0, 9.0),
+                ])
+            })
+            .collect();
+        for (i, text) in among(&pages).iter().enumerate() {
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines[lines.len() - 3..], ["Acme Corporation", "12 High Street, London", format!("Page {}", i + 1).as_str()], "page {i}");
+            assert_eq!(lines.len(), 83, "page {i}");
+        }
+    }
+
+    #[test]
+    fn a_page_whose_furniture_is_all_its_text() {
+        let pages: Vec<PageRuns> = (0..5).map(|_| page_of(&[one("Intentionally left blank", 200.0, 400.0, 10.0), one("Annual report", 200.0, 380.0, 10.0)])).collect();
+        for text in among(&pages) {
+            assert_eq!(text, layout(&pages[0]));
+        }
+    }
+
+    #[test]
+    fn a_turned_margin_line_stays_last() {
+        let pages: Vec<PageRuns> = (0..5)
+            .map(|i| {
+                let mut p = three_columns(i);
+                turned(&mut p, "Draft for comment", 30.0, 300.0, 9.0, 90.0);
+                p
+            })
+            .collect();
+        for (i, text) in among(&pages).iter().enumerate() {
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines[lines.len() - 1], "Draft for comment");
+            assert_eq!(lines[lines.len() - 2], format!("{} Chapter 3 Dependents Publication 17 (2025)", 26 + i));
+        }
+    }
+
+    #[test]
+    fn no_furniture_is_the_page_alone() {
+        let pages: Vec<PageRuns> = (0..5).map(|i| page_of(&[column(&format!("p{}l", (b'a' + i as u8) as char), 72.0, 700.0, 20)])).collect();
+        for (i, text) in among(&pages).iter().enumerate() {
+            assert_eq!(text, &layout(&pages[i]));
+        }
     }
 
     /// `n` lines of 10pt body text, 12pt apart: "{tag}1 aaaa aaaa ...", 200pt wide.
@@ -2920,6 +3284,36 @@ mod tests {
             push(&mut p, &value, 560.0 - value.len() as f32 * 5.0, y, 560.0, y, 10.0);
         }
         timed("flush-right values", p);
+        // a top row of 800 pieces an em apart on five pages, every second
+        // piece the same on each page and the others changing: the pieces
+        // that change ask whether everything at their place repeats on the
+        // other pages
+        let pages: Vec<PageRuns> = (0..5)
+            .map(|i| {
+                let mut p = PageRuns::default();
+                for k in 0..800 {
+                    let t = if k % 2 == 0 { "ab".to_string() } else { format!("{}{}{}", (b'a' + i as u8) as char, (b'a' + (k % 26) as u8) as char, (b'a' + (k / 26 % 26) as u8) as char) };
+                    let x = 20.0 + 12.0 * k as f32;
+                    push(&mut p, &t, x, 760.0, x + 2.0 * t.len() as f32, 760.0, 2.0);
+                }
+                for k in 0..40 {
+                    let y = 720.0 - 12.0 * k as f32;
+                    for x in [72.0, 320.0] {
+                        let t = format!("p{i} {x} line {k} aaaa");
+                        push(&mut p, &t, x, y, x + 5.0 * t.len() as f32, y, 10.0);
+                    }
+                }
+                p
+            })
+            .collect();
+        let t = std::time::Instant::now();
+        let text = among(&pages);
+        let took = t.elapsed();
+        assert!(text.iter().all(|t| !t.is_empty()));
+        // about 1.3 s in a debug build on an M4 and 4 s on the Windows CI
+        // runner; the cubic version this guards against takes 3.7 s in a
+        // release build, many times that in debug
+        assert!(took < std::time::Duration::from_secs(12), "wide row among its neighbours took {took:?}");
     }
 
     /// One run across the whole line (a rule of underscores, leader dots) does

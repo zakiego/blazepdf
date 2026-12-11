@@ -1,6 +1,6 @@
 //! The page families. Ids, seeds and generators are fixed: changing one changes its numbers.
 
-use crate::page::Page;
+use crate::page::{neighbours, style_rng, Doc, Page, DOC_DESC};
 use crate::rng::Rng;
 
 mod bank_statement;
@@ -29,14 +29,44 @@ pub struct Family {
     /// The generator. Pages come from `generate`, which adds the line rules
     /// every family shares.
     draw: fn(&mut Rng) -> Page,
+    /// The blocks of the page's header and footer that repeat on the pages
+    /// around it. A family with none draws no neighbour pages.
+    pub furniture: &'static [&'static str],
+    /// The blocks a "table-head" neighbour copies (the letterhead and the
+    /// table's header row); a family with none draws "deep" instead.
+    pub copies: &'static [&'static str],
+    /// The page's width: a mirrored header turns about its centre.
+    pub width: f32,
 }
 
 impl Family {
-    /// The next page of the family, with the shared line rules.
+    /// The next page of the family, with the shared line rules, and the
+    /// pages around it in its document when the family has furniture. The
+    /// neighbours are drawn from a second stream after the page, so the page
+    /// is what it was before neighbours were drawn.
     pub fn generate(&self, rng: &mut Rng) -> Page {
         let mut p = (self.draw)(rng);
         crate::page::merge_rules(&mut p.runs);
         p.derive_line_rules();
+        if !self.furniture.is_empty() {
+            let mut st = style_rng(rng);
+            st.next();
+            let mut doc = Doc::draw(&mut st, !self.copies.is_empty());
+            // the first page of a document 10%, the last 10%
+            let around = match st.below(10) {
+                0 => (0, 2),
+                1 => (2, 0),
+                _ => (2, 2),
+            };
+            let (before, after) = neighbours(&p.runs, self.furniture, self.copies, self.width, &mut st, doc, around);
+            if before.is_empty() && after.is_empty() {
+                doc = Doc::Alone;
+            }
+            p.before = before;
+            p.after = after;
+            p.desc.push_str(DOC_DESC);
+            p.desc.push_str(doc.name());
+        }
         p
     }
 }
@@ -47,102 +77,153 @@ pub const FAMILIES: &[Family] = &[
         probe_name: "g_prose",
         seed: 0x1234_5678_9ABC_DEF1,
         draw: prose_columns::generate,
+        furniture: &["H", "F", "PG"],
+        copies: &[],
+        width: 612.0,
     },
     Family {
         id: "cards",
         probe_name: "g_cards",
         seed: 0x0BAD_CAFE_1234_5679,
         draw: cards::generate,
+        furniture: &[],
+        copies: &[],
+        width: 612.0,
     },
     Family {
         id: "scan-skew",
         probe_name: "g_ocr",
         seed: 0x0DDB_A11D_EADB_EEF1,
         draw: scan_skew::generate,
+        furniture: &[],
+        copies: &[],
+        width: 612.0,
     },
     Family {
         id: "cv-sidebar",
         probe_name: "g_side",
         seed: 0x5EED_5EED_5EED_5EE1,
         draw: cv_sidebar::generate,
+        furniture: &[],
+        copies: &[],
+        width: 612.0,
     },
     Family {
         id: "letter",
         probe_name: "g_inv",
         seed: 0x7777_1234_ABCD_0001,
         draw: letter::generate,
+        furniture: &[],
+        copies: &[],
+        width: 612.0,
     },
     Family {
         id: "form",
         probe_name: "f_form",
         seed: 0xF0F0_1234_5678_0001,
         draw: form::generate,
+        furniture: &[],
+        copies: &[],
+        width: 612.0,
     },
     Family {
         id: "newsletter",
         probe_name: "f_news",
         seed: 0xF0F0_1234_5678_0002,
         draw: newsletter::generate,
+        furniture: &["FT", "PG"],
+        copies: &[],
+        width: 612.0,
     },
     Family {
         id: "paper",
         probe_name: "f_paper",
         seed: 0xF0F0_1234_5678_0003,
         draw: paper::generate,
+        furniture: &["PG"],
+        copies: &[],
+        width: 612.0,
     },
     Family {
         id: "slides",
         probe_name: "f_slide",
         seed: 0xF0F0_1234_5678_0004,
         draw: slides::generate,
+        furniture: &["FL", "FC", "PG"],
+        copies: &[],
+        width: 720.0,
     },
     Family {
         id: "receipt",
         probe_name: "f_receipt",
         seed: 0xF0F0_1234_5678_0005,
         draw: receipt::generate,
+        furniture: &[],
+        copies: &[],
+        width: 612.0,
     },
     Family {
         id: "invoice",
         probe_name: "f_inv2",
         seed: 0xF0F0_1234_5678_0006,
         draw: invoice::generate,
+        furniture: &["F"],
+        copies: &["NM", "L", "R", "Hd", "Hq", "Hp", "Ha"],
+        width: 612.0,
     },
     Family {
         id: "contract",
         probe_name: "n_legal",
         seed: 0xABCD_0005_0000_0001,
         draw: contract::generate,
+        furniture: &["FL", "FM", "FR", "PG"],
+        copies: &[],
+        width: 612.0,
     },
     Family {
         id: "bank-statement",
         probe_name: "n_bank",
         seed: 0xABCD_0005_0000_0002,
         draw: bank_statement::generate,
+        furniture: &["FT"],
+        copies: &["BK", "BA", "ST", "SP", "Hd", "He", "Hf", "Hg", "Hh"],
+        width: 612.0,
     },
     Family {
         id: "gov-form",
         probe_name: "n_gov",
         seed: 0xABCD_0005_0000_0003,
         draw: gov_form::generate,
+        furniture: &[],
+        copies: &[],
+        width: 612.0,
     },
     Family {
         id: "poster",
         probe_name: "n_poster",
         seed: 0xABCD_0005_0000_0004,
         draw: poster::generate,
+        furniture: &[],
+        copies: &[],
+        width: 612.0,
     },
     Family {
         id: "resume",
         probe_name: "n_resume",
         seed: 0xABCD_0005_0000_0005,
         draw: resume::generate,
+        furniture: &[],
+        copies: &[],
+        width: 612.0,
     },
     Family {
         id: "cv",
         probe_name: "cv",
         seed: 0xC0FF_EE12_3456_789B,
         draw: cv::generate,
+        furniture: &[],
+        copies: &[],
+        width: 612.0,
     },
 ];
 
@@ -926,6 +1007,8 @@ mod rule_tests {
         for _ in 0..PAGES {
             let mut p = f.generate(&mut rng);
             p.runs.rules.clear();
+            p.before.clear();
+            p.after.clear();
             if let Some(i) = p.desc.find(crate::page::RULES_DESC) {
                 p.desc.truncate(i);
             }
@@ -1032,5 +1115,154 @@ mod rule_place_tests {
             }
         }
         assert!(failures.is_empty(), "\n{}", failures.join("\n"));
+    }
+}
+
+#[cfg(test)]
+mod neighbour_tests {
+    use super::*;
+    use crate::page::{block_of, Fnv, PageRuns, Run};
+    use prasasti_pdf::repeats::edge;
+    use std::collections::{HashMap, HashSet};
+
+    /// Pages per family the tests below look at.
+    const PAGES: usize = 400;
+
+    /// A page as it reads alone: no neighbours, no document style.
+    fn alone(mut p: Page) -> Page {
+        p.before.clear();
+        p.after.clear();
+        if let Some(i) = p.desc.find(DOC_DESC) {
+            p.desc.truncate(i);
+        }
+        p
+    }
+
+    fn doc_of(p: &Page) -> Option<&str> {
+        p.desc.find(DOC_DESC).map(|i| &p.desc[i + DOC_DESC.len()..])
+    }
+
+    /// Drawing neighbours takes nothing from a family's main stream: with the
+    /// neighbours and the document style taken off, every page is the page it
+    /// was before neighbours were drawn (fingerprints of the first 400 pages
+    /// recorded on 0dc0192). The families without furniture don't change at all.
+    #[test]
+    fn neighbours_leave_the_pages_as_they_were() {
+        let before: &[(&str, u64)] = &[
+            ("prose-columns", 0xb0db7e32ef5ec3e9),
+            ("cards", 0x6fbc6b9472426683),
+            ("scan-skew", 0x10b10caaf3b2ce83),
+            ("cv-sidebar", 0x2b164c53554cca08),
+            ("letter", 0xa8d42e1532e3b1ee),
+            ("form", 0x7248c06877da4fd7),
+            ("newsletter", 0xbdd5191180d66da9),
+            ("paper", 0xf0b4d5f36e4a3e01),
+            ("slides", 0x07f425a9093c33f1),
+            ("receipt", 0xf6f5423f6111715f),
+            ("invoice", 0x3daac26e360c14e2),
+            ("contract", 0x76c046ed8c052755),
+            ("bank-statement", 0xb206624ca9f4d1cf),
+            ("gov-form", 0xcb74a25920d14f69),
+            ("poster", 0x1178bd620a17d563),
+            ("resume", 0x223419e89f135913),
+            ("cv", 0x0e87c2425fe85a3a),
+        ];
+        let got: Vec<(&str, u64)> = FAMILIES
+            .iter()
+            .map(|f| {
+                let mut rng = Rng(f.seed);
+                let mut h = Fnv::default();
+                let mut buf = String::new();
+                for _ in 0..PAGES {
+                    let p = f.generate(&mut rng);
+                    if f.furniture.is_empty() {
+                        assert!(p.before.is_empty() && p.after.is_empty() && doc_of(&p).is_none(), "{}", f.id);
+                    }
+                    alone(p).fingerprint(&mut buf);
+                    h.write(buf.as_bytes());
+                }
+                (f.id, h.0)
+            })
+            .collect();
+        assert_eq!(got, before);
+    }
+
+    /// An "alone" page has no neighbours, every other page has some (at most
+    /// two each side), and every style is drawn.
+    #[test]
+    fn neighbours_of_an_alone_page_are_empty() {
+        for f in FAMILIES.iter().filter(|f| !f.furniture.is_empty()) {
+            let mut rng = Rng(f.seed);
+            let mut seen: HashMap<String, usize> = HashMap::new();
+            for i in 0..PAGES {
+                let p = f.generate(&mut rng);
+                let doc = doc_of(&p).unwrap_or_else(|| panic!("{} page {i}: no document style", f.id)).to_string();
+                let none = p.before.is_empty() && p.after.is_empty();
+                assert_eq!(doc == "alone", none, "{} page {i}: {doc}", f.id);
+                assert!(p.before.len() <= 2 && p.after.len() <= 2, "{} page {i}", f.id);
+                *seen.entry(doc).or_default() += 1;
+            }
+            let mut want = vec!["alone", "same", "mirror", "chapter", "other", "body-repeat"];
+            want.push(if f.copies.is_empty() { "deep" } else { "table-head" });
+            for d in want {
+                assert!(seen.contains_key(d), "{}: no {d} page in {PAGES}: {seen:?}", f.id);
+            }
+        }
+    }
+
+    /// The shapes of every piece of every printed row of a page, each with
+    /// the runs it is made of: the edge lines of each row alone.
+    fn pieces(p: &PageRuns, width: f32) -> Vec<(u64, Vec<u32>)> {
+        let mut ys: Vec<f32> = p.runs.iter().filter(|r| r.y0 == r.y1).map(|r| r.y0).collect();
+        ys.sort_by(|a, b| b.total_cmp(a));
+        ys.dedup();
+        let mut out = Vec::new();
+        for y in ys {
+            let keep: Vec<usize> = (0..p.runs.len()).filter(|&i| p.runs[i].y0 == y && p.runs[i].y1 == y).collect();
+            let row = PageRuns {
+                text: p.text.clone(),
+                runs: keep.iter().map(|&i| p.runs[i]).collect::<Vec<Run>>(),
+                ..PageRuns::default()
+            };
+            let e = edge(&row, width);
+            for r in &e.top {
+                for piece in e.pieces(r) {
+                    out.push((piece.shape, e.runs(piece).iter().map(|&k| keep[k as usize] as u32).collect()));
+                }
+            }
+        }
+        out
+    }
+
+    /// No filler line of a neighbour has the shape of a line of the scored
+    /// page, and only the styles that copy a body line have one in common
+    /// with it that isn't furniture.
+    #[test]
+    fn neighbour_body_lines_are_not_the_pages() {
+        let copying = ["body-repeat", "deep", "table-head"];
+        for f in FAMILIES.iter().filter(|f| !f.furniture.is_empty()) {
+            let mut rng = Rng(f.seed);
+            for i in 0..PAGES {
+                let p = f.generate(&mut rng);
+                let doc = doc_of(&p).unwrap_or_default().to_string();
+                let shapes: HashSet<u64> = pieces(&p.runs, f.width).into_iter().map(|(s, _)| s).collect();
+                for (k, n) in p.before.iter().chain(&p.after).enumerate() {
+                    for (shape, runs) in pieces(n, f.width) {
+                        if !shapes.contains(&shape) {
+                            continue;
+                        }
+                        for &r in &runs {
+                            let run = &n.runs[r as usize];
+                            let t = &n.text[run.start as usize..run.end as usize];
+                            let block = block_of(t);
+                            assert!(block.is_some(), "{} page {i} ({doc}) neighbour {k}: filler {t:?} has the shape of a line of the page", f.id);
+                            if !copying.contains(&doc.as_str()) {
+                                assert!(block.is_some_and(|b| f.furniture.contains(&b)), "{} page {i} ({doc}) neighbour {k}: body line {t:?} copied", f.id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
