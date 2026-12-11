@@ -581,8 +581,10 @@ impl Document {
             let edge = self.edge_of(index, runs.as_ref());
             if let Some(runs) = runs {
                 let mut ahead = self.ahead.lock().unwrap_or_else(|e| e.into_inner());
+                // drop the page furthest from this one: a loop that reaches
+                // it later reads it again, but a loop near here needs the rest
                 if ahead.len() >= AHEAD_PAGES {
-                    if let Some(k) = (0..ahead.len()).min_by_key(|&k| ahead[k].0) {
+                    if let Some(k) = (0..ahead.len()).max_by_key(|&k| (ahead[k].0.abs_diff(index), std::cmp::Reverse(ahead[k].0))) {
                         ahead.swap_remove(k);
                     }
                 }

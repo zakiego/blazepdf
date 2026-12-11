@@ -1799,7 +1799,12 @@ mod tests {
     /// Six pages of two columns under a running header in two pieces and over
     /// a page number.
     fn six_pages() -> Vec<u8> {
-        let contents: Vec<String> = (1..=6)
+        numbered_pages(6)
+    }
+
+    /// [`six_pages`] with `pages` pages.
+    fn numbered_pages(pages: usize) -> Vec<u8> {
+        let contents: Vec<String> = (1..=pages)
             .map(|n| {
                 format!(
                     "BT /F1 9 Tf 1 0 0 1 72 760 Tm (Digital Identity) Tj 1 0 0 1 420 760 Tm (Guidelines: page {n}) Tj ET {}{}BT /F1 9 Tf 1 0 0 1 300 40 Tm ({n}) Tj ET",
@@ -1916,6 +1921,25 @@ mod tests {
         let before = reads();
         doc.page_text(3).unwrap();
         assert_eq!(reads() - before, 5);
+
+        // a page further on read first keeps four neighbours; a loop from the
+        // start then drops those furthest from it, not the pages it reads
+        // ahead, and reads each page it reaches once
+        let doc = Document::from_bytes(numbered_pages(10)).unwrap();
+        doc.page_text(5).unwrap();
+        let before = reads();
+        for i in 0..4 {
+            doc.page_text(i).unwrap();
+        }
+        assert_eq!(reads() - before, 3);
+        // the same backwards
+        let doc = Document::from_bytes(numbered_pages(10)).unwrap();
+        doc.page_text(4).unwrap();
+        let before = reads();
+        for i in (6..10).rev() {
+            doc.page_text(i).unwrap();
+        }
+        assert_eq!(reads() - before, 3);
     }
 
     fn edges_built() -> usize {
