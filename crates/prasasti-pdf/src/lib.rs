@@ -126,14 +126,17 @@ fn extract_page(doc: &Document, index: usize, opts: &TextOptions) -> String {
 }
 
 /// The runs of a page; `None` when reading it panicked. Runs read ahead for
-/// a neighbour's edge lines are taken, not read again, and the page's own
-/// edge lines are kept in the document.
+/// a neighbour's edge lines are taken, not read again. A page that can't be
+/// read keeps its empty edge lines in the document; one that can keeps them
+/// when it is read by position (see [`finish_page`]).
 fn page_runs(doc: &Document, index: usize) -> Option<text::PageRuns> {
     if let Some(runs) = doc.take_ahead(index) {
         return Some(runs);
     }
     let runs = read_runs(doc, index);
-    doc.fill_edge(index, runs.as_ref());
+    if runs.is_none() {
+        doc.fill_edge(index, None);
+    }
     runs
 }
 
@@ -163,6 +166,9 @@ const WINDOW: usize = 2;
 fn finish_page<'a>(doc: &Document, index: usize, mut runs: text::PageRuns, opts: &TextOptions, window: &Window<'a>) -> String {
     let run = std::panic::AssertUnwindSafe(|| {
         let by_position = |runs: &text::PageRuns| {
+            // the page's own edge lines from its runs as read: a page read by
+            // its tags builds none
+            doc.fill_edge(index, Some(runs));
             let (edges, at) = window();
             layout::layout_among(runs, &edges, at)
         };
@@ -2144,6 +2150,18 @@ mod tests {
         assert_eq!(edges_built() - before, 5);
         assert_eq!(all[3], Document::from_bytes(six_tagged_pages(&[3])).unwrap().page_text_with(3, &geometry).unwrap());
         assert_eq!(all[2], Document::from_bytes(six_tagged_pages(&[])).unwrap().page_text_with(2, &auto).unwrap());
+        // a page_text loop: the same, a page read by its tags builds none
+        let doc = Document::from_bytes(six_tagged_pages(&[])).unwrap();
+        let before = edges_built();
+        for i in 0..6 {
+            doc.page_text_with(i, &auto).unwrap();
+        }
+        assert_eq!(edges_built() - before, 0);
+        let doc = Document::from_bytes(six_tagged_pages(&[3])).unwrap();
+        let before = edges_built();
+        let looped: Vec<String> = (0..6).map(|i| doc.page_text_with(i, &auto).unwrap()).collect();
+        assert_eq!(edges_built() - before, 5);
+        assert_eq!(looped, all);
     }
 
     #[test]
