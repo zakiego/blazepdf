@@ -88,6 +88,11 @@ pub struct Page {
     pub cluster: String,
     /// Every parameter the generator drew, for `--show`.
     pub desc: String,
+    /// The pages before this one in its document, nearest first, at most
+    /// two. Not scored: a reader may look at them (see [`neighbours`]).
+    pub before: Vec<PageRuns>,
+    /// The pages after it, nearest first, at most two.
+    pub after: Vec<PageRuns>,
 }
 
 /// Append one run of text with a baseline from (x0, y0) to (x1, y1).
@@ -463,6 +468,8 @@ impl Page {
             truths,
             cluster,
             desc,
+            before,
+            after,
         } = self;
         let PageRuns {
             text,
@@ -504,6 +511,48 @@ impl Page {
         for r in rules {
             let Rule { x0, y0, x1, y1 } = r;
             let _ = writeln!(s, "rule {x0:?} {y0:?} {x1:?} {y1:?}");
+        }
+        // neighbour pages: only when a page has them, for the same reason
+        for (side, pages) in [("before", before), ("after", after)] {
+            for (k, n) in pages.iter().enumerate() {
+                let PageRuns {
+                    text,
+                    runs,
+                    rules,
+                    marks,
+                } = n;
+                let _ = write!(s, "{side} {k}\n{text}\n");
+                for r in runs {
+                    let Run {
+                        start,
+                        end,
+                        x0,
+                        y0,
+                        x1,
+                        y1,
+                        size,
+                        space,
+                    } = r;
+                    let _ = writeln!(
+                        s,
+                        "{start} {end} {x0:?} {y0:?} {x1:?} {y1:?} {size:?} {space:?}"
+                    );
+                }
+                for m in marks {
+                    let Mark {
+                        at,
+                        x,
+                        y,
+                        mcid,
+                        scope,
+                    } = m;
+                    let _ = writeln!(s, "mark {at} {x:?} {y:?} {mcid} {scope}");
+                }
+                for r in rules {
+                    let Rule { x0, y0, x1, y1 } = r;
+                    let _ = writeln!(s, "rule {x0:?} {y0:?} {x1:?} {y1:?}");
+                }
+            }
         }
         let _ = write!(s, "{truths:?}");
     }
@@ -732,6 +781,8 @@ impl From<GenPage> for Page {
             }],
             cluster: g.cluster,
             desc: g.desc,
+            before: Vec::new(),
+            after: Vec::new(),
         }
     }
 }
@@ -743,4 +794,219 @@ impl From<Gen5> for Page {
         let Gen5 { g, .. } = g;
         g.into()
     }
+}
+
+/// Where a page's description says what its document is like (see [`Doc`]):
+/// last, after the rule style.
+pub const DOC_DESC: &str = " | doc ";
+
+/// What the pages around a page are like. Labels don't change with it: the
+/// styles a correct reading reads as it reads the page alone are the decoys
+/// for a reader that takes too much for a header or footer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Doc {
+    /// No neighbours.
+    Alone,
+    /// The furniture copied onto every neighbour.
+    Same,
+    /// The pages one away have the furniture mirrored about the centre of the
+    /// page (left and right pages of a book), the pages two away copied.
+    Mirror,
+    /// The middle or widest footer piece has other words on the pages after
+    /// (a chapter title that changes beside a page number that goes on).
+    Chapter,
+    /// Lines with other words where the furniture is: no repeat.
+    Other,
+    /// The furniture copied 6 to 20 points higher or lower: no repeat.
+    Shifted,
+    /// The furniture copied, and the first line of the right-hand column (or
+    /// the last line of the left-hand one) too.
+    BodyRepeat,
+    /// The furniture copied, and the first 6 body rows too.
+    Deep,
+    /// The furniture copied, and the letterhead blocks and the header row of
+    /// the table (page 2 of a statement).
+    TableHead,
+}
+
+impl Doc {
+    pub fn name(self) -> &'static str {
+        match self {
+            Doc::Alone => "alone",
+            Doc::Same => "same",
+            Doc::Mirror => "mirror",
+            Doc::Chapter => "chapter",
+            Doc::Other => "other",
+            Doc::Shifted => "shifted",
+            Doc::BodyRepeat => "body-repeat",
+            Doc::Deep => "deep",
+            Doc::TableHead => "table-head",
+        }
+    }
+
+    /// alone 25%, same 25%, mirror, chapter and other 10% each, shifted 5%,
+    /// body-repeat 10%, and deep 5% (table-head instead when `table_head`).
+    pub fn draw(st: &mut Rng, table_head: bool) -> Doc {
+        match st.below(20) {
+            0..=4 => Doc::Alone,
+            5..=9 => Doc::Same,
+            10..=11 => Doc::Mirror,
+            12..=13 => Doc::Chapter,
+            14..=15 => Doc::Other,
+            16 => Doc::Shifted,
+            17..=18 => Doc::BodyRepeat,
+            _ if table_head => Doc::TableHead,
+            _ => Doc::Deep,
+        }
+    }
+}
+
+/// The block of a run: the letters its key starts with ("PG" for "PG17_").
+pub fn block_of(text: &str) -> Option<&str> {
+    let key = &text[..text.find('_')?];
+    let end = key.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(key.len());
+    (end > 0).then(|| &key[..end])
+}
+
+/// A neighbour page's furniture: page numbers count by the distance, so
+/// "PG3_" is "PG2_" on the page before and "PG4_" on the page after.
+fn counted(text: &str, d: i32) -> String {
+    let Some(key_end) = text.find('_') else {
+        return text.to_string();
+    };
+    if block_of(text) != Some("PG") {
+        return text.to_string();
+    }
+    let n: i32 = text[2..key_end].parse().unwrap_or(0);
+    format!("PG{}{}", (n + d).max(0), &text[key_end..])
+}
+
+/// Filler text of `chars` characters from [`W`] turned by `turn` letters.
+fn filler(turn: usize, chars: usize) -> String {
+    let w = format!("{} {}", &W[turn % W.len()..], &W[..turn % W.len()]);
+    let t: String = w.chars().cycle().take(chars.max(1)).collect();
+    // a line never starts or ends with a space
+    t.trim().to_string().replace("  ", " ")
+}
+
+/// The pages before and after a page in its document, nearest first, in
+/// `style`: `before` and `after` pages (at most 2 each). The runs whose
+/// block is in `furniture` are the page's header and footer; `copies` are
+/// the blocks a table-head neighbour copies; `width` is the page's width.
+///
+/// A neighbour's body is filler inside the box of the page's body, on the
+/// page's first and last body baselines (the same grid, other words), from
+/// `W` turned by 7 to 40 letters on each neighbour. Everything is drawn
+/// from `st`.
+pub fn neighbours(
+    page: &PageRuns,
+    furniture: &[&str],
+    copies: &[&str],
+    width: f32,
+    st: &mut Rng,
+    style: Doc,
+    (nb, na): (usize, usize),
+) -> (Vec<PageRuns>, Vec<PageRuns>) {
+    let text = |r: &Run| &page.text[r.start as usize..r.end as usize];
+    let is_furniture = |r: &Run| block_of(text(r)).is_some_and(|b| furniture.contains(&b));
+    let upright = |r: &Run| r.y0 == r.y1;
+    let furn: Vec<Run> = page.runs.iter().filter(|r| is_furniture(r)).copied().collect();
+    let body: Vec<Run> = page.runs.iter().filter(|r| !is_furniture(r) && upright(r)).copied().collect();
+    if style == Doc::Alone || furn.is_empty() || body.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let (bx0, bx1) = body.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(a, b), r| (a.min(r.x0), b.max(r.x1)));
+    let (top, bottom) = body.iter().fold((f32::NEG_INFINITY, f32::INFINITY), |(a, b), r| (a.max(r.y0), b.min(r.y0)));
+    let mut sizes: Vec<f32> = body.iter().map(|r| r.size).collect();
+    sizes.sort_by(f32::total_cmp);
+    let size = sizes[sizes.len() / 2];
+    let same_row = |a: f32, b: f32| (a - b).abs() <= 0.5f32.max(0.1 * size);
+    // body rows, top first: baselines of the body runs
+    let mut rows: Vec<f32> = Vec::new();
+    let mut by_y = body.clone();
+    by_y.sort_by(|a, b| b.y0.total_cmp(&a.y0));
+    for r in &by_y {
+        if !rows.last().is_some_and(|&y| same_row(y, r.y0)) {
+            rows.push(r.y0);
+        }
+    }
+    // the body runs a neighbour copies
+    let copied: Vec<Run> = match style {
+        Doc::BodyRepeat => {
+            let mid = (bx0 + bx1) / 2.0;
+            let right = body.iter().filter(|r| r.x0 >= mid).max_by(|a, b| a.y0.total_cmp(&b.y0).then(b.x0.total_cmp(&a.x0)));
+            let left = || body.iter().filter(|r| r.x0 < mid).min_by(|a, b| a.y0.total_cmp(&b.y0).then(a.x0.total_cmp(&b.x0)));
+            right.or_else(left).into_iter().copied().collect()
+        }
+        Doc::Deep => {
+            let deep = &rows[..rows.len().min(6)];
+            body.iter().filter(|r| deep.iter().any(|&y| same_row(y, r.y0))).copied().collect()
+        }
+        Doc::TableHead => page
+            .runs
+            .iter()
+            .filter(|r| block_of(text(r)).is_some_and(|b| copies.contains(&b)))
+            .copied()
+            .collect(),
+        _ => Vec::new(),
+    };
+    // the footer piece a chapter changes: the middle of three or more, else the widest
+    let changed: Option<usize> = (style == Doc::Chapter)
+        .then(|| {
+            let low: Vec<usize> = (0..furn.len()).filter(|&k| furn[k].y0 < bottom).collect();
+            let side = if low.is_empty() { (0..furn.len()).collect() } else { low };
+            let mut on_row: Vec<usize> = side.clone();
+            on_row.sort_by(|&a, &b| furn[a].x0.total_cmp(&furn[b].x0));
+            if on_row.len() >= 3 {
+                Some(on_row[on_row.len() / 2])
+            } else {
+                side.into_iter().max_by(|&a, &b| (furn[a].x1 - furn[a].x0).total_cmp(&(furn[b].x1 - furn[b].x0)))
+            }
+        })
+        .flatten();
+    let shift = if style == Doc::Shifted {
+        let s = st.range(6.0, 20.0);
+        if st.below(2) == 0 { s } else { -s }
+    } else {
+        0.0
+    };
+    let mut one = |d: i32| -> PageRuns {
+        let turn = 7 + st.below(34);
+        let mut n = PageRuns::default();
+        let put = |n: &mut PageRuns, t: &str, r: &Run, x0: f32, x1: f32, y: f32| push(n, t, x0, y, x1, y, r.size);
+        // furniture
+        for (k, r) in furn.iter().enumerate() {
+            let t = text(r);
+            let mirrored = style == Doc::Mirror && d.abs() == 1;
+            let (x0, x1) = if mirrored { (width - r.x1, width - r.x0) } else { (r.x0, r.x1) };
+            let other = style == Doc::Other || (changed == Some(k) && d > 0);
+            let t = if other { filler(turn + 3 * k, t.chars().count()) } else { counted(t, d) };
+            if r.y0 == r.y1 {
+                put(&mut n, &t, r, x0, x1, r.y0 + shift);
+            } else {
+                push(&mut n, &t, r.x0, r.y0, r.x1, r.y1, r.size);
+            }
+        }
+        for r in &copied {
+            put(&mut n, text(r), r, r.x0, r.x1, r.y0);
+        }
+        // filler body on the page's grid, clear of the copied runs
+        let pitch = 1.2 * size;
+        let lines = if top > bottom { ((top - bottom) / pitch).round().max(1.0) as usize + 1 } else { 1 };
+        let step = if lines > 1 { (top - bottom) / (lines - 1) as f32 } else { 0.0 };
+        let chars = (((bx1 - bx0) / (0.5 * size)) as usize).clamp(1, W.len());
+        let t = filler(turn, chars);
+        let w = t.chars().count() as f32 * 0.5 * size;
+        for i in 0..lines {
+            let y = if i + 1 == lines { bottom } else { top - step * i as f32 };
+            let clear = copied.iter().all(|c| (c.y0 - y).abs() > 0.6 * size.max(c.size) || c.x1 <= bx0 || c.x0 >= bx0 + w);
+            if clear {
+                l(&mut n, &t, bx0, y, size);
+            }
+        }
+        n
+    };
+    let before = (1..=nb as i32).map(|d| one(-d)).collect();
+    let after = (1..=na as i32).map(&mut one).collect();
+    (before, after)
 }
