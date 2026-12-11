@@ -9,6 +9,7 @@
 
 use crate::layout::{direction, median};
 use crate::text::PageRuns;
+use std::num::NonZeroU64;
 
 /// Rows kept from the top of a page. A header is at most 4 rows deep, but a
 /// page compared with it may have other lines between the rows of a block
@@ -57,6 +58,12 @@ impl Edge {
     pub fn runs(&self, piece: &EdgePiece) -> &[u32] {
         &self.all_runs[piece.runs.0 as usize..piece.runs.1 as usize]
     }
+
+    /// Indices of the runs of `piece` that are white space at its ends or an
+    /// em or more from its text: the last of [`Edge::runs`].
+    pub fn blank_runs(&self, piece: &EdgePiece) -> &[u32] {
+        &self.all_runs[piece.blank as usize..piece.runs.1 as usize]
+    }
 }
 
 /// One printed row: runs on one baseline.
@@ -80,9 +87,13 @@ pub struct EdgePiece {
     /// For a page number written in roman letters, the hash of those letters:
     /// a word such as "mix" or "cd" that reads as a roman numeral but repeats
     /// unchanged on the pages around it still repeats as text.
-    pub word: Option<u64>,
-    /// The piece's runs: a range of [`Edge::all_runs`].
+    pub word: Option<NonZeroU64>,
+    /// The piece's runs: a range of [`Edge::all_runs`]. Its text runs come
+    /// first, from its first to its last run of text with the white space
+    /// between them, then the white space around it.
     pub runs: (u32, u32),
+    /// Where the white space around the piece starts in [`Edge::all_runs`].
+    pub blank: u32,
 }
 
 /// What a piece's text is, which decides how its shape is taken.
@@ -177,6 +188,7 @@ pub fn edge(page: &PageRuns, width: f32) -> Edge {
 #[derive(Default)]
 struct Scratch {
     line: Vec<usize>,
+    blank: Vec<u32>,
     text: String,
     bytes: Vec<u8>,
     shape: Vec<u8>,
@@ -195,7 +207,8 @@ fn pieces(page: &PageRuns, line: &[usize], buf: &mut Scratch, e: &mut Edge) {
     // before it (or, before the first, the one after it), so they move with
     // the row
     let first_piece = e.all_pieces.len();
-    let mut blank_from: Option<u32> = None;
+    let lead = &mut buf.blank;
+    lead.clear();
     let mut start = 0;
     while start < sorted.len() {
         let mut end = start + 1;
@@ -208,8 +221,9 @@ fn pieces(page: &PageRuns, line: &[usize], buf: &mut Scratch, e: &mut Edge) {
         }
         let g = &sorted[start..end];
         start = end;
-        let blank = g.iter().all(|&i| page.text.get(runs[i].start as usize..runs[i].end as usize).is_none_or(|t| t.trim().is_empty()));
-        if blank {
+        let is_blank = |i: usize| page.text.get(runs[i].start as usize..runs[i].end as usize).is_none_or(|t| t.trim().is_empty());
+        // the group's first and last runs of text
+        let Some(fi) = g.iter().position(|&i| !is_blank(i)) else {
             let has_prev = e.all_pieces.len() > first_piece;
             match e.all_pieces.last_mut().filter(|_| has_prev) {
                 // the previous piece's runs end the list: extend them
@@ -217,13 +231,11 @@ fn pieces(page: &PageRuns, line: &[usize], buf: &mut Scratch, e: &mut Edge) {
                     e.all_runs.extend(g.iter().map(|&i| i as u32));
                     prev.runs.1 = e.all_runs.len() as u32;
                 }
-                None => {
-                    blank_from.get_or_insert(e.all_runs.len() as u32);
-                    e.all_runs.extend(g.iter().map(|&i| i as u32));
-                }
+                None => lead.extend(g.iter().map(|&i| i as u32)),
             }
             continue;
-        }
+        };
+        let li = g.iter().rposition(|&i| !is_blank(i)).unwrap_or(fi);
         // the text lowercased without white space: bytes for ASCII runs, a
         // string as soon as one run is not
         let bytes = &mut buf.bytes;
@@ -268,11 +280,16 @@ fn pieces(page: &PageRuns, line: &[usize], buf: &mut Scratch, e: &mut Edge) {
             (s.as_str(), kind, shape)
         };
         let word = match kind {
-            Kind::Number(_) if s.bytes().any(|b| b.is_ascii_alphabetic()) => Some(hash(s.as_bytes())),
+            Kind::Number(_) if s.bytes().any(|b| b.is_ascii_alphabetic()) => Some(word_hash(s.as_bytes())),
             _ => None,
         };
-        let from = blank_from.take().unwrap_or(e.all_runs.len() as u32);
-        e.all_runs.extend(g.iter().map(|&i| i as u32));
+        // the runs from the first run of text to the last, then the white
+        // space at the group's ends and before the piece
+        let from = e.all_runs.len() as u32;
+        e.all_runs.extend(g[fi..=li].iter().map(|&i| i as u32));
+        let blank = e.all_runs.len() as u32;
+        e.all_runs.extend(g[..fi].iter().chain(&g[li + 1..]).map(|&i| i as u32));
+        e.all_runs.append(lead);
         e.all_pieces.push(EdgePiece {
             x0: g.iter().map(|&i| runs[i].x0.min(runs[i].x1)).fold(f32::INFINITY, f32::min),
             x1: g.iter().map(|&i| runs[i].x0.max(runs[i].x1)).fold(f32::NEG_INFINITY, f32::max),
@@ -280,6 +297,7 @@ fn pieces(page: &PageRuns, line: &[usize], buf: &mut Scratch, e: &mut Edge) {
             shape,
             word,
             runs: (from, e.all_runs.len() as u32),
+            blank,
         });
     }
 }
@@ -303,6 +321,9 @@ pub struct Furniture {
     pub top: Vec<u32>,
     /// Runs of the rows at the bottom that repeat on the pages around it.
     pub bottom: Vec<u32>,
+    /// The runs of `top` and `bottom` that are white space around a piece:
+    /// they move with their row and are left out.
+    pub blank: Vec<u32>,
 }
 
 impl Furniture {
@@ -575,6 +596,7 @@ pub fn furniture(window: &[&Edge], at: usize) -> Furniture {
     let tops = &e.top[..top];
     for row in tops {
         f.top.extend(e.pieces(row).iter().flat_map(|p| e.runs(p).iter().copied()));
+        f.blank.extend(e.pieces(row).iter().flat_map(|p| e.blank_runs(p).iter().copied()));
     }
     // on a short page the top and bottom rows are the same rows: a row peeled
     // from both edges goes to the top
@@ -583,6 +605,7 @@ pub fn furniture(window: &[&Edge], at: usize) -> Furniture {
             continue;
         }
         f.bottom.extend(e.pieces(row).iter().flat_map(|p| e.runs(p).iter().copied()));
+        f.blank.extend(e.pieces(row).iter().flat_map(|p| e.blank_runs(p).iter().copied()));
     }
     f
 }
@@ -736,6 +759,11 @@ fn to_roman(mut v: i32) -> String {
 
 /// A 64-bit hash of a shape, eight bytes at a time: the same on every run and
 /// every platform (no random state).
+/// [`hash`], never 0.
+fn word_hash(bytes: &[u8]) -> NonZeroU64 {
+    NonZeroU64::new(hash(bytes)).unwrap_or(NonZeroU64::MIN)
+}
+
 fn hash(bytes: &[u8]) -> u64 {
     const K: u64 = 0x517c_c1b7_2722_0a95;
     let mut h: u64 = bytes.len() as u64;
@@ -834,7 +862,7 @@ mod tests {
             let s: String = t.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect();
             assert_eq!((piece.kind, piece.shape), shape_of(&s, &mut Vec::new()), "{t}");
             let word = matches!(piece.kind, Kind::Number(_)) && s.bytes().any(|b| b.is_ascii_alphabetic());
-            assert_eq!(piece.word, word.then(|| hash(s.as_bytes())), "{t}");
+            assert_eq!(piece.word, word.then(|| word_hash(s.as_bytes())), "{t}");
         }
     }
 

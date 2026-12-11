@@ -522,9 +522,10 @@ fn layout_full(page: &PageRuns, mut spans: Option<&mut Vec<Span>>, furniture: Op
         let rules: &[Rule] = if upright { &page.rules } else { &[] };
         match furniture.filter(|_| upright) {
             Some(f) => {
-                // white space on a furniture row moves with it and is left
-                // out: it would only pad the row's line
-                let bottom: Vec<Item> = items.iter().copied().filter(|it| f.bottom.contains(&(it.run as u32)) && !run_text(page, &runs[it.run]).trim().is_empty()).collect();
+                // white space around a furniture piece moves with it and is
+                // left out: it would only pad the row's line. A space between
+                // two words of a piece is the piece's own and stays
+                let bottom: Vec<Item> = items.iter().copied().filter(|it| f.bottom.contains(&(it.run as u32)) && !f.blank.contains(&(it.run as u32))).collect();
                 layout_part(page, rules, items, &mut out, spans.as_deref_mut(), Some(f));
                 if !bottom.is_empty() {
                     if !out.is_empty() && !out.ends_with('\n') {
@@ -727,9 +728,9 @@ fn layout_part(page: &PageRuns, rules: &[Rule], mut items: Vec<Item>, out: &mut 
             *p = 2;
         }
     }
-    for &r in f.top.iter().chain(&f.bottom) {
-        if runs.get(r as usize).is_some_and(|run| run_text(page, run).trim().is_empty()) {
-            part[r as usize] = 3;
+    for &r in &f.blank {
+        if let Some(p) = part.get_mut(r as usize) {
+            *p = 3;
         }
     }
     let of = |k: usize| part[items[k].run];
@@ -1880,6 +1881,44 @@ mod tests {
             let lines: Vec<&str> = text.lines().collect();
             assert!(lines.iter().all(|l| !l.trim().is_empty()), "page {i}: {text}");
             assert!(lines.last().is_some_and(|l| l.starts_with(&(1 + i).to_string()) && l.ends_with("Quarterly review")), "page {i}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_space_run_inside_a_header_or_footer_stays() {
+        // every word its own run and every space its own run, narrower than
+        // the gap the layout puts a space in (a tight line): the spaces are
+        // part of the piece and stay, or the words would be glued
+        let words = |ws: &[&str], x: f32, y: f32| -> Vec<(String, f32, f32, f32)> {
+            let mut out = Vec::new();
+            let mut x = x;
+            for (k, w) in ws.iter().enumerate() {
+                out.push((w.to_string(), x, y, 9.0));
+                x += 4.5 * w.chars().count() as f32;
+                if k + 1 < ws.len() {
+                    out.push((" ".to_string(), x, y, 2.0));
+                    x += 1.0;
+                }
+            }
+            out
+        };
+        let pages: Vec<PageRuns> = (0..6)
+            .map(|i| {
+                let tag = (b'a' + i as u8) as char;
+                page_of(&[
+                    words(&["The", "Annual", "Report"], 72.0, 750.0),
+                    words(&["Quarterly", "review"], 420.0, 750.0),
+                    column(&format!("{tag}l"), 72.0, 720.0, 40),
+                    column(&format!("{tag}r"), 320.0, 720.0, 40),
+                    words(&["Page", "ten"], 72.0, 40.0),
+                    words(&["The", "Annual", "Report"], 420.0, 40.0),
+                ])
+            })
+            .collect();
+        for (i, text) in among(&pages).iter().enumerate() {
+            let lines: Vec<&str> = text.lines().collect();
+            assert_eq!(lines[..2], ["The Annual Report", "Quarterly review"], "page {i}: {text}");
+            assert_eq!(lines.last().copied(), Some("Page ten The Annual Report"), "page {i}: {text}");
         }
     }
 
