@@ -3085,6 +3085,33 @@ mod tests {
             push(&mut p, &value, 560.0 - value.len() as f32 * 5.0, y, 560.0, y, 10.0);
         }
         timed("flush-right values", p);
+        // a top row of 800 pieces an em apart on five pages, every second
+        // piece the same on each page and the others changing: the pieces
+        // that change ask whether everything at their place repeats on the
+        // other pages
+        let pages: Vec<PageRuns> = (0..5)
+            .map(|i| {
+                let mut p = PageRuns::default();
+                for k in 0..800 {
+                    let t = if k % 2 == 0 { "ab".to_string() } else { format!("{}{}{}", (b'a' + i as u8) as char, (b'a' + (k % 26) as u8) as char, (b'a' + (k / 26 % 26) as u8) as char) };
+                    let x = 20.0 + 12.0 * k as f32;
+                    push(&mut p, &t, x, 760.0, x + 2.0 * t.len() as f32, 760.0, 2.0);
+                }
+                for k in 0..40 {
+                    let y = 720.0 - 12.0 * k as f32;
+                    for x in [72.0, 320.0] {
+                        let t = format!("p{i} {x} line {k} aaaa");
+                        push(&mut p, &t, x, y, x + 5.0 * t.len() as f32, y, 10.0);
+                    }
+                }
+                p
+            })
+            .collect();
+        let t = std::time::Instant::now();
+        let text = among(&pages);
+        let took = t.elapsed();
+        assert!(text.iter().all(|t| !t.is_empty()));
+        assert!(took < std::time::Duration::from_secs(4), "wide row among its neighbours took {took:?}");
     }
 
     /// One run across the whole line (a rule of underscores, leader dots) does

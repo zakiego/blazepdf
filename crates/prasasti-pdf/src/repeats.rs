@@ -318,20 +318,35 @@ fn peel(window: &[&Edge], at: usize, side: Side, need: usize) -> usize {
         if missing && rep.iter().filter(|&&r| r).count() < 2 {
             break;
         }
+        // the flags of the other pages' rows at this baseline, taken once for
+        // the row: per piece they would cost the row's pieces cubed
+        let mates: Vec<Vec<(&EdgeRow, Vec<bool>)>> = if missing {
+            window
+                .iter()
+                .enumerate()
+                .map(|(j, other)| {
+                    if j == at {
+                        return Vec::new();
+                    }
+                    side_rows(other, side).iter().filter(|r| (r.y - row.y).abs() <= NEAR).map(|r| (r, by_text(window, j, r, side, 1))).collect()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         for (m, q) in row.pieces.iter().enumerate().filter(|_| missing) {
             if rep[m] {
                 continue;
             }
             let mut hits = 0;
-            for (j, other) in window.iter().enumerate() {
+            for (j, rows) in mates.iter().enumerate() {
                 if j == at {
                     continue;
                 }
                 let mut over = 0;
                 let mut all = true;
-                for r in side_rows(other, side).iter().filter(|r| (r.y - row.y).abs() <= NEAR) {
-                    let flags = by_text(window, j, r, side, 1);
-                    for (o, f) in r.pieces.iter().zip(flags) {
+                for (r, flags) in rows {
+                    for (o, &f) in r.pieces.iter().zip(flags) {
                         if o.x0 < q.x1 && q.x0 < o.x1 {
                             over += 1;
                             all &= f;
