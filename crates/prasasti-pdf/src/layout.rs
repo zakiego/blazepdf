@@ -35,6 +35,8 @@ use crate::text::{PageRuns, Rule, Run};
 struct Cx<'a> {
     segs: &'a [Seg],
     rules: Rules,
+    /// The most segments on one line of the page.
+    per_line: usize,
 }
 
 /// Drawn rules of an upright group, underlines dropped: horizontal rules by
@@ -108,7 +110,133 @@ fn extent(segs: &[Seg], idx: &[usize]) -> (f32, f32, f32, f32) {
     })
 }
 
+/// The most segments on one line (segments come line by line).
+fn per_line(segs: &[Seg]) -> usize {
+    segs.chunk_by(|a, b| a.line == b.line).map(<[Seg]>::len).max().unwrap_or(1)
+}
+
+/// The lines of a region for [`Cx::entry_lines`], counted and made at the
+/// first gap that needs them.
+#[derive(Default)]
+struct RegionLines {
+    count: Option<usize>,
+    edges: Option<Vec<LineEdges>>,
+}
+
+/// The number of lines of a region whose segments come in line order, or 0
+/// when they don't.
+fn line_count(segs: &[Seg], idx: &[usize]) -> usize {
+    let mut n = usize::from(!idx.is_empty());
+    for w in idx.windows(2) {
+        let (p, q) = (segs[w[0]].line, segs[w[1]].line);
+        if q < p {
+            return 0;
+        }
+        n += usize::from(q != p);
+    }
+    n
+}
+
+/// Whether `h` could be a line to write on beside the gap from `cur` to
+/// `a`: 3 em or longer and on one side of the gap.
+fn entry_rule(h: &Rule, cur: f32, a: f32, med: f32) -> bool {
+    (h.x1 <= cur + 0.5 * med || h.x0 >= a - 0.5 * med) && h.x1 - h.x0 >= 3.0 * med
+}
+
+/// A line of a region: (line, left edge, baseline of its leftmost
+/// segment, right edge, baseline of its rightmost segment).
+type LineEdges = (usize, f32, f32, f32, f32);
+
+/// The lines of a region, top to bottom. A region's segments come in line
+/// order (segments are made line by line and regions keep their order), so
+/// one pass merges each line's; out of order, they are sorted first.
+fn line_edges(segs: &[Seg], idx: &[usize]) -> Vec<LineEdges> {
+    let mut sorted = Vec::new();
+    let idx = if idx.windows(2).any(|w| segs[w[0]].line > segs[w[1]].line) {
+        sorted.extend_from_slice(idx);
+        sorted.sort_by_key(|&i| segs[i].line);
+        &sorted
+    } else {
+        idx
+    };
+    let mut v: Vec<LineEdges> = Vec::with_capacity(idx.len());
+    for &i in idx {
+        let s = &segs[i];
+        match v.last_mut() {
+            Some(l) if l.0 == s.line => {
+                if s.x0 < l.1 {
+                    (l.1, l.2) = (s.x0, s.y);
+                }
+                if s.x1 > l.3 {
+                    (l.3, l.4) = (s.x1, s.y);
+                }
+            }
+            _ => v.push((s.line, s.x0, s.y, s.x1, s.y)),
+        }
+    }
+    v
+}
+
 impl Cx<'_> {
+    /// Whether the gap from `cur` to `a` has a form's lines to write on
+    /// beside it: horizontal rules 3 em or longer that stay on one side of
+    /// the gap, each under a baseline the two sides share and above the next
+    /// one, at most 3.9 em down (a wrapped value's line is under its last
+    /// line). Two or more shared baselines must have one, and they must be
+    /// half the lines of the longer side or more: a worksheet beside a
+    /// column of prose, or the strokes of a drawing beside one, have a few.
+    /// `span` is the region's (top, bottom) baseline; `lines` keeps the
+    /// region's lines from gap to gap.
+    #[inline]
+    fn entry_lines(&self, lines: &mut RegionLines, idx: &[usize], (cur, a): (f32, f32), med: f32, span: (f32, f32)) -> bool {
+        // most gaps have no such rule at their height (most pages have no
+        // rule at all): say so before looking at lines. Each shared baseline
+        // looks above the next one, so each needs a rule of its own
+        if self.rules.h.is_empty() {
+            return false;
+        }
+        let n = self.rules.h_at(span.1 - med, span.0).iter().filter(|h| entry_rule(h, cur, a, med)).count();
+        // and every line is on one side or both, so the longer side has half
+        // the region's lines or more: one rule each for half of those. The
+        // region has `idx.len() / per_line` lines or more
+        if n < 2 || 4 * n * self.per_line < idx.len() || 4 * n < *lines.count.get_or_insert_with(|| line_count(self.segs, idx)) {
+            return false;
+        }
+        self.entry_lines_of(lines, idx, (cur, a), med, span, n)
+    }
+
+    /// [`Cx::entry_lines`] past its test of the rules: `n` rules could be
+    /// lines to write on.
+    #[inline(never)]
+    fn entry_lines_of(&self, lines: &mut RegionLines, idx: &[usize], (cur, a): (f32, f32), med: f32, span: (f32, f32), n: usize) -> bool {
+        // every segment is left of the gap (it ends by `cur`) or right of it
+        // (it starts at `a` or later)
+        let edges = lines.edges.get_or_insert_with(|| line_edges(self.segs, idx));
+        let (mut nl, mut nr) = (0, 0);
+        let mut shared: Vec<f32> = Vec::new();
+        for l in edges.iter() {
+            let (left, right) = (l.1 < a, l.3 > cur);
+            nl += left as usize;
+            nr += right as usize;
+            if left && right && (l.4 - l.2).abs() <= 0.15 * med {
+                shared.push(l.2);
+            }
+        }
+        // a shared baseline with a rule for half the lines of the longer side
+        if shared.len() < 2 || 2 * shared.len().min(n) < nl.max(nr) {
+            return false;
+        }
+        let mut with = 0;
+        for (k, &y) in shared.iter().enumerate() {
+            // down to the next shared baseline, at most 3.9 em
+            let floor = shared.get(k + 1).map_or(y - 3.9 * med, |&next| (next + 0.8 * med).max(y - 3.9 * med));
+            if self.rules.h_at(floor.min(y - 0.05 * med), y).iter().any(|h| entry_rule(h, cur, a, med) && h.y0 >= span.1 - med && h.y0 <= span.0) {
+                with += 1;
+            }
+        }
+        with >= 2 && 2 * with >= nl.max(nr)
+    }
+
     /// The rules that wall the gutter from `cur` to `a`: horizontal rules
     /// that cross it (more than an em past both edges) with text over and
     /// under them on both sides, so the text on the two sides is not two
@@ -754,7 +882,7 @@ fn layout_part(page: &PageRuns, rules: &[Rule], mut items: Vec<Item>, out: &mut 
     page_order.sort_by(|&a, &b| segs[b].y.total_cmp(&segs[a].y));
     let mut leaves: Vec<Vec<usize>> = Vec::new();
     let mut bans: Vec<Ban> = Vec::new();
-    let cx = Cx { segs: &segs, rules: Rules::new(rules, &segs) };
+    let cx = Cx { segs: &segs, rules: Rules::new(rules, &segs), per_line: per_line(&segs) };
     xy_cut(&cx, &page_order, all, &mut leaves, &mut bans, 0);
 
     // 4. emit
@@ -1061,6 +1189,7 @@ fn vertical_cut_walled(cx: &Cx, idx: &[usize], bans: &mut Vec<Ban>, min_lines: u
     let mut cur = iv[0].1;
     let mut best: Option<(f32, f32)> = None; // (width, cut)
     let mut extent: Option<(f32, f32)> = None; // (top, bottom) of this region
+    let mut lines = RegionLines::default(); // for entry_lines
     for (k, &(a, b, _)) in iv.iter().enumerate().skip(1) {
         if a - cur >= 1.0 * med {
             let cut = (a + cur) / 2.0;
@@ -1076,7 +1205,10 @@ fn vertical_cut_walled(cx: &Cx, idx: &[usize], bans: &mut Vec<Ban>, min_lines: u
                     } else {
                         None
                     };
+                    // a form's lines to write on under the values: rows
+                    let entry = cx.entry_lines(&mut lines, idx, (cur, a), med, (top, bottom));
                     let verdict = match gutter {
+                        _ if entry => Some((Verdict::Rows, cut)),
                         Some((v, x)) => Some((v, x)),
                         None if rules_only => None,
                         // the rules in the gap all end over the region's text
@@ -3847,6 +3979,94 @@ mod rule_tests {
         }
         let want = want.join("\n");
         assert_ne!(layout(&with(&items, &[])), want);
+        assert_eq!(layout(&with(&items, &rules)), want);
+    }
+
+    /// A form (a page of the benchmark's form family): a title, a line of
+    /// instructions, two sections of a label beside each value and a line to
+    /// write on under each value only, from the value's edge to the right
+    /// margin. Some values wrap, and their line is under their last line.
+    /// Row by row, not the labels and then the values.
+    #[test]
+    fn a_line_under_each_value_keeps_labels_with_their_values() {
+        let fill = "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk llll mmmm nnnn oooo pppp";
+        let txt = |tag: &str, n: usize| format!("{tag} {}", &fill[..n]);
+        let sections: [&[(usize, usize, &[usize])]; 2] = [
+            &[(16, 29, &[23, 29]), (8, 33, &[]), (6, 11, &[29]), (14, 24, &[19, 7]), (9, 22, &[]), (6, 18, &[]), (14, 32, &[])],
+            &[(9, 21, &[14]), (9, 22, &[]), (14, 12, &[]), (8, 22, &[])],
+        ];
+        let (tab, pitch) = (230.0, 22.0);
+        let mut items = vec![(txt("Title", 34), 50.0, 760.0), (txt("Instructions", 79), 50.0, 732.0)];
+        let mut rules = Vec::new();
+        let mut want = vec![txt("Title", 34), txt("Instructions", 79)];
+        let mut y = 698.0;
+        let mut n = 0;
+        for (s, rows) in sections.iter().enumerate() {
+            let head = txt(&format!("Section{s}"), 14);
+            items.push((head.clone(), 50.0, y));
+            want.push(head);
+            y -= pitch + 2.0;
+            for &(lc, vc, wraps) in rows.iter() {
+                n += 1;
+                let (label, value) = (txt(&format!("L{n}"), lc), txt(&format!("V{n}"), vc));
+                items.push((label.clone(), 50.0, y));
+                items.push((value.clone(), tab, y));
+                want.push(format!("{label} {value}"));
+                for (w, &wc) in wraps.iter().enumerate() {
+                    y -= 12.0;
+                    let wrap = txt(&format!("V{n}w{w}"), wc);
+                    items.push((wrap.clone(), tab, y));
+                    want.push(wrap);
+                }
+                rules.push(h(tab - 2.0, 561.0, y - 2.5));
+                y -= pitch;
+            }
+        }
+        let want = want.join("\n");
+        assert_ne!(layout(&with(&items, &[])), want);
+        assert_eq!(layout(&with(&items, &rules)), want);
+    }
+
+    /// Twelve lines of prose beside the lines `right`, one in three on a
+    /// baseline of the prose and the others between two. Returns the page's
+    /// runs, its text read as two columns and the shared baselines.
+    fn prose_beside(right: &[&str]) -> (Vec<(String, f32, f32)>, String, Vec<f32>) {
+        let prose: Vec<String> = (0..12).map(|i| format!("P{i:02} aaaa bbbb cccc dddd eeee ffff gggg hhhh i")).collect();
+        let mut items: Vec<_> = prose.iter().enumerate().map(|(i, p)| t(p, 50.0, 700.0 - 12.0 * i as f32)).collect();
+        let mut shared = Vec::new();
+        for (k, r) in right.iter().enumerate() {
+            let on = k % 3 == 0;
+            let y = 700.0 - 12.0 * k as f32 - if on { 0.0 } else { 6.0 };
+            items.push(t(r, 330.0, y));
+            if on {
+                shared.push(y);
+            }
+        }
+        (items, format!("{}\n{}", prose.join("\n"), right.join("\n")), shared)
+    }
+
+    /// A column of prose beside a worksheet column with a line to write on
+    /// under three of its lines on the prose's baselines: three entry lines
+    /// beside twelve lines of prose are not a form's rows. Two columns.
+    #[test]
+    fn entry_lines_of_a_worksheet_beside_prose_keep_two_columns() {
+        let right: Vec<String> = (0..12).map(|k| format!("W{k:02} aaaa bbbb cccc")).collect();
+        let right: Vec<&str> = right.iter().map(String::as_str).collect();
+        let (items, want, shared) = prose_beside(&right);
+        let rules: Vec<Rule> = shared[..3].iter().map(|&y| h(330.0, 561.0, y - 3.0)).collect();
+        assert_eq!(layout(&with(&items, &[])), want);
+        assert_eq!(layout(&with(&items, &rules)), want);
+    }
+
+    /// A column of prose beside a drawing: horizontal strokes of the drawing
+    /// every 6 points, under the baselines of its labels too. Two columns.
+    #[test]
+    fn strokes_of_a_drawing_beside_prose_keep_two_columns() {
+        let right: Vec<String> = (0..8).map(|k| format!("Fig{k} aaaa bbbb")).collect();
+        let right: Vec<&str> = right.iter().map(String::as_str).collect();
+        let (items, want, _) = prose_beside(&right);
+        let rules: Vec<Rule> = (0..26).map(|k| h(325.0, 540.0, 703.0 - 6.0 * k as f32)).collect();
+        assert_eq!(layout(&with(&items, &[])), want);
         assert_eq!(layout(&with(&items, &rules)), want);
     }
 
