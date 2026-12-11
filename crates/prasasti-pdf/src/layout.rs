@@ -1486,14 +1486,17 @@ fn xy_cut(cx: &Cx, page: &[usize], idx: Vec<usize>, leaves: &mut Vec<Vec<usize>>
 /// gutter the authors cross). Gutters are probed on a copy of `bans`, since
 /// a probe that bans a gap would change later cuts where no line is found.
 ///
-/// The last band is also taken out when it is a row in pieces under the
-/// columns (a form number and a page number), which crosses no gutter: one
-/// line of two segments or more, the leftmost starting within 1 em of the
-/// region's left edge and left of `cut`, the rightmost ending within 1 em
-/// of its right edge and right of `cut`, and not starting where the text
-/// over it starts (the last line of a column starts at the column's edge, a
-/// piece set flush right does not), 2.5 em or more under the rest, which
-/// still has a valid gutter.
+/// The first or last band is also taken out when it is a row in pieces
+/// over or under the columns (a dateline, a form number and a page number),
+/// which crosses no gutter: one line of two segments or more, the leftmost
+/// starting within 1 em of the region's left edge and left of `cut`, the
+/// rightmost ending within 1 em of its right edge and right of `cut`, and
+/// not starting where the text over or under it starts (a column's first or
+/// last line starts at the column's edge, a piece set flush right does
+/// not), 2.5 em or more under the rest or 3.5 em or more over it, and the
+/// rest still has a valid gutter. Over the columns it takes more: at 2.5 em
+/// a running header (fw9 p. 5, 2.5 to 3.3 em up) is taken out, and the
+/// tables under it are cut differently.
 fn spanning_piece(cx: &Cx, page: &[usize], idx: &[usize], cut: f32, bans: &[Ban]) -> Option<(Vec<usize>, Vec<usize>)> {
     let segs = cx.segs;
     let mut sorted: Vec<usize> = idx.to_vec();
@@ -1538,7 +1541,7 @@ fn spanning_piece(cx: &Cx, page: &[usize], idx: &[usize], cut: f32, bans: &[Ban]
             }
             None
         } else {
-            if at_top || n != 1 || apart < 2.5 * med {
+            if n != 1 || apart < if at_top { 3.5 } else { 2.5 } * med {
                 continue;
             }
             let a = piece.iter().copied().min_by(|&p, &q| segs[p].x0.total_cmp(&segs[q].x0))?;
@@ -2815,6 +2818,43 @@ mod tests {
         let page = "Page 5 of 12";
         let p = columns_over_a_row(&[("Form 1234", 50.0), (page, ROW_RIGHT - 5.0 * page.len() as f32)], 20.0);
         assert_eq!(layout(&p), format!("{}\nForm 1234\n{}\n{page}", col_text("L", 10), col_text("R", 10)));
+    }
+
+    /// Columns of 32 characters at 10pt under a row in pieces `gap` points
+    /// over them. Returns the page and the columns' text.
+    fn row_over_columns(xs: &[(&str, f32)], row: &[(&str, f32)], gap: f32) -> (PageRuns, Vec<String>) {
+        let cols: Vec<_> = xs.iter().map(|&(tag, x)| block(tag, x, 700.0, 10, 32, 10.0, 12.0)).collect();
+        let mut parts = cols.clone();
+        parts.extend(row.iter().map(|&(t, x)| one(t, x, 700.0 + gap, 10.0)));
+        (page_of(&parts), cols.iter().map(|c| texts(c)).collect())
+    }
+
+    /// A newsletter's dateline, a piece at the left edge and a piece set
+    /// flush right, 4 em over three columns: one line before the first
+    /// column, not the first line of the first and the last.
+    #[test]
+    fn dateline_over_three_columns_is_one_first_line() {
+        let date = "Spring 2026";
+        let (p, cols) = row_over_columns(&[("L", 50.0), ("M", 227.0), ("N", 404.0)], &[("Vol. 12 No. 3", 50.0), (date, 564.0 - 5.0 * date.len() as f32)], 40.0);
+        assert_eq!(layout(&p), format!("Vol. 12 No. 3 {date}\n{}", cols.join("\n")));
+    }
+
+    /// A heading over each of two columns, each starting at its column's
+    /// edge, 4 em over them: each stays with its column.
+    #[test]
+    fn headings_over_two_columns_at_their_edges_stay() {
+        let (l, r) = (words("HL", 1, 32), words("HR", 1, 32));
+        let (p, cols) = row_over_columns(&[("L", 50.0), ("R", 320.0)], &[(&l, 50.0), (&r, 320.0)], 40.0);
+        assert_eq!(layout(&p), format!("{l}\n{}\n{r}\n{}", cols[0], cols[1]));
+    }
+
+    /// A row of two pieces 3 em over two columns, under 3.5 (the running
+    /// header of fw9 p. 5): each piece stays with the column under it.
+    #[test]
+    fn row_in_pieces_three_em_over_the_columns_stays() {
+        let page = "Page 5";
+        let (p, cols) = row_over_columns(&[("L", 50.0), ("R", 320.0)], &[("Form W-9 (Rev. 3-2024)", 50.0), (page, 480.0 - 5.0 * page.len() as f32)], 30.0);
+        assert_eq!(layout(&p), format!("Form W-9 (Rev. 3-2024)\n{}\n{page}\n{}", cols[0], cols[1]));
     }
 
     /// A resume: a large name flush left over a tagline, entries with a date
