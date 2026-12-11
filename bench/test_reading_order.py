@@ -828,6 +828,26 @@ class FurnitureOut(unittest.TestCase):
         # "28" also stands alone in the body: the footer is the last one
         self.assertEqual(self.count(["Digital Identity Guidelines", "28", *self.LEFT, *self.RIGHT, "Publication 17", "28"]), 0)
 
+    def test_a_body_line_made_of_turned_letters_is_still_body(self):
+        # the NIST margin notice is turned; "factors" has only letters of it,
+        # but it isn't made of whole turned runs, so it is body text after
+        # the page number
+        pieces = "\n".join(
+            [
+                "0\t0\tAuthenticators that combine",
+                "1\t0\tfor both authentication",
+                "2\t0\tfactors",
+                "3\t1\t11",
+                "-1\t1\tThis publication is available free of charge from: https://doi.org/10.6028/NIST.SP.800-63b",
+            ]
+        )
+        notice = "This publication is available free of charge from: https://doi.org/10.6028/NIST.SP.800-63b"
+        self.assertEqual(self.count(["Authenticators that combine", "for both authentication", "11", "factors", notice], pieces), 1)
+        self.assertEqual(self.count(["Authenticators that combine", "for both authentication", "factors", "11", notice], pieces), 0)
+        # turned text drawn a glyph per run is still turned text
+        glyphs = "\n".join(f"-1\t1\t{c}" for c in "Draft")
+        self.assertEqual(self.count(["Authenticators that combine", "for both authentication", "factors", "11", "D r a f t"], pieces.split("\n-1")[0] + "\n" + glyphs), 0)
+
     def test_a_page_without_artifacts_counts_nothing(self):
         self.assertEqual(self.count(["anything"], "1\t0\tbody"), 0)
 

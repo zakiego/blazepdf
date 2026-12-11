@@ -330,6 +330,14 @@ def cover(line: str, words: list[str]) -> tuple[int, bool]:
     return best[-1], used[-1]
 
 
+def made_of(s: str, words: list[str]) -> bool:
+    """Whether `s` can be cut into a sequence of `words`."""
+    ok = [True] + [False] * len(s)
+    for i in range(1, len(s) + 1):
+        ok[i] = any(len(w) <= i and ok[i - len(w)] and s[i - len(w) : i] == w for w in words)
+    return ok[-1]
+
+
 def furniture_out(pieces: str, out_text: str) -> int:
     """Artifact pieces of a page printed above or below all of its other
     upright text that the output has body text on the wrong side of: a header
@@ -344,15 +352,16 @@ def furniture_out(pieces: str, out_text: str) -> int:
         return 0
     top_row, bottom_row = min(body_rows), max(body_rows)
     words = sorted({nospace(t) for _, t in furn}, key=len, reverse=True)
-    # a turned run is often a piece per glyph: a line made only of the
-    # characters of the page's turned runs is turned text
-    turned = Counter("".join(nospace(t) for r, _, t in ps if r < 0))
+    # a line is turned text when it can be cut into whole turned runs of the
+    # page (a turned run is often a piece per glyph, so any of them may join
+    # inside a token), not when its letters are merely among theirs
+    turned = sorted({nospace(t) for r, _, t in ps if r < 0} - {""}, key=len, reverse=True)
     lines = [l for l in out_text.split("\n") if nospace(l)]
     kinds, body = [], []
     for line in lines:
         here = nospace(line)
         rest, hit = cover(line, [w for w in words if w in here])
-        if rest and turned and Counter(here) <= turned:
+        if rest and turned and made_of(here, turned):
             kinds.append("T")
             body.append(0)
             continue
