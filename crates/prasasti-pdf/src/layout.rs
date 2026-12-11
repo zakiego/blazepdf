@@ -28,6 +28,7 @@
 //!    masthead rule, a frame) says nothing about rows. The rules of a grid
 //!    split a region inside it into its rows. Underlines are not rules.
 
+use crate::repeats::Edge;
 use crate::text::{PageRuns, Rule, Run};
 
 /// The segments of a group and the rules drawn over them.
@@ -422,6 +423,13 @@ struct Seg {
 /// Lay out a page's runs as text.
 pub fn layout(page: &PageRuns) -> String {
     layout_with(page, None)
+}
+
+/// [`layout`] of a page among the pages around it: `window` holds the edge
+/// lines of up to two pages either side and of the page itself, in page
+/// order, and `at` is the page's place in it. Nothing reads the window yet.
+pub fn layout_among(page: &PageRuns, _window: &[&Edge], _at: usize) -> String {
+    layout(page)
 }
 
 /// Where a run's text landed in the output of [`layout`]: the run's index and

@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use prasasti_pdf::layout::layout;
+use prasasti_pdf::layout::layout_among;
+use prasasti_pdf::repeats::edge;
 use prasasti_pdf::text::PageRuns;
 
 use crate::families::Family;
@@ -45,7 +46,7 @@ pub struct FamilyResult {
 
 fn read(p: &Page, reader: Reader) -> Option<String> {
     match reader {
-        Reader::Layout => catch_unwind(AssertUnwindSafe(|| layout(&p.runs))).ok(),
+        Reader::Layout => catch_unwind(AssertUnwindSafe(|| layout_among(&p.runs, &[&edge(&p.runs, 612.0)], 0))).ok(),
         Reader::Raster => Some(raster(&p.runs)),
     }
 }

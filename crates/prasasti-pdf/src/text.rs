@@ -243,8 +243,16 @@ const MAX_MARKED: usize = 4096;
 /// MCIDs at or above this are ignored (they would collide with the sentinels).
 const MAX_MCID: f64 = 4.0e9;
 
+#[cfg(test)]
+thread_local! {
+    /// Pages whose runs this thread read: how often extraction reads a page.
+    pub(crate) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Extract positioned text runs from a page.
 pub fn page_runs(doc: &Document, page: &PageInfo) -> PageRuns {
+    #[cfg(test)]
+    READS.with(|r| r.set(r.get() + 1));
     let content = doc.page_content(page);
     let mut it = Interp {
         doc,
