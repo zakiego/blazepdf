@@ -14,20 +14,29 @@ prasasti uses [semantic versioning](https://semver.org). Each release is a git t
 
 ### Breaking
 
-- Changed: Tagged PDFs read in the order of their tags on pages where the tags can be trusted. Pass `order="geometry"` (`--order geometry` on the command line) to get the old output.
+- Changed: Tagged PDFs read in the order of their tags on pages where the tags can be trusted. Pass `order="geometry"` (`--order geometry` on the command line) to get the old output. ([#10](https://github.com/zakiego/prasasti/pull/10))
 
 ### PDF
 
-- Added: `order` on every text call (`auto`, `geometry` or `tags`), `--order` on the command line, `is_tagged`, and `tagged:` in `prasasti info`.
-- Fixed: A date or value at the right of a row stays on that row instead of coming out after the rest of the page.
-- Fixed: Two columns between a full-width header and footer read one column after the other instead of line by line, and a page number in the gutter comes after both columns.
-- Fixed: Tables with sentence-length cells read row by row.
-- Fixed: Superscripts, subscripts and footnote markers stay on their line.
-- Fixed: Lines of a slightly skewed scan keep their order, and their words stay on one line.
+- Added: `order` on every text call (`auto`, `geometry` or `tags`), `--order` on the command line, `is_tagged`, and `tagged:` in `prasasti info`. ([#10](https://github.com/zakiego/prasasti/pull/10))
+
+## 0.1.1 (2026-12-10)
+
+### Packages
+
+- Fixed: `npm install prasasti` works on Windows x64. The binary ships inside the main package. ([#11](https://github.com/zakiego/prasasti/pull/11))
+
+### PDF
+
+- Fixed: A date or value at the right of a row stays on that row instead of coming out after the rest of the page. ([#8](https://github.com/zakiego/prasasti/pull/8))
+- Fixed: Two columns between a full-width header and footer read one column after the other instead of line by line, and a page number in the gutter comes after both columns. ([#8](https://github.com/zakiego/prasasti/pull/8))
+- Fixed: Tables with sentence-length cells read row by row. ([#8](https://github.com/zakiego/prasasti/pull/8))
+- Fixed: Superscripts, subscripts and footnote markers stay on their line. ([#8](https://github.com/zakiego/prasasti/pull/8))
+- Fixed: Lines of a slightly skewed scan keep their order, and their words stay on one line. ([#8](https://github.com/zakiego/prasasti/pull/8))
 
 ### Site
 
-- Added: A landing page and these docs at prasasti.zakiego.com, with `/llms.txt` for agents.
+- Added: A landing page and these docs at prasasti.zakiego.com, with `/llms.txt` for agents. ([#1](https://github.com/zakiego/prasasti/pull/1))
 
 ## 0.1.0 (2026-12-06)
 

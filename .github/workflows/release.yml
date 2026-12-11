@@ -150,16 +150,20 @@ jobs:
           skipped=()
           for dir in npm/*; do
             if ! publish "$dir"; then
-              # Leave a platform npm refuses out of the main package instead of blocking every platform.
+              # npm refused this platform package (its spam filter blocks prasasti-win32-x64-msvc).
+              # Ship its binary inside the main package instead: the generated index.js tries
+              # ./prasasti.<platform>.node before the platform package.
               name=$(node -p "require('./$dir/package.json').name")
-              node -e "const f='package.json',p=require('./'+f);delete p.optionalDependencies['$name'];require('fs').writeFileSync(f,JSON.stringify(p,null,2)+'\n')"
-              skipped+=("$name")
+              bin=$(cd "$dir" && ls *.node)
+              cp "$dir/$bin" .
+              node -e "const f='package.json',p=require('./'+f);delete p.optionalDependencies['$name'];p.files.push('$bin');require('fs').writeFileSync(f,JSON.stringify(p,null,2)+'\n')"
+              skipped+=("$name (bundled $bin)")
             fi
             sleep 30
           done
           publish .
           if [ ${#skipped[@]} -gt 0 ]; then
-            echo "::warning::not published (npm refused): ${skipped[*]}"
+            echo "::warning::npm refused, shipped inside the main package instead:${skipped[*]}"
           fi
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

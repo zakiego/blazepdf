@@ -1,6 +1,6 @@
 {
   "name": "prasasti",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Fast text extraction from documents (PDF, plain text) with a Rust core",
   "main": "index.js",
   "types": "index.d.ts",
