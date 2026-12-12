@@ -33,7 +33,7 @@ The test files and the scoring come from [pdf-bench](https://pdf-bench.zakiego.c
 
 ## Reading order
 
-Each layout family is 20,000 generated pages, and the generator writes down the order a reader expects for each one. A page counts as wrong when any two pieces that belong together come out apart, when any text is missing or printed twice, or when two rows of a table, a form or a list, two cards, or a heading and the text under it run together on one line. Letters, invoices, bank statements, forms, government forms and contracts also draw lines on part of their pages, the way such documents do: a rule under a letterhead, a line under each row, the borders of a table or a box. Other pages of the same families draw none, and columns, papers, newsletters, CVs and slides draw lines that must change nothing, so a reader is only paid for lines that are there. The second column reads the same pages top to bottom, left to right, which is the floor any reader should beat. GitHub Actions, Linux x86_64 ([CI run 48836366895](https://github.com/zakiego/prasasti/actions/runs/48836366895)), both columns from that run.
+Each layout family is 20,000 generated pages, and the generator writes down the order a reader expects for each one. A page counts as wrong when any two pieces that belong together come out apart, when any text is missing or printed twice, or when two rows of a table, a form or a list, two cards, or a heading and the text under it run together on one line. Letters, invoices, bank statements, forms, government forms and contracts also draw lines on part of their pages, the way such documents do: a rule under a letterhead, a line under each row, the borders of a table or a box. Other pages of the same families draw none, and columns, papers, newsletters, CVs and slides draw lines that must change nothing, so a reader is only paid for lines that are there. The second column reads the same pages top to bottom, left to right, which is the floor any reader should beat. GitHub Actions, Linux x86_64 ([CI run 48895438783](https://github.com/zakiego/prasasti/actions/runs/48895438783)), both columns from that run.
 
 Seven families also draw the pages around each page, because prasasti compares a page with up to two pages either side of it to find its running headers and footers: prose in columns, newsletters, slides, contracts, invoices, bank statements and papers. Each page gets a document style, and the expected order of the page itself doesn't change:
 
@@ -52,17 +52,17 @@ The body text of the pages around a page is filler on its grid that never repeat
 | Cards | Columns of short cards, one to four lines each | 13.3% | 100% |
 | Skewed scan | The text layer of a scan tilted up to three degrees, one or two columns | 8.2% | 94.4% |
 | CV with a sidebar | Dated entries beside a sidebar at the left or right | 42.3% | 100% |
-| Letter | Two letterhead blocks side by side over a body and a table of items | 23.5% | 100% |
-| Form | Pairs of a label and a value, one or two to a row, or a label over each value | 75.5% | 0% |
-| Newsletter | Two or three columns, a headline across them, pull quotes, a sidebar, a footer | 63.6% | 100% |
+| Letter | Two letterhead blocks side by side over a body and a table of items | 21.9% | 100% |
+| Form | Pairs of a label and a value, one or two to a row, or a label over each value | 52.6% | 0% |
+| Newsletter | Two or three columns, a headline across them, pull quotes, a sidebar, a footer | 27.4% | 100% |
 | Paper | First page: title, a grid of author blocks, an abstract, one or two columns | 30.3% | 93.4% |
-| Slides | Bullets, two columns, text beside a figure, three cards | 28.7% | 80.1% |
+| Slides | Bullets, two columns, text beside a figure, three cards | 25.4% | 80.1% |
 | Receipt | Items with prices at the right edge, totals, a centred header and footer | 0% | 0% |
-| Invoice | A name line, letterhead blocks that don't line up, billing and shipping blocks, a table | 32.9% | 94.2% |
-| Contract | Numbered clauses, two columns or line numbers, definitions, signature blocks | 20.5% | 50.1% |
-| Bank statement | Letterhead, an address beside an account summary, a table of transactions | 51.1% | 98.0% |
-| Government form | Boxes with a small label over each value, check boxes, numbered lines, instructions | 100% | 100% |
-| Poster | Three or four columns of headed boxes under a centred title | 70.2% | 100% |
+| Invoice | A name line, letterhead blocks that don't line up, billing and shipping blocks, a table | 27.9% | 94.2% |
+| Contract | Numbered clauses, two columns or line numbers, definitions, signature blocks | 19.6% | 50.1% |
+| Bank statement | Letterhead, an address beside an account summary, a table of transactions | 50.3% | 98.0% |
+| Government form | Boxes with a small label over each value, check boxes, numbered lines, instructions | 62.4% | 100% |
+| Poster | Three or four columns of headed boxes under a centred title | 39.4% | 100% |
 | Resume | A name banner, dated entries, a sidebar at the right off the main grid | 20.0% | 100% |
 | CV | One column of dated entries and a skills block in two columns | 32.4% | 67.3% |
 
